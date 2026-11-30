@@ -50,6 +50,27 @@ function telasRecebidas(pessoas) {
   return tracks
 }
 
+// Taxas de payload RTP no mesmo transporte. Uma fonte criada ou retirada
+// no meio da janela impede calcular a soma com os dois snapshots.
+function cargaConcorrente(antes, depois, tela) {
+  if (!tela.transportId) return undefined
+  const concorrente = r => r.type === 'outbound-rtp' && r.transportId === tela.transportId && r.id !== tela.id
+  let audio = 0, video = 0
+  for (const r of antes.values()) {
+    if (concorrente(r) && !concorrente(depois.get(r.id) ?? {})) return undefined
+  }
+  for (const r of depois.values()) {
+    if (!concorrente(r)) continue
+    const prev = antes.get(r.id)
+    if (!prev || !concorrente(prev) || r.ssrc !== prev.ssrc || r.kind !== prev.kind) return undefined
+    const ms = r.timestamp - prev.timestamp, bytes = r.bytesSent - prev.bytesSent
+    if (!(ms > 0) || !Number.isFinite(bytes) || bytes < 0) return undefined
+    if (r.kind === 'audio') audio += bytes * 8 / ms
+    if (r.kind === 'video') video += bytes * 8 / ms
+  }
+  return { audioKbps: Math.round(audio), outroVideoKbps: Math.round(video) }
+}
+
 async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emitir) {
   const telas = fontes.lista().filter(f => f.tipo === 'tela-video').map(f => ({ ...f }))
   const recebidas = telasRecebidas(pessoas)
@@ -105,7 +126,11 @@ async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emitir) {
         const f = local.get(origem?.trackIdentifier)
         if (!f || origemAntes?.trackIdentifier !== origem.trackIdentifier) continue
         const retorno = relatorio.get(r.remoteId)
+        const pacotes = delta(r.packetsSent, primeiro.packetsSent)
+        const atraso = delta(r.totalPacketSendDelay, primeiro.totalPacketSendDelay)
         emitir('envio_tela', { ...f, par: pessoa, intervaloStatsMs: Math.round(ms), ...caminho,
+          cargaConcorrente: cargaConcorrente(anterior, relatorio, r),
+          filaEnvioMsPorPacote: pacotes > 0 && atraso !== undefined ? Math.round(atraso * 1000 / pacotes) : undefined,
           quadrosCapturados: delta(origem.frames, origemAntes.frames),
           quadrosCodificados: delta(r.framesEncoded, primeiro.framesEncoded),
           ssrc: r.ssrc, quadrosCapturadosTotal: origem.frames, quadrosCodificadosTotal: r.framesEncoded,

@@ -247,6 +247,10 @@ aos quadros registra `observacao=indisponivel`.
 
 `envio_tela` com a mesma `janela` do emissor inclui os contadores da fonte e
 do encoder, bitrate, limitação e estimativa de rede para cada destino.
+`cargaConcorrente` soma os kbps de payload RTP de áudio e dos outros vídeos
+no mesmo transporte. `filaEnvioMsPorPacote` é o atraso médio local de envio
+dos pacotes de tela enviados na janela. Se nenhum saiu, a média fica ausente.
+Compare essas medidas com o alvo do encoder e a estimativa de banda do par.
 `recepcao_tela` inclui decodificação, descartes, perda, jitter e congelamentos.
 O receptor amostra no próprio relógio. Cruze por stream, geração e horário.
 Os totais RTP permitem calcular deltas entre janelas do mesmo SSRC.

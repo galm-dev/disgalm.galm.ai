@@ -44,3 +44,41 @@ test('falta de acesso à captura fica distinta de imagem estática', async () =>
   assert.equal(r.observacao, 'indisponivel')
   assert.equal(r.mudancas, undefined)
 })
+
+test('envio mede fila por pacote e apenas a carga concorrente do mesmo transporte', async () => {
+  const ctx = { setTimeout: f => f(), document: { visibilityState: 'visible' },
+    resumoTransporte: () => null, resumoEnvio: () => ({}) }
+  runInNewContext(lerPublico('quadros-tela.js'), ctx)
+  const tela = { tipo: 'tela-video', track: { id: 'track', getSettings: () => ({}) },
+    stream: { id: 'stream' } }
+  const fontes = { lista: () => [tela], porId: () => tela }
+  function snapshot(i) {
+    const saida = (id, kind, bps, transportId = 't') => ({ id, kind, transportId,
+      type: 'outbound-rtp', timestamp: 1000 + i * 1500, bytesSent: i * 1.5 * bps / 8 })
+    const linhas = [
+      { ...saida('tela', 'video', 30000), mediaSourceId: 'origem',
+        packetsSent: 20 + 4 * i, totalPacketSendDelay: 10 + 0.08 * i },
+      { id: 'origem', trackIdentifier: 'track' },
+      saida('mic', 'audio', 64000), saida('som', 'audio', 96000),
+      saida('outraTela', 'video', 200000), saida('outroTransporte', 'video', 900000, 't2'),
+    ]
+    return new Map(linhas.map(r => [r.id, r]))
+  }
+  async function enviar(antes, depois) {
+    const relatorios = [antes, depois]
+    let envio
+    await ctx.medirQuadrosTela(fontes, new Map(), {
+      stats: async () => [{ pessoa: 'par', relatorio: relatorios.shift() }],
+    }, () => true, (evento, campos) => { if (evento === 'envio_tela') envio = campos })
+    return envio
+  }
+  const antes = snapshot(0), depois = snapshot(1)
+  const envio = await enviar(antes, depois)
+  assert.deepEqual({ ...envio.cargaConcorrente }, { audioKbps: 160, outroVideoKbps: 200 })
+  assert.equal(envio.filaEnvioMsPorPacote, 20)
+  depois.delete('mic')
+  depois.get('tela').packetsSent = antes.get('tela').packetsSent
+  const incompleto = await enviar(antes, depois)
+  assert.equal(incompleto.cargaConcorrente, undefined)
+  assert.equal(incompleto.filaEnvioMsPorPacote, undefined)
+})
