@@ -65,6 +65,39 @@ const relato = (envio, extra = {}) => ({
   config: { maxKbps: 4000 }, recebidoEm: Date.now(), ...extra,
 })
 
+test('correlaciona captura, encoder e receptor por stream e geração, mesmo sem leitor de pixels', async () => {
+  const f = fixture()
+  const track = { id: 'screen', getSettings: () => ({ frameRate: 60 }) }
+  const fonte = { tipo: 'tela-video', id: 'tela-2/video', geracao: 2, stream: { id: 'msid' },
+    track, inicioCaptura: Date.now() - 10000 }
+  const registro = { lista: () => [fonte], porId: () => fonte }
+  const pessoa = { telas: new Map([['msid', stream('remote-screen')]]), estado: { fontes: [
+    { tipo: 'tela-video', id: fonte.id, geracao: 2, stream: 'msid' },
+  ] } }
+  let tick = 0
+  const transporte = { nome: 'mesh', async stats() {
+    const timestamp = 1000 + 1500 * tick
+    const stats = [{ ...source, frames: 90 * tick },
+      out({ framesEncoded: 3 * tick, timestamp }), incoming({ framesDecoded: 3 * tick, timestamp })]
+    tick++
+    return [{ pessoa: 'peer', relatorio: new Map(stats.map(r => [r.id, r])) }]
+  } }
+  f.state.setTimeout = queueMicrotask
+  const linhas = new Map()
+  await f.state.medirQuadrosTela(registro, new Map([['peer', pessoa]]), transporte, () => true,
+    (evento, campos) => linhas.set(evento, campos))
+  assert.equal(linhas.size, 3)
+  for (const campos of linhas.values()) {
+    assert.equal(campos.stream, 'msid')
+    assert.equal(campos.geracao, 2)
+    assert.equal(campos.janela, linhas.get('captura_tela').janela)
+  }
+  assert.equal(linhas.get('captura_tela').observacao, 'indisponivel')
+  assert.equal(linhas.get('envio_tela').quadrosCapturados, 90)
+  assert.equal(linhas.get('envio_tela').quadrosCodificados, 3)
+  assert.equal(linhas.get('recepcao_tela').recebe.fps, 2)
+})
+
 test('receptor mostra a causa relatada pelo emissor: banda via TURN/tcp', async () => {
   const f = fixture()
   f.p.relato = relato({ limite: 'bandwidth', alvoKbps: 140 },
@@ -85,7 +118,7 @@ test('causas na ordem em que uma esconde a outra', () => {
   assert.equal(d({}, relato({ limite: 'bandwidth', alvoKbps: 3900 })), 'teto de 4000kbps configurado por A')
   assert.equal(d({}, relato({ limite: 'bandwidth', alvoKbps: 900 })), 'banda de A: estimativa 5000kbps')
   // maintain-resolution: Chrome diz 'none', mas o encoder manda 2 de 30 quadros.
-  assert.equal(d({}, relato({ fps: 2, fpsCaptura: 30, alvoKbps: 140 })), 'banda de A: estimativa 5000kbps · 2 de 30fps')
+  assert.equal(d({}, relato({ fps: 2, fpsCaptura: 30, alvoKbps: 140 })), 'envio de A: 2 fps codificados, 30 fps na captura')
   assert.equal(d({}, relato({ fps: 5, fpsCaptura: 5 })), '')
   assert.equal(d({ descartadosPorS: 5, decoder: 'libvpx' }, relato()), 'seu navegador descarta quadros (decoder libvpx)')
   assert.equal(d({}, undefined), 'sem relato do emissor')

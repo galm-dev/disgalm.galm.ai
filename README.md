@@ -229,6 +229,25 @@ Tudo vai ao `console.log` do Worker. Com os secrets `BETTERSTACK_TOKEN` e
 `BETTERSTACK_HOST`, também vai ao Better Stack. O plano gratuito do Workers não
 tem Logpush, então o próprio Worker faz o envio.
 
+Para investigar uma tela que perde fluidez com o tempo, filtre a sala na fonte
+Disgalm e ordene por horário. `ciclo_tela` marca início, fim e recaptura.
+Cada novo compartilhamento ganha outro `stream`; recapturar preserva o stream
+e sobe a `geracao`. Esses dois campos ligam o emissor aos receptores. A
+`idadeMs` do emissor conta desde o início daquela geração.
+
+A cada 10 s, `captura_tela` compara quadros consecutivos da track original
+por 1,5 s em uma imagem reduzida a 96 × 54. Só envia contagens. Divida
+`mudancas` pela duração em segundos para estimar mudanças visíveis por segundo.
+Detalhes pequenos podem desaparecer na redução. Confira `comparacoes` e
+`quadrosObservados` antes de interpretar zero mudanças. Um cliente sem acesso
+aos quadros registra `observacao=indisponivel`.
+
+`envio_tela` com a mesma `janela` do emissor inclui os contadores da fonte e
+do encoder, bitrate, limitação e estimativa de rede para cada destino.
+`recepcao_tela` inclui decodificação, descartes, perda, jitter e congelamentos.
+O receptor amostra no próprio relógio. Cruze por stream, geração e horário.
+Os totais RTP permitem calcular deltas entre janelas do mesmo SSRC.
+
 De hora em hora (cron `10 * * * *`), o Worker consulta o consumo do TURN da
 Cloudflare e manda o evento `turn_uso`: `egress_bytes_periodo` e
 `ingress_bytes_periodo` da hora cheia anterior, `egress_bytes_mes`,
