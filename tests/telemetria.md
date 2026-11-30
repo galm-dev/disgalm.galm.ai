@@ -35,8 +35,9 @@ A tela agora usa `degradationPreference = 'maintain-resolution'`. Sem banda,
 os quadros caem e a resolução fica. A câmera não mudou. Se o navegador não
 aplicar a preferência, o log registra o valor lido do sender.
 
-Quando falta banda, o Chrome relata o limite `none` nesse modo. O diagnóstico
-detecta a falta quando o encoder envia menos da metade dos quadros capturados.
+Neste ensaio, o Chrome relatou `none` durante a limitação de banda. Na chamada,
+uma queda de FPS com `none` mostra as duas taxas medidas. A taxa de captura
+também conta imagens repetidas.
 
 ## Telemetria
 

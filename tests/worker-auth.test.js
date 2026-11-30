@@ -255,7 +255,9 @@ test('telemetria exige membro e origem, limpa o lote e repassa ao Better Stack c
         headers: { Origin: origin, 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth}` }) },
         body: typeof corpo === 'string' ? corpo : JSON.stringify(corpo) }), env, ctx)
     const lote = { eventos: [{ evento: 'ice', par: 'bbbb0002', estado: 'failed', sala: 'outra', sub: 'falso',
-      detalhe: { a: 1 } }, { sem: 'evento' }] }
+      detalhe: { a: 1 } }, { sem: 'evento' }, { evento: 'captura_tela', fonte: 'tela-2/video',
+        stream: 'stream-de-teste', geracao: 2, janela: 123456, duracaoMs: 1501,
+        observacao: 'amostrada', quadrosObservados: 46, comparacoes: 45, mudancas: 3 }] }
     assert.equal((await post(lote, { origin: 'https://evil.example' })).status, 403)
     assert.equal((await post(lote, { auth: null })).status, 401)
     assert.equal((await post('não é json')).status, 400)
@@ -267,7 +269,9 @@ test('telemetria exige membro e origem, limpa o lote e repassa ao Better Stack c
     assert.equal(enviados[0].url, 'https://logs.example')
     assert.equal(enviados[0].init.headers.authorization, 'Bearer segredo')
     const [linha, ...resto] = JSON.parse(enviados[0].init.body)
-    assert.equal(resto.length, 0)
+    assert.equal(resto.length, 1)
+    assert.deepEqual(resto[0], { ...lote.eventos[2], dt: resto[0].dt, message: 'captura_tela',
+      origem: 'navegador', sala: 'galm', sub: 'person-1', papel: 'member' })
     assert.equal(linha.evento, 'ice')
     assert.equal(linha.message, 'ice')
     assert.equal(linha.origem, 'navegador')

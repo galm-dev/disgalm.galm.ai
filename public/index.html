@@ -266,6 +266,7 @@
   <script src="/ruido.js"></script>
   <script src="/transporte.js"></script>
   <script src="/fontes.js"></script>
+  <script src="/quadros-tela.js"></script>
   <script src="/transporte-mesh.js"></script>
   <script src="/transporte-cloudflare.js"></script>
   <script>
@@ -318,7 +319,20 @@
       }).catch(() => {})
     }
     setInterval(() => enviarTelemetria(), 10_000)
-    addEventListener('pagehide', () => {
+    let medindoQuadros = false
+    setInterval(async () => {
+      if (medindoQuadros || !sala || !telas.length && ![...pessoas.values()].some(p => p.telas.size)) return
+      medindoQuadros = true
+      const chamada = sala, atual = transporte
+      try {
+        await medirQuadrosTela(fontes, pessoas, atual, () => chamada === sala && atual === transporte, telemetria)
+      } catch (e) {
+        if (sala === chamada && atual === transporte) telemetria('amostra_tela_falhou', { erro: e.name })
+      }
+      finally { medindoQuadros = false }
+    }, 10_000)
+    addEventListener('pagehide', e => {
+      if (!e?.persisted) encerrarCiclosTela('pagina_fechada')
       transporte.relatarUso()
       enviarTelemetria(true)
     })
@@ -364,6 +378,19 @@
     // camStream e telas continuam sendo a captura; o transporte só vê fontes.
     const fontes = disgalmFontes.criarRegistro()
     let fonteMic = null
+
+    function cicloTela(f, acao, motivo) {
+      if (!sala || f?.tipo !== 'tela-video') return
+      if (acao === 'inicio' || acao === 'recaptura') f.inicioCaptura = Date.now()
+      const s = f.track.getSettings?.() || {}
+      telemetria('ciclo_tela', { acao, motivo, fonte: f.id, geracao: f.geracao, stream: f.stream.id,
+        idadeMs: Date.now() - f.inicioCaptura, modo: transporte.nome, superficie: s.displaySurface,
+        largura: s.width, altura: s.height, fpsConfigurado: s.frameRate, fpsPedido: qualidade.captura.fps })
+    }
+
+    function encerrarCiclosTela(motivo) {
+      for (const f of fontes.lista()) cicloTela(f, 'fim', motivo)
+    }
 
     // Quem está na sala, como a interface mostra: nome, foto, estado anunciado e
     // a mídia recebida. Não guarda conexão: isso é do transporte.
@@ -715,8 +742,11 @@
       telas.push(tela)
       // Vídeo e áudio da mesma tela levam o mesmo id lógico de tela.
       const idTela = fontes.novaTela()
-      for (const t of tela.getTracks())
-        transporte.publicar(fontes.abrir(t.kind === 'video' ? 'tela-video' : 'tela-audio', t, tela, { tela: idTela }))
+      for (const t of tela.getTracks()) {
+        const f = fontes.abrir(t.kind === 'video' ? 'tela-video' : 'tela-audio', t, tela, { tela: idTela })
+        cicloTela(f, 'inicio')
+        transporte.publicar(f)
+      }
       atualizarBotoesTela()
       desenharTile('local')
       telaVista.set('local', tela.id)
@@ -743,7 +773,9 @@
         const fonte = antigo && fontes.porTrack(antigo)
         if (fonte) {
           await transporte.substituir(fonte, novoT)
+          cicloTela(fonte, 'fim', 'recaptura')
           fontes.substituir(fonte, novoT)
+          cicloTela(fonte, 'recaptura')
         }
         if (antigo) { tela.removeTrack(antigo); antigo.stop() }
         tela.addTrack(novoT)
@@ -764,11 +796,15 @@
       await aplicarQualidade()
     }
 
-    function pararTela(tela) {
+    function pararTela(tela, motivo = 'controle') {
       const i = telas.indexOf(tela)
       if (i < 0) return
       telas.splice(i, 1)
-      for (const f of fontes.doStream(tela)) { transporte.parar(f); fontes.fechar(f) }
+      for (const f of fontes.doStream(tela)) {
+        cicloTela(f, 'fim', motivo)
+        transporte.parar(f)
+        fontes.fechar(f)
+      }
       for (const t of tela.getTracks()) t.stop()
       atualizarBotoesTela()
       desenharTile('local')
@@ -781,7 +817,7 @@
     // "Parar de compartilhar" na barra do navegador encerra a track sem passar
     // pelo menu; o som vem daqui. Vídeo e áudio terminam juntos, mas só o
     // primeiro acha a tela, então toca uma vez.
-    const pararTelaPeloNavegador = tela => mexerNasTelas(() => pararTela(tela))
+    const pararTelaPeloNavegador = tela => mexerNasTelas(() => pararTela(tela, 'track_encerrada'))
 
     // Sem dizer o que é, "Tela 2" não diz qual parar. displaySurface diz o tipo;
     // o rótulo da track só ajuda quando é um nome (título da janela), não um id
@@ -1395,16 +1431,16 @@
       const perda = Math.max(recebe.perda ?? 0, env?.perda ?? 0)
       if (env?.limite === 'cpu') return `CPU de ${nome} (encoder ${env.encoder ?? '?'})`
       if (perda > 0.05) return `perda de ${Math.round(perda * 100)}% entre ${nome} e você`
-      // Com maintain-resolution o Chrome relata limite 'none' mesmo sem banda:
-      // a falta aparece como quadros capturados que o encoder não envia.
+      // A taxa da fonte também conta imagens repetidas.
       const semQuadros = env?.fps < env?.fpsCaptura * 0.5
-      if (env?.limite === 'bandwidth' || semQuadros) {
+      if (env?.limite === 'bandwidth') {
         if (cfg?.maxKbps && env.alvoKbps >= cfg.maxKbps * 0.9)
           return `teto de ${cfg.maxKbps}kbps configurado por ${nome}`
         const tcp = tr?.caminho?.match(/^relay\/(tcp|tls)/)
         return `banda de ${nome}: estimativa ${tr?.bweKbps ?? '?'}kbps${tcp ? ` via TURN/${tcp[1]}` : ''}` +
           (semQuadros ? ` · ${env.fps} de ${env.fpsCaptura}fps` : '')
       }
+      if (semQuadros) return `envio de ${nome}: ${env.fps} fps codificados, ${env.fpsCaptura} fps na captura`
       if (recebe.descartadosPorS > 1) return `seu navegador descarta quadros (decoder ${recebe.decoder ?? '?'})`
       if (!relato) return 'sem relato do emissor'
       return ''
@@ -1880,6 +1916,7 @@
     // o microfone é liberado até a próxima entrada.
     function sairDaSala() {
       if (!sala) return
+      encerrarCiclosTela('saida_da_sala')
       transporte.relatarUso()
       telemetria('saiu_da_sala')
       enviarTelemetria()
