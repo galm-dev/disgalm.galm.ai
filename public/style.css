@@ -1193,17 +1193,29 @@ button.channel:hover:not(:disabled) {
   padding: 4px 24px 24px;
 }
 .settings-body > label,
-.settings-body #manual label {
+.settings-body #manual label,
+.settings-body #avancado label {
   display: block;
   color: var(--fg-2);
   font-size: 12px;
   font-weight: 500;
   margin: 16px 0 6px;
 }
-.settings-body > label.check {
+.settings-body > label.check,
+.settings-body #avancado label.check {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+#avancado {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+#avancado summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--fg-2);
 }
 #perfil { width: 380px; }
 .profile-preview {

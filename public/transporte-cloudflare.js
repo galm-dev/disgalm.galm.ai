@@ -28,7 +28,7 @@
   const TENTATIVAS_ASSINATURA = 6
   const AMOSTRA_MS = 10_000
 
-  const opusEstereo = sdp => globalThis.criarTransporteMesh?.opusEstereo?.(sdp) ?? sdp
+  const opusEstereo = (sdp, perfis, fontes) => disgalmTransporte.ajustarOpus(sdp, perfis, fontes)
   const desc = d => ({ type: d.type, sdp: d.sdp })
   const chaveDe = f => `${f.dono}/${f.fonte}`
 
@@ -44,6 +44,7 @@
     const bytes = new Map()        // mid → { total, relatado, direcao, fonte, tipo, dono }
     let catalogo = [], versao = 0
     let pc = null, sessao = null, amostrador = null
+    let ultimosLimites = null
     // Cada conexão nova é outra tentativa: trabalho enfileirado para a anterior
     // não roda na nova.
     let tentativa = 0
@@ -169,8 +170,10 @@
       const p = garantirPc()
       const novos = lista.map(fonte => ({ fonte, tr: p.addTransceiver(fonte.track,
         { direction: 'sendonly', streams: fonte.stream ? [fonte.stream] : [] }) }))
+      disgalmTransporte.aplicarPreferenciaCodec(p, app.ordemCodecs?.())
       const oferta = await p.createOffer()
-      oferta.sdp = opusEstereo(oferta.sdp)
+      const perfisOferta = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
+      oferta.sdp = opusEstereo(oferta.sdp, perfisOferta, app.fontes)
       await p.setLocalDescription(oferta)
       await juntarCandidatos(p)
       let r
@@ -186,7 +189,9 @@
         throw e
       }
       // A resposta do SFU nem sempre traz stereo=1; sem ele o Chrome codifica mono.
-      await p.setRemoteDescription({ type: 'answer', sdp: opusEstereo(r.sdp.sdp) })
+      // Para o mic, mantém perfil 'voz' (48 kbps mono + DTX) em vez de reservar 128 kbps.
+      const perfisResposta = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
+      await p.setRemoteDescription({ type: 'answer', sdp: opusEstereo(r.sdp.sdp, perfisResposta, app.fontes) })
       await aguardarConexao(p)
       for (const { fonte, tr } of novos) {
         const res = r.fontes?.find(x => x.fonte === fonte.id)
@@ -194,6 +199,10 @@
         if (ok) {
           pubs.set(fonte.id, { fonte, tr, mid: tr.mid })
           bytes.set(tr.mid, { total: 0, relatado: 0, direcao: 'envio', fonte: fonte.id, tipo: fonte.tipo })
+          if (ultimosLimites) {
+            const lim = ultimosLimites(fonte)
+            if (lim) await disgalmTransporte.aplicarParametrosSender(tr.sender, lim, log)
+          }
         } else tr.sender.replaceTrack(null).catch(() => {})
         telemetria('sfu_publicou', { fonte: fonte.id, tipo: fonte.tipo, ok, erro: res?.erro ?? (res ? null : 'sem resultado') })
       }
@@ -269,7 +278,10 @@
       if (r?.renegociar && r.sdp?.type === 'offer') {
         await p.setRemoteDescription(r.sdp)
         const resposta = await p.createAnswer()
-        resposta.sdp = opusEstereo(resposta.sdp)
+        const perfisSub = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
+        for (const s of subs.values())
+          if (s.mid) perfisSub.set(String(s.mid), s.tipo === 'mic' ? 'voz' : 'estereo')
+        resposta.sdp = opusEstereo(resposta.sdp, perfisSub, app.fontes)
         await p.setLocalDescription(resposta)
         await juntarCandidatos(p)
         await api('renegociar', { sessao, sdp: desc(p.localDescription) })
@@ -419,16 +431,11 @@
       },
 
       async aplicarEnvio(limites) {
+        ultimosLimites = limites
         for (const { fonte, tr } of pubs.values()) {
-          if (tr.sender.track?.kind !== 'video') continue
+          if (!tr.sender?.track) continue
           const lim = limites(fonte)
-          if (!lim) continue
-          const par = tr.sender.getParameters()
-          par.encodings = par.encodings?.length ? par.encodings : [{}]
-          par.encodings[0].maxBitrate = lim.maxBitrate
-          par.encodings[0].maxFramerate = lim.maxFramerate
-          if (lim.degradacao) par.degradationPreference = lim.degradacao
-          await tr.sender.setParameters(par).catch(e => log('setParameters:', e.message))
+          if (lim) await disgalmTransporte.aplicarParametrosSender(tr.sender, lim, log)
         }
       },
 
