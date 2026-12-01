@@ -170,13 +170,13 @@
       ><select id="preset" title="qualidade da sua tela">
         <option value="codigo">Código · 1080p 5fps</option>
         <option value="equil" selected>Equilíbrio · 1080p 30fps</option>
-        <option value="fluido">Fluido · 1080p 120fps</option>
+        <option value="fluido60">Fluido · 1080p 60fps</option>
+        <option value="fluido">Ultra fluido · 1080p 120fps</option>
         <option value="jogo">Jogo · 1440p 60fps</option>
         <option value="max">Máximo · 4K 60fps</option>
         <option value="manual">Manual…</option>
       </select>
       <button id="b-recap" hidden></button>
-      <label class="check"><input type="checkbox" id="sorelay" /> Forçar conexão via relay (TURN) na próxima sala</label>
       <label class="check"><input type="checkbox" id="verstats" /> Mostrar estatísticas de vídeo nos participantes</label>
       <span id="manual" hidden>
         <label for="res">Resolução</label
@@ -195,29 +195,40 @@
           <option>60</option>
           <option>120</option>
         </select>
-        <label for="kbps">Bitrate por pessoa</label
+        <label for="kbps">Bitrate máximo por pessoa</label
         ><select id="kbps">
-          <option value="1000">1 Mbps</option>
+          <option value="0" selected>Automático (segue a conexão)</option>
           <option value="2500">2,5 Mbps</option>
-          <option value="4000" selected>4 Mbps</option>
+          <option value="4000">4 Mbps</option>
           <option value="8000">8 Mbps</option>
-          <option value="15000">15 Mbps</option>
+          <option value="12000">12 Mbps</option>
+          <option value="18000">18 Mbps</option>
           <option value="25000">25 Mbps</option>
           <option value="40000">40 Mbps</option>
         </select>
       </span>
-
-      <label for="orc">Teto total de vídeo enviado</label>
-      <select
-        id="orc"
-        title="orçamento total de subida, dividido entre os pares"
-      >
-        <option value="0">sem teto total</option>
-        <option value="10000">total 10 Mbps</option>
-        <option value="20000" selected>total 20 Mbps</option>
-        <option value="40000">total 40 Mbps</option>
-        <option value="80000">total 80 Mbps</option>
-      </select>
+      <details id="avancado">
+        <summary>Ajustes avançados de rede e codec</summary>
+        <label for="codec">Codec de vídeo preferido</label>
+        <select id="codec" title="ordem de preferência negociada na chamada">
+          <option value="auto" selected>Automático (AV1 → VP9 → VP8)</option>
+          <option value="vp9">VP9 (mais leve que AV1 em CPU antiga)</option>
+          <option value="vp8">VP8 (compatibilidade máxima)</option>
+          <option value="h264">H.264 (quando suportado pelo app)</option>
+        </select>
+        <label for="orc">Teto total de vídeo enviado (malha)</label>
+        <select
+          id="orc"
+          title="orçamento total de subida, dividido entre os pares quando limitado"
+        >
+          <option value="0" selected>Automático (sem teto fixo)</option>
+          <option value="10000">total 10 Mbps</option>
+          <option value="20000">total 20 Mbps</option>
+          <option value="40000">total 40 Mbps</option>
+          <option value="80000">total 80 Mbps</option>
+        </select>
+        <label class="check"><input type="checkbox" id="sorelay" /> Forçar conexão via relay (TURN) na próxima sala</label>
+      </details>
       <label for="ruido">Supressão de ruído do microfone</label
       ><select id="ruido">
         <option value="rnnoise">RNNoise (rede neural leve)</option>
@@ -330,7 +341,7 @@
         if (sala === chamada && atual === transporte) telemetria('amostra_tela_falhou', { erro: e.name })
       }
       finally { medindoQuadros = false }
-    }, 10_000)
+    }, 15_000)
     addEventListener('pagehide', e => {
       if (!e?.persisted) encerrarCiclosTela('pagina_fechada')
       transporte.relatarUso()
@@ -349,17 +360,39 @@
     // Cada preset tem duas partes: o que a captura pede (resolução, fps, dica)
     // e o teto de envio de uma cópia da tela. Como esse teto se divide entre
     // cópias e telas é conta do transporte (planejarEnvio).
-    const PRESETS = {
-      codigo: { captura: { w: 1920, h: 1080, fps: 5,   hint: 'detail' }, envio: { kbps: 1500 } },
-      equil:  { captura: { w: 1920, h: 1080, fps: 30,  hint: 'motion' }, envio: { kbps: 4000 } },
-      fluido: { captura: { w: 1920, h: 1080, fps: 120, hint: 'motion' }, envio: { kbps: 15000 } },
-      jogo:   { captura: { w: 2560, h: 1440, fps: 60,  hint: 'motion' }, envio: { kbps: 12000 } },
-      max:    { captura: { w: 3840, h: 2160, fps: 60,  hint: 'motion' }, envio: { kbps: 25000 } },
+    // Teto automático generoso por resolução e fps: o controle de congestionamento
+    // do WebRTC (GCC) já adapta o bitrate em tempo real por espectador; o teto só
+    // impede sondas exageradas sem estrangular redes boas.
+    function bitrateAutomatico(w, h, fps) {
+      const pixels = w * h
+      const base = pixels >= 3840 * 2160 ? 22000 : pixels >= 2560 * 1440 ? 14000 : pixels >= 1920 * 1080 ? 8000 : 5000
+      const fator = fps <= 10 ? 0.4 : fps <= 30 ? 1 : fps <= 60 ? 1.5 : 2.25
+      return Math.min(35000, Math.max(2500, Math.round(base * fator / 500) * 500))
     }
+
+    const PRESETS = {
+      codigo:   { captura: { w: 1920, h: 1080, fps: 5,   hint: 'detail' }, envio: { kbps: 3000 } },
+      equil:    { captura: { w: 1920, h: 1080, fps: 30,  hint: 'motion' }, envio: { kbps: 8000 } },
+      fluido60: { captura: { w: 1920, h: 1080, fps: 60,  hint: 'motion' }, envio: { kbps: 12000 } },
+      fluido:   { captura: { w: 1920, h: 1080, fps: 120, hint: 'motion' }, envio: { kbps: 18000 } },
+      jogo:     { captura: { w: 2560, h: 1440, fps: 60,  hint: 'motion' }, envio: { kbps: 18000 } },
+      max:      { captura: { w: 3840, h: 2160, fps: 60,  hint: 'motion' }, envio: { kbps: 30000 } },
+    }
+    const CODECS_OPCOES = {
+      auto: ['video/av1', 'video/vp9', 'video/vp8', 'video/h264'],
+      vp9:  ['video/vp9', 'video/av1', 'video/vp8', 'video/h264'],
+      vp8:  ['video/vp8', 'video/vp9', 'video/av1', 'video/h264'],
+      h264: ['video/h264', 'video/av1', 'video/vp9', 'video/vp8'],
+    }
+    const ordemCodecs = () => CODECS_OPCOES[$('codec')?.value] ?? CODECS_OPCOES.auto
     const copiarPreset = p => ({ captura: { ...p.captura }, envio: { ...p.envio } })
     let qualidade = copiarPreset(PRESETS.equil)
     // Rosto se move: quadros valem mais que nitidez, e não precisa do bitrate de tela.
     const CAMERA = { captura: { w: 1280, h: 720, fps: 30, hint: 'motion' }, envio: { kbps: 800 } }
+    const AUDIO_ENVIO = {
+      mic: { audio: true, maxBitrate: 48_000, networkPriority: 'high' },
+      'tela-audio': { audio: true, maxBitrate: 128_000, networkPriority: 'medium' },
+    }
 
     let ws, meuId, ice, micStream, camStream
     // Cada tela é um MediaStream próprio, na ordem em que foi aberta. Só uma leva
@@ -404,6 +437,7 @@
       nome: nomeDe,
       ice: () => ice,
       soRelay: () => $('sorelay').checked,
+      ordemCodecs,
       sinalizar: (para, data) => sinalizar(para, data),
       sinalizacaoAberta: () => ws?.readyState === 1,
       fontes,
@@ -873,13 +907,15 @@
 
       const { kbpsPorTela } = planoEnvio()
       await transporte.aplicarEnvio(fonte =>
+        AUDIO_ENVIO[fonte.tipo]
         // Câmera e tela dividem o mesmo uplink mas não o mesmo teto: rosto em
         // 800 kbps é bom, e o resto fica para a tela.
-        fonte.tipo === 'camera' ? { maxBitrate: CAMERA.envio.kbps * 1000, maxFramerate: CAMERA.captura.fps }
+        ?? (fonte.tipo === 'camera' ? { maxBitrate: CAMERA.envio.kbps * 1000, maxFramerate: CAMERA.captura.fps, networkPriority: 'medium' }
         // Tela ilegível é pior que tela lenta: sem banda, o encoder descarta
-        // quadros e mantém a resolução. A câmera segue a dica 'motion'.
-        : fonte.tipo === 'tela-video' ? { maxBitrate: kbpsPorTela * 1000, maxFramerate: q.fps, degradacao: 'maintain-resolution' }
-        : null)
+        // quadros e mantém a resolução. Em >=30 fps pede L1T2 para suavizar quedas.
+        : fonte.tipo === 'tela-video' ? { maxBitrate: kbpsPorTela * 1000, maxFramerate: q.fps,
+            degradacao: 'maintain-resolution', networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode: 'L1T2' }) }
+        : null))
 
       const s = vt?.getSettings()
       if (s) {
@@ -1370,6 +1406,7 @@
         trocasDeResolucao: r.qualityLimitationResolutionChanges,
         codec: st.get(r.codecId)?.mimeType,
         encoder: r.encoderImplementation,
+        eficiente: r.powerEfficientEncoder,
         nack: r.nackCount, pli: r.pliCount,
         perda: retorno?.fractionLost,
         rttMs: emMs(retorno?.roundTripTime),
@@ -1396,13 +1433,25 @@
       }
     }
 
+    // Classifica só a família do candidato local sem nunca expor IP cru: ajuda
+    // a perceber se o ICE preferiu VPN/Tailscale (100.64/10, fd7a:115c:) ou IPv6.
+    function tipoIp(endereco) {
+      if (typeof endereco !== 'string' || !endereco) return undefined
+      if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(endereco) || /^fd7a:115c:/i.test(endereco)) return 'vpn'
+      if (endereco.includes(':')) return 'ipv6'
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(endereco)) return 'ipv4'
+      return undefined
+    }
+
     // TURN sobre TCP/TLS é o suspeito clássico de banda baixa com congelamento,
     // por isso o caminho mostra o protocolo até o relay, não o do relay ao par.
     function resumoTransporte(st, cp) {
       if (!cp) return null
       const l = st.get(cp.localCandidateId), r = st.get(cp.remoteCandidateId)
+      const ipTipo = tipoIp(l?.address)
       return {
         caminho: l && r ? `${l.candidateType}/${l.relayProtocol ?? l.protocol} → ${r.candidateType}` : undefined,
+        ...(ipTipo && { ipTipo }),
         relay: l?.candidateType === 'relay' ? l.url ?? l.address : undefined,
         bweKbps: typeof cp.availableOutgoingBitrate === 'number'
           ? Math.round(cp.availableOutgoingBitrate / 1000) : undefined,
@@ -1433,14 +1482,24 @@
       if (perda > 0.05) return `perda de ${Math.round(perda * 100)}% entre ${nome} e você`
       // A taxa da fonte também conta imagens repetidas.
       const semQuadros = env?.fps < env?.fpsCaptura * 0.5
+      // Picos de latência/jitter com perda baixa indicam fila na rede (Wi-Fi
+      // 2.4 GHz congestionado ou bufferbloat), derrubando o BWE sem perda.
+      const rttAlto = Math.max(tr?.rttMs ?? 0, env?.rttMs ?? 0)
+      const filaRede = perda <= 0.05 && ((recebe.jitterMs ?? 0) >= 80 || rttAlto >= 120)
       if (env?.limite === 'bandwidth') {
         if (cfg?.maxKbps && env.alvoKbps >= cfg.maxKbps * 0.9)
           return `teto de ${cfg.maxKbps}kbps configurado por ${nome}`
         const tcp = tr?.caminho?.match(/^relay\/(tcp|tls)/)
+        if (!tcp && filaRede)
+          return `latência/jitter na rede (${recebe.jitterMs ? `jitter ${recebe.jitterMs}ms` : `RTT ${rttAlto}ms`}, sem perda) · estimativa ${tr?.bweKbps ?? '?'}kbps`
         return `banda de ${nome}: estimativa ${tr?.bweKbps ?? '?'}kbps${tcp ? ` via TURN/${tcp[1]}` : ''}` +
           (semQuadros ? ` · ${env.fps} de ${env.fpsCaptura}fps` : '')
       }
-      if (semQuadros) return `envio de ${nome}: ${env.fps} fps codificados, ${env.fpsCaptura} fps na captura`
+      if (semQuadros) {
+        if (filaRede)
+          return `latência/jitter na rede (${recebe.jitterMs ? `jitter ${recebe.jitterMs}ms` : `RTT ${rttAlto}ms`}, sem perda) · ${env.fps} de ${env.fpsCaptura}fps`
+        return `envio de ${nome}: ${env.fps} fps codificados, ${env.fpsCaptura} fps na captura`
+      }
       if (recebe.descartadosPorS > 1) return `seu navegador descarta quadros (decoder ${recebe.decoder ?? '?'})`
       if (!relato) return 'sem relato do emissor'
       return ''
@@ -1784,6 +1843,7 @@
       // Quem já estava na sala anuncia ao receber o peer-join; o lado que entra
       // anuncia aqui, senão os outros o veriam de microfone aberto.
       anunciar()
+      aplicarQualidade()
       atualizarDiag()
     }
 
@@ -2317,7 +2377,16 @@
     function lerManual() {
       const [w, h] = $('res').value.split('x').map(Number)
       const fps = +$('fps').value
-      qualidade = { captura: { w, h, fps, hint: fps <= 10 ? 'detail' : 'motion' }, envio: { kbps: +$('kbps').value } }
+      const manualKbps = +($('kbps').value || 0)
+      qualidade = { captura: { w, h, fps, hint: fps <= 10 ? 'detail' : 'motion' },
+        envio: { kbps: manualKbps || bitrateAutomatico(w, h, fps) } }
+    }
+
+    const codecSalvo = lerLocal('disgalm.codec')
+    if (codecSalvo && CODECS_OPCOES[codecSalvo] && $('codec')) $('codec').value = codecSalvo
+    if ($('codec')) $('codec').onchange = () => {
+      gravarLocal('disgalm.codec', $('codec').value === 'auto' ? '' : $('codec').value)
+      log(`codec preferido: ${$('codec').value} (vale para a próxima negociação)`)
     }
 
     $('preset').onchange = () => {
@@ -2326,10 +2395,10 @@
       if (v === 'manual') lerManual()
       else {
         qualidade = copiarPreset(PRESETS[v])
-        const { captura: c, envio } = qualidade
+        const { captura: c } = qualidade
         $('res').value = `${c.w}x${c.h}`
         $('fps').value = String(c.fps)
-        $('kbps').value = String(envio.kbps)
+        $('kbps').value = '0'
       }
       aplicarQualidade()
     }

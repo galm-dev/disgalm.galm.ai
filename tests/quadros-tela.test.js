@@ -82,3 +82,30 @@ test('envio mede fila por pacote e apenas a carga concorrente do mesmo transport
   assert.equal(incompleto.cargaConcorrente, undefined)
   assert.equal(incompleto.filaEnvioMsPorPacote, undefined)
 })
+
+test('intervaloMinMs limita readbacks de GPU mantendo todos os quadros fechados', async () => {
+  const imagens = [1, 2, 3, 4, 5, 6]
+  let pixel, fechados = 0, leituras = 0, relogio = 0
+  const tempos = [0, 20, 40, 110, 130, 220]
+  const leitor = {
+    async read() {
+      if (!imagens.length) return { done: true }
+      relogio = tempos.shift()
+      return { value: { pixel: imagens.shift(), close() { fechados++ } } }
+    },
+    async cancel() {}, releaseLock() {},
+  }
+  const ctx = {
+    clearTimeout, setTimeout, performance: { now: () => relogio },
+    MediaStreamTrackProcessor: class { readable = { getReader: () => leitor } },
+    OffscreenCanvas: class {
+      getContext() { return { drawImage(q) { pixel = q.pixel }, getImageData: () => { leituras++; return { data: [pixel] } } } }
+    },
+  }
+  runInNewContext(lerPublico('quadros-tela.js'), ctx)
+  const r = await ctx.observarQuadrosTela({}, 1500, 100)
+  assert.equal(fechados, 6)
+  assert.equal(leituras, 3)
+  assert.equal(r.quadrosObservados, 3)
+  assert.equal(r.mudancas, 2)
+})

@@ -1,6 +1,8 @@
 // Compara a imagem ANTES do encoder. O primeiro quadro é a referência. Só as
 // contagens saem desta função. A resolução reduzida torna a comparação aproximada.
-async function observarQuadrosTela(track, janelaMs) {
+// intervaloMinMs limita os readbacks GPU→CPU (ex.: 100 ms ≈ 10 Hz em produção)
+// sem travar o leitor: quadros pulados são fechados na hora.
+async function observarQuadrosTela(track, janelaMs, intervaloMinMs = 0) {
   if (!globalThis.MediaStreamTrackProcessor) return { observacao: 'indisponivel' }
   let leitor, timer
   try {
@@ -10,14 +12,18 @@ async function observarQuadrosTela(track, janelaMs) {
     leitor = processor.readable.getReader()
     timer = setTimeout(() => leitor.cancel().catch(() => {}), janelaMs)
     const inicio = performance.now()
-    let anterior, observados = 0, mudancas = 0
+    let anterior, observados = 0, mudancas = 0, ultimaAmostra = -Infinity
     for (;;) {
       const { value: quadro, done } = await leitor.read()
       if (done) break
+      const agora = performance.now()
+      const ler = agora - inicio < janelaMs && (!intervaloMinMs || agora - ultimaAmostra >= intervaloMinMs)
       try {
-        if (performance.now() - inicio >= janelaMs) break
+        if (agora - inicio >= janelaMs) break
+        if (!ler) continue
         ctx.drawImage(quadro, 0, 0, canvas.width, canvas.height)
       } finally { quadro.close() }
+      ultimaAmostra = agora
       const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
       if (anterior && pixels.some((valor, i) => valor !== anterior[i])) mudancas++
       anterior = pixels
@@ -79,7 +85,7 @@ async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emitir) {
   const janelaMs = 1500
   const janela = Date.now()
   const [observacoes] = await Promise.all([
-    Promise.all(telas.map(t => observarQuadrosTela(t.track, janelaMs))),
+    Promise.all(telas.map(t => observarQuadrosTela(t.track, janelaMs, 100))),
     new Promise(resolve => setTimeout(resolve, janelaMs)),
   ])
   if (!ativa()) return

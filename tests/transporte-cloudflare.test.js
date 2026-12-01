@@ -439,3 +439,25 @@ test('credencial TURN renovada: só quem chega ao SFU pelo relay refaz a sessão
   assert.deepEqual(estado(a).publicadas, ['mic-1'])
   assert.deepEqual(estado(b).assinadas.map(s => s.fonte), ['mic-1'])
 })
+
+test('limites de envio configurados antes de publicar no SFU são aplicados assim que a publicação termina', async () => {
+  const sala = criarSala()
+  const a = cliente(sala, 'aaaa0001')
+  const mic = a.mic()
+  a.entrar()
+  await a.t.aplicarEnvio(f =>
+    f.tipo === 'mic' ? { audio: true, maxBitrate: 48000, networkPriority: 'high' }
+    : f.tipo === 'tela-video' ? { maxBitrate: 12000000, maxFramerate: 60, degradacao: 'maintain-resolution', scalabilityMode: 'L1T2' }
+    : null)
+  const [video] = a.tela()
+  a.t.publicar(video)
+  await sala.ocioso()
+  const trMic = a.pc().trs.find(t => t.sender.track === mic.track)
+  const trVid = a.pc().trs.find(t => t.sender.track === video.track)
+  assert.equal(trMic.sender.params.encodings[0].maxBitrate, 48000)
+  assert.equal(trMic.sender.params.encodings[0].networkPriority, 'high')
+  assert.equal(trVid.sender.params.encodings[0].maxBitrate, 12000000)
+  assert.equal(trVid.sender.params.encodings[0].maxFramerate, 60)
+  assert.equal(trVid.sender.params.encodings[0].scalabilityMode, 'L1T2')
+  assert.equal(trVid.sender.params.degradationPreference, 'maintain-resolution')
+})

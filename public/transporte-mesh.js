@@ -3,37 +3,15 @@
 // contrato de transporte.js; a sala não toca nas conexões fora daqui, salvo o
 // diagnóstico, que lê as estatísticas de cada uma.
 (() => {
-  // ---------- Opus estéreo ----------
+  // ---------- Opus por perfil e preferência de codec ----------
 
-  const OPUS = 'stereo=1;sprop-stereo=1;maxaveragebitrate=128000;useinbandfec=1'
+  const opusEstereo = (sdp, perfis, fontes) => disgalmTransporte.ajustarOpus(sdp, perfis, fontes)
 
-  // Em toda seção de áudio, não só na primeira: o som da tela vem numa seção
-  // depois da do microfone, e só a primeira levava stereo=1 (o som da tela
-  // chegava mono, na malha e no SFU). O SFU escreve OPUS em maiúsculas.
-  function opusEstereo(sdp) {
-    const secoes = sdp.split(/\r\n|\n/).reduce((acc, l) => {
-      if (l.startsWith('m=') || !acc.length) acc.push([])
-      acc.at(-1).push(l)
-      return acc
-    }, [])
-    for (const linhas of secoes) {
-      const pts = linhas.flatMap(l => l.match(/^a=rtpmap:(\d+) opus\/48000\/2$/i)?.[1] ?? [])
-      for (const pt of pts) {
-        const i = linhas.findIndex(l => l.startsWith(`a=fmtp:${pt} `))
-        if (i >= 0) {
-          if (!linhas[i].includes('stereo=1')) linhas[i] += ';' + OPUS
-        } else {
-          const j = linhas.findIndex(l => l.startsWith(`a=rtpmap:${pt} `))
-          linhas.splice(j + 1, 0, `a=fmtp:${pt} ${OPUS}`)
-        }
-      }
-    }
-    return secoes.flat().join('\r\n')
-  }
-
-  async function definirLocal(pc) {
+  async function definirLocal(pc, fontes, ordemCodecs) {
+    disgalmTransporte.aplicarPreferenciaCodec(pc, ordemCodecs)
     const sd = pc.signalingState === 'have-remote-offer' ? await pc.createAnswer() : await pc.createOffer()
-    sd.sdp = opusEstereo(sd.sdp)
+    const perfis = disgalmTransporte.perfisOpusDoPc(pc, fontes, pc.remoteDescription?.sdp)
+    sd.sdp = opusEstereo(sd.sdp, perfis, fontes)
     await pc.setLocalDescription(sd)
   }
 
@@ -43,6 +21,17 @@
     disgalmTransporte.conferirGanchos(app)
     const { log, telemetria } = app
     const pares = new Map()
+    let ultimosLimites = null
+
+    async function aplicarNoPar(pc, limites) {
+      if (!limites) return
+      for (const s of pc.getSenders()) {
+        if (!s.track) continue
+        const fonte = app.fontes.porTrack(s.track)
+        const lim = fonte && limites(fonte)
+        if (lim) await disgalmTransporte.aplicarParametrosSender(s, lim, log)
+      }
+    }
 
     // Cada conexão tem id próprio, que vai em toda mensagem: é assim que se
     // percebe que o outro lado recriou a dele e a nossa ficou órfã.
@@ -135,12 +124,19 @@
         return negociar()
       }
       const negociar = async () => {
+        if (p.fazendoOferta) { p.renegociarDepois = true; return }
         try {
           p.fazendoOferta = true
-          await definirLocal(pc)
+          await definirLocal(pc, app.fontes, app.ordemCodecs?.())
           if (pares.get(id) === p) sinalizarPar(id, { description: pc.localDescription })
         } catch (e) { log('negotiationneeded:', e.message); telemetria('negociacao_erro', { par: id, erro: e.message }) }
-        finally { p.fazendoOferta = false }
+        finally {
+          p.fazendoOferta = false
+          if (p.renegociarDepois && pares.get(id) === p && pc.signalingState === 'stable') {
+            p.renegociarDepois = false
+            negociar()
+          }
+        }
       }
       return p
     }
@@ -237,6 +233,12 @@
       const { pc } = p
       try {
         if (data.description) {
+          // Resposta atrasada de uma oferta que já foi substituída ou revertida
+          // por colisão chega com a conexão em 'stable': ignorar sem derrubar.
+          if (data.description.type === 'answer' && pc.signalingState === 'stable' && !p.fazendoOferta) {
+            telemetria('resposta_ignorada', { par: id })
+            return log(`resposta atrasada de ${app.nome(id)} ignorada`)
+          }
           // receberSinal não tem fila: a renegociação de quem respondeu chega
           // logo atrás da resposta, com setRemoteDescription(answer) ainda
           // pendente e a conexão em have-local-offer. Não é colisão; o
@@ -255,9 +257,11 @@
           // mandada com o id da nova.
           if (pares.get(id) !== p) return
           if (data.description.type === 'offer') {
-            await definirLocal(pc)
+            await definirLocal(pc, app.fontes, app.ordemCodecs?.())
             if (pares.get(id) === p) sinalizarPar(id, { description: pc.localDescription })
           }
+          if (pares.get(id) === p && ultimosLimites && pc.signalingState === 'stable')
+            await aplicarNoPar(pc, ultimosLimites)
         } else if (data.candidate) {
           try { await pc.addIceCandidate(data.candidate) } catch (e) { if (!p.ignorandoOferta) throw e }
         }
@@ -350,22 +354,8 @@
       },
 
       async aplicarEnvio(limites) {
-        for (const [, p] of pares)
-          for (const s of p.pc.getSenders()) {
-            if (s.track?.kind !== 'video') continue
-            const fonte = app.fontes.porTrack(s.track)
-            const lim = fonte && limites(fonte)
-            if (!lim) continue
-            const par = s.getParameters()
-            par.encodings = par.encodings?.length ? par.encodings : [{}]
-            par.encodings[0].maxBitrate = lim.maxBitrate
-            par.encodings[0].maxFramerate = lim.maxFramerate
-            if (lim.degradacao) par.degradationPreference = lim.degradacao
-            await s.setParameters(par).catch(e => log('setParameters:', e.message))
-            const aplicada = s.getParameters().degradationPreference
-            if (lim.degradacao && aplicada !== lim.degradacao)
-              log(`navegador não aplicou ${lim.degradacao} na tela (ficou ${aplicada ?? 'sem valor'})`)
-          }
+        ultimosLimites = limites
+        for (const [, p] of pares) await aplicarNoPar(p.pc, limites)
       },
 
       stats: () => Promise.all([...pares].map(async ([id, p]) => ({ pessoa: id, relatorio: await p.pc.getStats() }))),

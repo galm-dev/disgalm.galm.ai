@@ -119,6 +119,9 @@ test('causas na ordem em que uma esconde a outra', () => {
   assert.equal(d({}, relato({ limite: 'bandwidth', alvoKbps: 900 })), 'banda de A: estimativa 5000kbps')
   // maintain-resolution: Chrome diz 'none', mas o encoder manda 2 de 30 quadros.
   assert.equal(d({}, relato({ fps: 2, fpsCaptura: 30, alvoKbps: 140 })), 'envio de A: 2 fps codificados, 30 fps na captura')
+  // Picos de latência/jitter com 0% perda apontam fila/bufferbloat na rede.
+  assert.match(d({ jitterMs: 180 }, relato({ fps: 1, fpsCaptura: 60, alvoKbps: 30 })), /latência\/jitter na rede \(jitter 180ms, sem perda\)/)
+  assert.match(d({}, relato({ limite: 'bandwidth', alvoKbps: 30, rttMs: 250 })), /latência\/jitter na rede \(RTT 250ms, sem perda\)/)
   assert.equal(d({}, relato({ fps: 5, fpsCaptura: 5 })), '')
   assert.equal(d({ descartadosPorS: 5, decoder: 'libvpx' }, relato()), 'seu navegador descarta quadros (decoder libvpx)')
   assert.equal(d({}, undefined), 'sem relato do emissor')
@@ -228,4 +231,17 @@ test('bytes do relay local saem como diferença desde o último envio, somando r
   assert.equal(ev[0].par, 'peer')
   assert.equal(ev[0].protocolo, 'udp')
   assert.equal(ev[0].relay, 'turn:turn.example:3478?transport=udp')
+})
+
+test('tipoIp classifica ipv4, ipv6 e vpn sem expor endereço; bitrateAutomatico escala por resolução e fps', () => {
+  const { state } = fixture()
+  assert.equal(state.tipoIp('192.168.0.5'), 'ipv4')
+  assert.equal(state.tipoIp('2804:14d:7e81::1'), 'ipv6')
+  assert.equal(state.tipoIp('100.78.24.58'), 'vpn')
+  assert.equal(state.tipoIp('fd7a:115c:a1e0::1'), 'vpn')
+  assert.equal(state.tipoIp(''), undefined)
+  assert.equal(state.bitrateAutomatico(1920, 1080, 30), 8000)
+  assert.equal(state.bitrateAutomatico(1920, 1080, 60), 12000)
+  assert.equal(state.bitrateAutomatico(2560, 1440, 60), 21000)
+  assert.ok(state.bitrateAutomatico(3840, 2160, 60) >= 30000)
 })

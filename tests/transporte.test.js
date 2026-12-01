@@ -341,3 +341,82 @@ for (const [caso, preparar] of [
     assert.ok(velha.pc.localDescription)                 // a velha terminou, mas calada
     assert.equal(f.sinais.length, enviados)
   })
+
+test('Opus separa microfone (voz 48k mono + DTX) de som da tela (estéreo 128k), inclusive por msid', () => {
+  const { ctx, fontes } = fixture()
+  const tMic = track('mic-track'), tSom = track('som-track')
+  fontes.abrir('mic', tMic, stream('s-mic'))
+  const idTela = fontes.novaTela()
+  fontes.abrir('tela-audio', tSom, stream('s-tela'), { tela: idTela })
+  const sdp = [
+    'v=0',
+    'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=mid:0', 'a=msid:s-mic mic-track',
+    'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1',
+    'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=mid:2', 'a=msid:s-tela som-track',
+    'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1',
+  ].join('\r\n')
+  const saida = ctx.disgalmTransporte.ajustarOpus(sdp, null, fontes).split('\r\n')
+  const fmtp = saida.filter(l => l.startsWith('a=fmtp:111'))
+  assert.equal(fmtp.length, 2)
+  assert.match(fmtp[0], /stereo=0;sprop-stereo=0;maxaveragebitrate=48000;usedtx=1/)
+  assert.match(fmtp[1], /stereo=1;sprop-stereo=1;maxaveragebitrate=128000/)
+  assert.doesNotMatch(fmtp[1], /usedtx=1/)
+  const pcMock = { getTransceivers: () => [{ mid: '0', sender: { track: tMic } }, { mid: '2', sender: { track: null } }] }
+  const perfis = ctx.disgalmTransporte.perfisOpusDoPc(pcMock, fontes, saida.join('\r\n'))
+  assert.equal(perfis.get('0'), 'voz')
+  assert.equal(perfis.get('2'), 'estereo')
+  const ofertaEstereoNoZero = sdp.replace('a=fmtp:111 minptime=10;useinbandfec=1', 'a=fmtp:111 stereo=1;sprop-stereo=1;maxaveragebitrate=128000')
+  const perfisReuso = ctx.disgalmTransporte.perfisOpusDoPc(pcMock, fontes, ofertaEstereoNoZero)
+  assert.equal(perfisReuso.get('0'), 'estereo')
+})
+
+test('ordenarCodecsVideo prioriza AV1 → VP9 (profile-id=0) → VP8 → H264 mantendo RTX/RED/ULPFEC', () => {
+  const { ctx } = fixture()
+  const entrada = [
+    { mimeType: 'video/VP8' },
+    { mimeType: 'video/rtx' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'profile-level-id=42001f' },
+    { mimeType: 'video/VP9', sdpFmtpLine: 'profile-id=2' },
+    { mimeType: 'video/VP9', sdpFmtpLine: 'profile-id=0' },
+    { mimeType: 'video/AV1', sdpFmtpLine: 'level-idx=5' },
+    { mimeType: 'video/red' },
+    { mimeType: 'video/ulpfec' },
+  ]
+  const res = ctx.disgalmTransporte.ordenarCodecsVideo(entrada)
+  assert.deepEqual(simples(res.map(c => c.mimeType)), [
+    'video/AV1', 'video/VP9', 'video/VP9', 'video/VP8', 'video/H264', 'video/rtx', 'video/red', 'video/ulpfec',
+  ])
+  assert.equal(res[1].sdpFmtpLine, 'profile-id=0')
+})
+
+test('aplicarParametrosSender aplica extras e faz fallback limpo se navegador rejeita scalabilityMode', async () => {
+  const { ctx } = fixture()
+  const chamadas = []
+  let estado = { encodings: [{}] }
+  const sender = {
+    track: { kind: 'video' },
+    getParameters: () => structuredClone(estado),
+    async setParameters(p) {
+      chamadas.push(structuredClone(p))
+      if (p.encodings[0].scalabilityMode) throw new Error('OperationError: scalabilityMode unsupported')
+      estado = p
+    },
+  }
+  await ctx.disgalmTransporte.aplicarParametrosSender(sender, {
+    maxBitrate: 8000000, maxFramerate: 60, degradacao: 'maintain-resolution',
+    networkPriority: 'medium', scalabilityMode: 'L1T2',
+  })
+  assert.equal(chamadas.length, 2)
+  assert.equal(chamadas[0].encodings[0].scalabilityMode, 'L1T2')
+  assert.equal(estado.encodings[0].maxBitrate, 8000000)
+  assert.equal(estado.encodings[0].scalabilityMode, undefined)
+  assert.equal(estado.degradationPreference, 'maintain-resolution')
+})
+
+test('resposta atrasada em estado stable é ignorada sem sinal_erro', async () => {
+  const f = fixture()
+  f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
+  await f.t.receberSinal('bbbb0002', { de: 'b1', description: { type: 'answer', sdp: '' } })
+  assert.ok(f.eventos.some(e => e.evento === 'resposta_ignorada'))
+  assert.ok(!f.eventos.some(e => e.evento === 'sinal_erro'))
+})
