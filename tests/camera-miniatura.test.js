@@ -1,6 +1,6 @@
-// Câmera + tela da mesma pessoa: a tela fica no tile e no palco, e a câmera na
-// miniatura. Roda desenharTile, focar, classificarVideo e os handlers reais do
-// cliente sobre um DOM mínimo. Não há layout, pixels nem WebRTC aqui.
+// Camera + screen from one person: screen in the tile and stage, camera in the
+// thumbnail. Run desenharTile, focar, classificarVideo and real client handlers
+// against a minimal DOM. There is no layout, pixel or WebRTC testing here.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
@@ -101,7 +101,7 @@ function sala() {
   return { $, state, run, quadro, receber, anunciar }
 }
 
-test('câmera ligada e depois tela: tela no tile e no palco, câmera nas duas miniaturas', async () => {
+test('camera then screen: screen in tile and stage, camera in both thumbnails', async () => {
   const s = sala()
   await s.run('alternarCam()'); await s.run('adicionarTela()')
   const q = s.quadro('local')
@@ -112,7 +112,7 @@ test('câmera ligada e depois tela: tela no tile e no palco, câmera nas duas mi
   assert.equal(q.miniOculta, false)
 })
 
-test('tela e depois câmera: a câmera entra na miniatura do palco sem refocar', async () => {
+test('screen then camera: camera enters the stage thumbnail without refocusing', async () => {
   const s = sala()
   await s.run('adicionarTela()'); await s.run('alternarCam()')
   const q = s.quadro('local')
@@ -122,7 +122,7 @@ test('tela e depois câmera: a câmera entra na miniatura do palco sem refocar',
   assert.equal(q.miniOculta, false)
 })
 
-test('desligar a câmera com tela tira a câmera parada do palco, mesmo se ela estava no centro', async () => {
+test('turning off camera while sharing removes the stopped camera from stage, even when centered', async () => {
   for (const trocada of [false, true]) {
     const s = sala()
     await s.run('alternarCam()'); await s.run('adicionarTela()')
@@ -135,14 +135,14 @@ test('desligar a câmera com tela tira a câmera parada do palco, mesmo se ela e
     assert.equal(q.palco, q.tileTela, 'a tela volta ao centro')
     assert.equal(q.palcoMini, null)
     assert.equal(q.miniOculta, true)
-    // Religar não devolve a câmera ao centro: a troca acabou junto com ela.
+    // Turning it back on does not restore it to center: the swap ended with it.
     await s.run('alternarCam()')
     assert.equal(s.quadro('local').palco, q.tileTela)
     assert.equal(s.quadro('local').palcoMini, 'cam-local')
   }
 })
 
-test('parar a última tela com câmera ligada põe a câmera no palco', async () => {
+test('stopping the last screen with camera on puts the camera on stage', async () => {
   const s = sala()
   await s.run('alternarCam()'); await s.run('adicionarTela()')
   s.run('pararTela(telas[0])')
@@ -152,7 +152,7 @@ test('parar a última tela com câmera ligada põe a câmera no palco', async ()
   assert.equal(q.tileMini, false)
 })
 
-test('câmera ligada sem palco local não rouba o foco', async () => {
+test('camera on without a local stage does not steal focus', async () => {
   const s = sala()
   s.run("novaPessoa('b', 'B')"); s.anunciar(['S']); s.receber('S'); s.run("focar('b')")
   await s.run('adicionarTela()'); s.run("focar('b')")
@@ -162,7 +162,7 @@ test('câmera ligada sem palco local não rouba o foco', async () => {
   assert.equal(s.quadro('local').tileMini, true)
 })
 
-test('falha ao listar câmeras não impede a câmera de aparecer e ser anunciada', async () => {
+test('failure to list cameras does not prevent the camera from appearing and being announced', async () => {
   const s = sala()
   await s.run('adicionarTela()')
   s.state.navigator.mediaDevices.enumerateDevices = async () => { throw Error('sem lista') }
@@ -174,7 +174,7 @@ test('falha ao listar câmeras não impede a câmera de aparecer e ser anunciada
   assert.equal(anuncios.length, 1)
 })
 
-test('remoto: câmera + tela em qualquer ordem forma a miniatura; retirar uma atualiza tile e palco', async () => {
+test('remote: camera and screen in either order form a thumbnail; removing one updates tile and stage', async () => {
   for (const camAntes of [false, true]) {
     const s = sala(); s.run("novaPessoa('b', 'B')")
     s.anunciar([], null)
@@ -193,16 +193,16 @@ test('remoto: câmera + tela em qualquer ordem forma a miniatura; retirar uma at
   }
 })
 
-test('remoto: quem entra depois e recebe tudo antes do anúncio vê a miniatura quando o anúncio chega', () => {
+test('remote: a late joiner receiving tracks before announcement sees the thumbnail when it arrives', () => {
   const s = sala(); s.run("novaPessoa('b', 'B')")
   s.receber('C'); s.receber('S')
-  assert.equal(s.quadro('b').tileMini, false)   // provisório: sem anúncio, tudo parece tela
+  assert.equal(s.quadro('b').tileMini, false)   // provisional: without announcement, all video looks like screen
   s.anunciar(['S'], 'C'); s.run("focar('b')")
   assert.equal(s.quadro('b').tileMini, true)
   assert.equal(s.quadro('b').palcoMini, 'C')
 })
 
-test('remoto: reconexão recria a pessoa e as tracks novas voltam a formar a miniatura', () => {
+test('remote: reconnect recreates the person and new tracks form the thumbnail again', () => {
   const s = sala(); s.run("novaPessoa('b', 'B')")
   s.anunciar(['S'], 'C'); s.receber('S'); s.receber('C')
   s.run("novaPessoa('b', 'B')")
@@ -214,13 +214,13 @@ test('remoto: reconexão recria a pessoa e as tracks novas voltam a formar a min
   assert.equal(s.quadro('b').palcoMini, 'C2')
 })
 
-test('remoto: a troca do espectador sobrevive à reconexão, em qualquer ordem das tracks', () => {
+test('remote: the viewer’s swap survives reconnect regardless of track order', () => {
   for (const ordem of [['S', 'C'], ['C', 'S']]) {
     const s = sala(); s.run("novaPessoa('b', 'B')")
     s.anunciar(['S'], 'C'); s.receber('S'); s.receber('C')
     s.run("focar('b')"); s.$('v-palco-mini').onclick()
     assert.equal(s.quadro('b').palco, 'C')
-    // A conexão recriada entrega uma track por vez; no meio, só uma fonte existe.
+    // The recreated connection delivers tracks one at a time; only one source exists in between.
     s.run("novaPessoa('b', 'B')")
     for (const sid of ordem) s.state.receberTrack('b', track(sid + '2'), { id: sid })
     assert.equal(s.run('camNoCentro'), true, ordem.join('→'))
@@ -229,7 +229,7 @@ test('remoto: a troca do espectador sobrevive à reconexão, em qualquer ordem d
   }
 })
 
-test('remoto: várias telas + câmera mantém uma câmera na miniatura da tela escolhida', () => {
+test('remote: multiple screens and camera keep one camera in the selected screen thumbnail', () => {
   const s = sala(); s.run("novaPessoa('b', 'B')")
   s.anunciar(['S1', 'S2', 'S3'], 'C')
   for (const sid of ['S1', 'S2', 'S3', 'C']) s.receber(sid)
