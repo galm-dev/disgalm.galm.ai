@@ -1,155 +1,148 @@
 # Disgalm desktop
 
-Casca Electron do Disgalm. Compartilha a tela com o áudio do sistema **sem o
-Discord**, para que quem assiste não ouça a própria voz de volta. O navegador
-não consegue fazer isso: o `getDisplayMedia` leva o sistema inteiro.
+Disgalm's Electron shell. It shares the screen with system audio **without
+Discord**, so viewers do not hear their own voices back. A browser cannot do
+this: `getDisplayMedia` captures the entire system.
 
-- A UI é a mesma da web. A janela abre `https://disgalm.galm.ai`, com login,
-  `/ice` e `/ws` de produção. O app instalado usa a UI publicada; em
-  desenvolvimento (`npm start`), os arquivos estáticos saem de `../public`
-  deste checkout, para testar a UI do branch sem publicar nada.
-  `DISGALM_UI_LOCAL=1` ou `=0` força um dos dois.
-- `native/loopback.cpp` é um módulo N-API que captura por **WASAPI process
-  loopback** (`ActivateAudioInterfaceAsync` com
-  `PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE`) e entrega float32
-  estéreo a 48 kHz em pacotes de ~10 ms.
-- No Mac, `native/loopback_mac.mm` faz o mesmo com um **process tap do Core
-  Audio** (`CATapDescription` global excluindo processos, macOS 14.2+). A
-  lista de exclusão (árvore do Disgalm e do Discord, `objetosParaExcluir` em
-  `alvo.js`) é refeita a cada segundo, e `reamostrar.js` leva o PCM a 48 kHz
-  quando a saída do sistema roda em outra taxa.
-- No Linux, `pipewire.js` monta um sink nulo e liga a ele cada saída que não
-  é do Disgalm nem do Discord.
-- A captura roda num processo utilitário só dela (`captura.js`), com a thread
-  WASAPI em MMCSS "Pro Audio". O PCM vai de lá, por `MessagePort`, direto a um
-  AudioWorklet (`renderer/pcm-worklet.js`). Uma
-  `MediaStreamAudioDestinationNode` o transforma em `MediaStreamTrack`, e é
-  essa track que entra no compartilhamento, no lugar do áudio do
-  `getDisplayMedia`.
-- A fila do worklet parte de 80 ms. A leitura ajusta o passo em até ±0,3%
-  (interpolação linear) para compensar a deriva entre o relógio do WASAPI e o
-  do AudioContext. Se a fila secar mesmo assim, o alvo sobe 20 ms, até 160.
-- Na UI, em Ajustes, a opção **"Compartilhar áudio do sistema (sem o
-  Discord)"** só aparece no app e vem ligada. Se a captura nativa falhar, o
-  app volta ao áudio do sistema inteiro e registra o motivo no log. Na web,
-  nada muda.
+- The UI is the same as the web. The window opens `https://disgalm.galm.ai`
+  with production login, `/ice` and `/ws`. Installed builds use the published
+  UI; in development (`npm start`), static files come from this checkout's
+  `../public` to test branch UI without publishing. `DISGALM_UI_LOCAL=1` or `=0`
+  forces either choice.
+- `native/loopback.cpp` is an N-API module capturing via **WASAPI process
+  loopback** (`ActivateAudioInterfaceAsync` with
+  `PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE`), delivering stereo
+  float32 at 48 kHz in ~10 ms packets.
+- On Mac, `native/loopback_mac.mm` does the same using a **Core Audio process
+  tap** (global `CATapDescription` excluding processes, macOS 14.2+). The
+  exclusion list (Disgalm and Discord trees, `objetosParaExcluir` in `alvo.js`)
+  is rebuilt every second. `reamostrar.js` resamples PCM to 48 kHz when system
+  output runs at another rate.
+- On Linux, `pipewire.js` creates a null sink and connects every output except
+  Disgalm and Discord.
+- Capture runs in a dedicated utility process (`captura.js`), with the WASAPI
+  thread in MMCSS "Pro Audio". PCM travels directly by `MessagePort` to an
+  AudioWorklet (`renderer/pcm-worklet.js`). A `MediaStreamAudioDestinationNode`
+  converts it into the `MediaStreamTrack` used for sharing instead of
+  `getDisplayMedia` audio.
+- The worklet queue starts at 80 ms. Reading adjusts its step by up to ±0.3%
+  (linear interpolation) to compensate for WASAPI and AudioContext clock drift.
+  If it still runs dry, the target rises 20 ms at a time, up to 160.
+- In **Ajustes**, **"Compartilhar áudio do sistema (sem o Discord)"** appears
+  only in the app and defaults on. If native capture fails, the app falls back
+  to full system audio and logs why. The web is unchanged.
 
-## Compilar e rodar (Windows 11)
+## Build and run (Windows 11)
 
-Pré-requisitos: Node 22+, Python 3 e Visual Studio 2022 Build Tools com
+Prerequisites: Node 22+, Python 3 and Visual Studio 2022 Build Tools with
 "Desenvolvimento para desktop com C++".
 
 ```powershell
 cd desktop
 npm install
-node node_modules\electron\install.js   # se o npm pulou o download do Electron
+node node_modules\electron\install.js   # if npm skipped the Electron download
 npm run build:native
-npm start                                # ou: npx electron . "<link de convite>"
+npm start                                # or: npx electron . "<link de convite>"
 ```
 
-Na primeira vez, o Firewall do Windows pergunta sobre o Electron. Permitir
-libera conexões WebRTC de entrada; sem isso, ainda funciona por saída e TURN.
+The first time, Windows Firewall prompts about Electron. Allowing it enables
+incoming WebRTC connections; otherwise outgoing connections and TURN still work.
 
-## Bandeja
+## Tray
 
-Fechar a janela não fecha o app: ele segue na sala, com um ícone na bandeja
-(barra de menus no Mac). O ícone ganha uma bolinha vermelha quando o microfone
-está aberto e um selo verde quando há tela compartilhada. O menu tem
-"Compartilhar a última…", "Parar de compartilhar", "Silenciar/Ativar
-microfone", "Abrir Disgalm" e "Sair". A última fonte escolhida no seletor fica
-em `ultima-tela.json`, na pasta de dados do app. Telas são achadas pelo id,
-janelas pelo título. Se ela não existir mais, o seletor abre. No Linux com
-Wayland quem escolhe é o portal do KDE, então o menu abre o seletor dele.
+Closing the window does not exit the app: it stays in the room with a tray icon
+(menu bar on Mac). A red dot indicates an open microphone and a green badge a
+shared screen. The menu offers "Compartilhar a última…", "Parar de compartilhar",
+"Silenciar/Ativar microfone", "Abrir Disgalm" and "Sair". The last source
+chosen in the picker is stored in `ultima-tela.json` in app data. Screens are
+found by id, windows by title; if the source is gone, the picker opens. On Linux
+Wayland the KDE portal chooses, so the menu opens its picker.
 
-## Releases e atualização automática
+## Releases and automatic updates
 
-O CI (`.github/workflows/desktop-release.yml`) empacota com electron-builder
-(`electron-builder.config.cjs`) e publica releases em
+CI (`.github/workflows/desktop-release.yml`) packages with electron-builder
+(`electron-builder.config.cjs`) and publishes releases at
 [galm-dev/disgalm.galm.ai](https://github.com/galm-dev/disgalm.galm.ai/releases).
-O modelo é o do t3code (`docs/estudo-t3code-distribuicao.md`).
+It follows the t3code model (`docs/estudo-t3code-distribuicao.md`).
 
-| Canal | Quando sai | Versão | Feed |
+| Channel | When released | Version | Feed |
 |---|---|---|---|
-| Nightly | Agenda de hora em hora, mas só com commit novo no `master` e 6 h desde o último. Também sai por dispatch manual. | `0.5.0-nightly.AAAAMMDD.N` (prerelease) | `nightly*.yml` |
-| Stable | Dispatch manual com `canal=stable`, que reconstrói o commit do último nightly, ou tag `v<versão>` empurrada | `0.5.0` | `latest*.yml` |
+| Nightly | Scheduled hourly, only with a new `master` commit and 6 h since the last release. Also available by manual dispatch. | `0.5.0-nightly.AAAAMMDD.N` (prerelease) | `nightly*.yml` |
+| Stable | Manual dispatch with `canal=stable`, rebuilding the last nightly commit, or a pushed `v<versão>` tag | `0.5.0` | `latest*.yml` |
 
-- **Para lançar uma stable:** suba `version` em `desktop/package.json`, espere um
-  nightly com esse código e rode o workflow com `canal=stable`.
-- **Pacotes:** Mac em DMG e ZIP, só Apple Silicon (o ZIP é o que atualiza),
-  Windows em NSIS x64 e Linux em AppImage x64, mais o `SHA256SUMS`.
-- **Assinatura:** no Mac é obrigatória (secrets `CSC_LINK` em base64 do `.p12` e
-  `CSC_KEY_PASSWORD`). Sem ela o job falha: a permissão de Gravação de Tela e o
-  update do Squirrel.Mac dependem da mesma assinatura entre versões. O Windows
-  ainda sai sem assinatura, e o SmartScreen avisa.
-- **Atualização** (`atualizacao.js`, electron-updater): procura 15 s depois de
-  abrir e a cada 30 min, baixa em segundo plano e instala ao sair, ou na hora
-  por "Reiniciar e atualizar" na bandeja. Nunca reinicia sozinho no meio da
-  chamada. O canal (Stable ou Nightly) é escolhido na bandeja e vem por padrão
-  da versão instalada. Na troca de canal, só a primeira checagem pode descer de
-  versão. No Linux, só o AppImage se atualiza.
-- **Rollback em crash loop** (`saude.js`): uma versão é saudável depois de
-  60 s com a janela carregada e sem queda do renderer. Uma versão nova que
-  abre mais de 3 vezes sem ficar saudável faz o app baixar e instalar a última
-  versão saudável, a partir da release dela, e fica bloqueada para o update.
-  Sair pelo menu antes dos 60 s não conta como falha. Não cobre crash do
-  próprio Electron antes de o `main.js` rodar.
-- **Interface:** instalado, o app carrega a UI publicada em disgalm.galm.ai;
-  só em desenvolvimento usa `../public`. `DISGALM_UI_LOCAL=1` ou `0` força.
+- **Release a stable:** bump `version` in `desktop/package.json`, wait for a
+  nightly with that code and run the workflow with `canal=stable`.
+- **Packages:** Mac DMG and ZIP, Apple Silicon only (ZIP is used for updates),
+  Windows NSIS x64 and Linux AppImage x64, plus `SHA256SUMS`.
+- **Signing:** required on Mac (secrets `CSC_LINK`, the base64 `.p12`, and
+  `CSC_KEY_PASSWORD`). Without it the job fails: Screen Recording permission and
+  Squirrel.Mac updates depend on the same signature across versions. Windows is
+  still unsigned and SmartScreen warns.
+- **Updates** (`atualizacao.js`, electron-updater): check 15 s after opening and
+  every 30 min, download in the background and install on exit or immediately
+  via "Reiniciar e atualizar" in the tray. Never restart automatically during a
+  call. The tray selects Stable or Nightly, defaulting from the installed version.
+  On channel change only the first check may downgrade. On Linux only AppImage updates.
+- **Crash-loop rollback** (`saude.js`): a version is healthy after 60 s with the
+  window loaded and no renderer crash. A new version opened more than three times
+  without becoming healthy triggers download and installation of the last healthy
+  release and is blocked from updating again. Exiting via menu before 60 s is not
+  a failure. Electron crashes before `main.js` runs are not covered.
+- **Interface:** installed builds load the published UI at disgalm.galm.ai;
+  only development uses `../public`. `DISGALM_UI_LOCAL=1` or `0` forces either.
 
-## Pacote para testar (Windows, Mac, Linux)
+## Test package (Windows, Mac, Linux)
 
-Sem ferramenta de distribuição: `node empacotar.mjs`, rodado em cada
-sistema depois do `npm install`, copia o Electron pronto, põe o app em
-`resources/app` e a UI em `resources/public`. O resultado sai em
-`dist/Disgalm-<sistema>-<arch>` (pasta e `.zip`/`.tar.gz`). Não há instalador
-nem assinatura; no Mac o bundle é reassinado ad hoc.
+Without a distribution tool, `node empacotar.mjs` run on each system after
+`npm install` copies Electron, places the app in `resources/app` and UI in
+`resources/public`. Output is `dist/Disgalm-<sistema>-<arch>` (directory and
+`.zip`/`.tar.gz`). There is no installer or distribution signature; the Mac
+bundle is re-signed ad hoc.
 
-- **Windows:** rode antes `npm run build:native`. Abra com `Disgalm.exe`. O
-  áudio do sistema vai sem o Discord (WASAPI process loopback).
-- **Mac:** para usar no próprio Mac, rode `./instalar-mac.sh`. Ele empacota,
-  assina com uma identidade estável (a "Apple Development" do Keychain ou um
-  certificado local criado na primeira vez), instala em
-  `~/Applications/Disgalm.app` e abre. A permissão de Gravação de Tela fica
-  presa à assinatura: com a assinatura ad hoc do `empacotar.mjs`, cada pacote
-  novo deixa a chave "ligada" valendo para um app que não existe mais. O
-  script só apaga a permissão (`tccutil reset`) quando a assinatura muda.
-  O áudio da tela vem de um tap do Core Audio (macOS 14.2+), que pega o som
-  do sistema menos o Discord e o próprio Disgalm. Na primeira captura o macOS
-  pede a permissão de Áudio do sistema.
-  Abrir o app pelo terminal de outro app (T3 Code, por exemplo) faz o macOS
-  pedir a permissão em nome desse app; o script abre com `open`.
-- **Linux:** `./disgalm`. O áudio do sistema vem do monitor do PipeWire,
-  como na web (`loopback.sh` e escolha em Ajustes).
-- Para abrir um convite ou uma sala, passe o link como argumento:
+- **Windows:** first run `npm run build:native`. Open `Disgalm.exe`. System audio
+  excludes Discord (WASAPI process loopback).
+- **Mac:** to use on the same Mac, run `./instalar-mac.sh`. It packages, signs
+  with a stable identity (Keychain "Apple Development" or a local certificate
+  created on first use), installs to `~/Applications/Disgalm.app` and opens it.
+  Screen Recording permission is tied to the signature: with `empacotar.mjs`'s
+  ad hoc signature, each new package leaves the enabled permission attached to
+  an app that no longer exists. The script resets permission (`tccutil reset`)
+  only when the signature changes. Screen audio comes from a Core Audio tap
+  (macOS 14.2+) capturing system audio except Discord and Disgalm itself. macOS
+  requests System Audio permission on first capture. Launching from another app's
+  terminal (e.g. T3 Code) makes macOS request permission in that app's name; the
+  script uses `open`.
+- **Linux:** `./disgalm`. System audio comes from the PipeWire monitor, as on
+  the web (`loopback.sh` and selection in Ajustes).
+- To open an invitation or room, pass the link as an argument:
   `Disgalm.exe "<link>"`, `open -a Disgalm.app --args "<link>"` ou
   `./disgalm "<link>"`.
-- A UI vai congelada no pacote (é a do branch no momento do empacotamento).
+- The UI is frozen in the package (the branch UI at packaging time).
 
-## Prova
+## Proof
 
-`teste\cenario.ps1` toca dois tons ao mesmo tempo: 440 Hz num **filho** de um
-`Discord.exe` substituto (cópia do `powershell.exe`) e 1000 Hz num processo
-comum. Depois abre o app em modo de teste, que passa tela e áudio nativo por
-um par `RTCPeerConnection` local e grava a track antes (`local.wav`) e depois
-do WebRTC (`recebida.wav`). Rode o script na sessão de desktop.
+`teste\cenario.ps1` plays two tones simultaneously: 440 Hz in a **child** of a
+stand-in `Discord.exe` (copy of `powershell.exe`) and 1000 Hz in an ordinary
+process. It then opens the app in test mode, sends screen and native audio
+through a local `RTCPeerConnection` pair, and records the track before
+(`local.wav`) and after WebRTC (`recebida.wav`). Run it in a desktop session.
 
 ```powershell
-.\teste\cenario.ps1 -Nome exclui                      # exclui o substituto
-.\teste\cenario.ps1 -Nome controle -Excluir nada.exe  # não exclui nada
-.\teste\cenario.ps1 -Nome depois -Depois              # substituto abre no meio
+.\teste\cenario.ps1 -Nome exclui                      # exclude the stand-in
+.\teste\cenario.ps1 -Nome controle -Excluir nada.exe  # exclude nothing
+.\teste\cenario.ps1 -Nome depois -Depois              # stand-in starts midway
 python teste\analisar.py teste\saida\exclui\recebida.wav
 ```
 
-### Ponta a ponta numa sala
+### End to end in a room
 
-`teste\e2e\rodar.mjs` sobe uma sala local com `wrangler dev`. A sinalização
-é a `Sala` de produção (`worker/src`) e a UI é a de `public/`; só o login
-GALM vira um membro fixo (`teste/e2e/sala.js`, que nunca deve ser
-publicado). O app Electron entra e compartilha a tela. Um Edge, pelo CDP,
-entra como segundo membro e grava o áudio da tela que recebe. Primeiro no
-modo sem o Discord, depois no do sistema inteiro (o mesmo da web). Com
-`--soak=N`, deixa o compartilhamento nativo ligado N minutos e conta
-engasgos e CPU.
+`teste\e2e\rodar.mjs` starts a local room with `wrangler dev`. Signaling is
+production `Sala` (`worker/src`) and the UI is `public/`; only GALM login is
+replaced by a fixed member (`teste/e2e/sala.js`, which must never be published).
+The Electron app joins and shares its screen. Edge joins as a second member via
+CDP and records received screen audio, first without Discord, then full system
+audio (as on the web). `--soak=N` keeps native sharing active for N minutes and
+counts underruns and CPU.
 
 ```powershell
 cd ..\worker; npm install; cd ..\desktop
@@ -157,91 +150,86 @@ node teste\e2e\rodar.mjs --soak=10
 python teste\analisar.py teste\saida\e2e\nativo.wav teste\saida\e2e\controle.wav
 ```
 
-Com `DISGALM_TESTE_INCLUIR=1`, o teste grava também `incluido.wav`, que tem
-só a árvore excluída. Serve para provar que o Discord de verdade estava
-tocando quando o som dele não é um tom.
+With `DISGALM_TESTE_INCLUIR=1`, the test also records `incluido.wav`, containing
+only the excluded tree. This proves real Discord was playing when its audio is
+not a tone.
 
-Resultado na VM `sirius-b` (Windows 11 26200), track depois do WebRTC, nível
-do que sobra tirando os tons:
+Result on a Windows 11 26200 VM, track after WebRTC, residual level excluding
+the tones:
 
-| Cenário | 440 Hz | 1000 Hz | Resto |
+| Scenario | 440 Hz | 1000 Hz | Residual |
 |---|---|---|---|
-| Substituto excluído | −89 a −104 dBFS | −12,3 | ~−45 (ruído do Opus) |
-| Controle, sem excluir | −12,2 | −12,2 | — |
-| Discord real tocando vídeo, excluído | — | −12,3 | −54 |
-| Discord real tocando vídeo, sem excluir | — | −12,4 | −19 |
+| Stand-in excluded | −89 to −104 dBFS | −12.3 | ~−45 (Opus noise) |
+| Control, no exclusion | −12.2 | −12.2 | — |
+| Real Discord playing video, excluded | — | −12.3 | −54 |
+| Real Discord playing video, not excluded | — | −12.4 | −19 |
 
-Só o Discord, gravado à parte (`incluido.wav`), estava em −17,8 dBFS.
+Discord alone, recorded separately (`incluido.wav`), was at −17.8 dBFS.
 
-Na sala local (`rodar.mjs`), com o Discord real tocando vídeo, o que o Edge
-recebeu:
+In the local room (`rodar.mjs`), with real Discord playing video, Edge received:
 
-| Modo de quem compartilha | 1000 Hz | Resto (Discord) |
+| Sharer's mode | 1000 Hz | Residual (Discord) |
 |---|---|---|
-| Sem o Discord (nativo) | −12,3 dBFS | −45 (ruído do Opus) |
-| Sistema inteiro (`getDisplayMedia`, igual à web) | −31 | −21 |
+| Without Discord (native) | −12.3 dBFS | −45 (Opus noise) |
+| Entire system (`getDisplayMedia`, as on the web) | −31 | −21 |
 
-O caminho do sistema inteiro do Chromium entregou o tom 18 dB mais baixo que
-o nativo. Não investiguei o motivo.
+Chromium's full-system path delivered the tone 18 dB lower than native. The
+reason was not investigated.
 
-No soak de 10 min sem o Discord: nenhum pacote perdido. A fila do worklet
-secou 2 vezes nos primeiros 90 s e assentou em 120 ms; depois, nenhuma vez
-em 8,5 min. O processo principal do Electron ficou em 6,8% de CPU na VM.
+In a 10 min soak without Discord: no lost packets. The worklet queue ran dry
+twice in the first 90 s and settled at 120 ms; it did not run dry again in
+8.5 min. Electron's main process used 6.8% CPU in the VM.
 
-## Como o Discord é achado
+## How Discord is found
 
-A exclusão vale para a árvore de **um** PID. O Discord roda em vários
-processos: o principal, mais GPU, renderer, rede, crashpad e o
-`AudioService`, todos filhos do `Discord.exe` principal. O pai dele é o
-`Update.exe`, que já saiu. Por isso o alvo é a **raiz**: o `Discord.exe` cujo
-pai não é `Discord.exe`. Se o PID do pai foi reusado por um processo mais
-novo que o filho, ele não conta como pai. Com mais de uma raiz, fica a que
-tem mais descendentes (`alvo.js`, testado em `tests/desktop-alvo.test.js`).
-O app confere a cada 2 s e reabre a captura quando a
-raiz muda (Discord abriu, fechou ou reiniciou para se atualizar). Sem Discord
-aberto, exclui o próprio Disgalm, para o áudio que o app toca não voltar
-para quem assiste.
+Exclusion applies to **one** PID tree. Discord runs several processes: main,
+GPU, renderer, network, crashpad and `AudioService`, all children of the main
+`Discord.exe`. Its parent is `Update.exe`, which has already exited. The target
+is therefore the **root** `Discord.exe` whose parent is not `Discord.exe`. If
+the parent PID was reused by a process newer than the child, it does not count
+as parent. With multiple roots, select the one with most descendants (`alvo.js`,
+tested in `tests/desktop-alvo.test.js`). The app checks every 2 s and reopens
+capture when the root changes (Discord opened, closed or restarted to update).
+Without Discord open, it excludes Disgalm itself so audio played by the app does
+not echo back to viewers.
 
-## Limitações conhecidas
+## Known limitations
 
-- **Windows 10 build 20348+** (na prática, Windows 11). Testado no 26200. Em
-  build anterior, a ativação falha e o app usa o áudio do sistema inteiro.
-- O WASAPI exclui só **uma** árvore por captura, e excluir só o Discord fazia
-  o som que o próprio Disgalm toca (a voz de quem assiste) voltar na tela. Por
-  isso a captura é ao contrário: uma INCLUDE por programa que tem sessão de
-  áudio na saída padrão, menos o Disgalm e o Discord (`planejarInclusoes` em
-  `alvo.js`), somadas em `captura.js`. A lista é refeita a cada segundo: um
-  programa que começa a tocar pode perder até ~1 s. Os sons do sistema (a
-  sessão sem PID) ficam de fora. No teste com o app tocando 700 Hz nas
-  caixas, a captura ficou em −85 dBFS de 700 Hz contra −12,3 de 1000 Hz.
-- Discord, PTB e Canary (`Discord.exe`, `DiscordPTB.exe`,
-  `DiscordCanary.exe`) são procurados juntos, mas abertos ao mesmo tempo só o
-  de árvore maior sai (`DISGALM_EXCLUIR` troca a lista).
-- Troca de alvo causa um corte curto, de dezenas de ms, enquanto a captura é
-  reaberta. Desligar a saída (`Disable-PnpDevice` no endpoint) por 3 s no
-  meio da captura não cortou nada na VM, então o caminho de erro e reabertura
-  em 1 s nunca rodou de verdade.
-- Latência própria do caminho nativo: buffer WASAPI de 20 ms, pacotes de
-  ~10 ms e fila de 80 a 160 ms no worklet. O jitter buffer do WebRTC, medido
-  no teste, ficou em ~31 ms. Na VM, a fila ainda seca 2 ou 3 vezes nos
-  primeiros minutos (cortes de ~10 ms) até o alvo assentar. Medi pacotes com
-  até 64 ms de atraso, e o mesmo padrão aparece com a captura no processo
-  principal ou no utilitário. Por isso, a suspeita é o áudio virtual da VM.
-  Em hardware de verdade, não medi.
-- Se o processo de captura cair, a track fica muda e a página registra o erro.
-  Ele não volta sozinho para aquela track: é preciso compartilhar de novo.
-- O par `RTCPeerConnection` do teste usa o Opus padrão (mono). A sala de
-  verdade força estéreo a 128 kbps (`opusEstereo` em `public/transporte-mesh.js`), e a track
-  nativa é estéreo.
-- A UI local depende de interceptar `https://disgalm.galm.ai` no Electron.
-  Como o handler recebe pedidos sem `Origin`, o app o repõe nos POST para a
-  própria origem. Quando a UI estiver publicada, `DISGALM_UI_LOCAL=0` dispensa
-  isso.
+- **Windows 10 build 20348+** (effectively Windows 11), tested on 26200. On
+  earlier builds activation fails and the app uses full system audio.
+- WASAPI excludes only **one** tree per capture. Excluding Discord alone sent
+  audio played by Disgalm (viewers' voices) back into the share. Capture is
+  inverted: one INCLUDE per program with an audio session on the default output,
+  except Disgalm and Discord (`planejarInclusoes` in `alvo.js`), mixed in
+  `captura.js`. The list refreshes every second: a newly playing program may
+  lose up to ~1 s. System sounds (the session without PID) are excluded. With
+  the app playing 700 Hz through speakers, capture measured −85 dBFS at 700 Hz
+  versus −12.3 at 1000 Hz.
+- Discord, PTB and Canary (`Discord.exe`, `DiscordPTB.exe`, `DiscordCanary.exe`)
+  are searched together, but if open simultaneously only the largest tree is
+  excluded (`DISGALM_EXCLUIR` changes the list).
+- Changing target causes a short interruption of tens of milliseconds while
+  capture reopens. Disabling output (`Disable-PnpDevice` on the endpoint) for
+  3 s during capture caused no interruption in the VM, so the error and 1 s
+  reopen path was never exercised for real.
+- Native path latency: 20 ms WASAPI buffer, ~10 ms packets and 80–160 ms worklet
+  queue. The measured WebRTC jitter buffer was ~31 ms. In the VM the queue still
+  runs dry two or three times in the first minutes (~10 ms cuts) until the target
+  settles. Packets up to 64 ms late were measured with capture in either main or
+  utility process, suggesting VM virtual audio. Real hardware was not measured.
+- If the capture process crashes, the track goes silent and the page logs the
+  error. It does not resume that track automatically; share again.
+- The test `RTCPeerConnection` pair uses default Opus (mono). The real room
+  forces stereo at 128 kbps (`opusEstereo` in `public/transporte-mesh.js`), and
+  the native track is stereo.
+- Local UI depends on intercepting `https://disgalm.galm.ai` in Electron. Since
+  the handler receives requests without `Origin`, the app restores it on POSTs
+  to its own origin. When the UI is published, `DISGALM_UI_LOCAL=0` avoids this.
 
-## Fora do escopo (anotações)
+## Out of scope (notes)
 
-- **Linux:** PipeWire permite montar um sink de captura ligado só aos nós de
-  saída que não são do Discord (filtrar por `application.process.binary`).
-  Na prática, é uma versão por app do `loopback.sh`.
-- Instalador, assinatura, auto-update, login GALM próprio e supressão de
-  ruído não foram tocados.
+- **Linux:** PipeWire can create a capture sink connected only to output nodes
+  outside Discord (filter by `application.process.binary`). In practice this is
+  a per-app version of `loopback.sh`.
+- Installer, signing, auto-update, native GALM login and noise suppression were
+  not touched.
