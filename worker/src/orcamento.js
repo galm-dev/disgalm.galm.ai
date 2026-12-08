@@ -15,7 +15,7 @@
 // A missing, incomplete, previous-month or over-75-minute-old snapshot denies
 // all billable use. An error does not count as zero usage.
 //
-// Unmeasured mode (Marcus's decision: without CF_ACCOUNT_ID/CF_ANALYTICS_TOKEN):
+// Unmeasured mode (without CF_ACCOUNT_ID/CF_ANALYTICS_TOKEN):
 // Cloudflare TURN is not blocked, as before the budget, and SFU counts only
 // what the gateway authorized (subscription ceilings × time), with the same
 // 90% limit. This total lives in storage reservations and resets each UTC month.
