@@ -1,174 +1,167 @@
-# Ensaio real do SFU da Cloudflare (fase 1)
+# Real Cloudflare SFU trial (phase 1)
 
-A fase 1 põe o Cloudflare Realtime SFU atrás do mesmo contrato de transporte da
-malha (`public/transporte-cloudflare.js`), com o gateway `worker/src/sfu.js`.
-O SFU só liga nas salas de `SFU_SALAS`, com os secrets `SFU_APP_ID` e
-`SFU_APP_SECRET`. O README diz como criar o app e montar a lista. Todo o resto
-continua em malha, com até 4 pessoas.
+Phase 1 puts Cloudflare Realtime SFU behind the same transport contract as mesh
+(`public/transporte-cloudflare.js`), with gateway `worker/src/sfu.js`. SFU starts
+only in `SFU_SALAS` rooms with `SFU_APP_ID` and `SFU_APP_SECRET` secrets. The
+README explains how to create the app and list. Everything else remains mesh,
+with up to four people.
 
-## Automático
+## Automated
 
 `node --test tests/*.test.js`:
 
-- `tests/sfu-gateway.test.js`: autorização em cada operação (chave da
-  conexão, `sub`, convite vencido, prazo, pessoa que saiu, id de outra pessoa),
-  sessão e mids alheios recusados sem chamar a API, assinatura só do catálogo,
-  catálogo e sessões depois de recriar o objeto (hibernação), limpeza na saída
-  e na chamada nova, falha da API sem segredo nos logs e a rota `/sfu` do Worker.
-- `tests/transporte-cloudflare.test.js`: o adaptador contra o gateway de
-  verdade e uma API do SFU simulada. Cobre de 2 a 4 clientes com uma
-  publicação por fonte, 20 ciclos de publicar, substituir e parar, câmera e
-  tela ao mesmo tempo sem mutação simultânea, entrada tardia, nova tentativa de
-  assinatura, falha da API, relay forçado e bytes por fonte.
-- `tests/reconexao.test.js`: o welcome escolhe o transporte e o cliente manda
-  `cap=sfu1`.
+- `tests/sfu-gateway.test.js`: authorization on every operation (connection
+  key, `sub`, expired invitation, deadline, departed person, another person's
+  id); foreign sessions and mids rejected without an API call; subscriptions
+  only from the catalog; catalog and sessions after object recreation
+  (hibernation); cleanup on exit and new call; API failure without secrets in
+  logs; and the Worker's `/sfu` route.
+- `tests/transporte-cloudflare.test.js`: adapter against the real gateway and a
+  simulated SFU API. Covers 2–4 clients with one publication per source, 20
+  publish/replace/stop cycles, simultaneous camera and screen without concurrent
+  mutation, late entry, subscription retry, API failure, forced relay and bytes
+  per source.
+- `tests/reconexao.test.js`: welcome selects transport and the client sends `cap=sfu1`.
 
-Nada disso exercita o SFU de verdade, SDP real nem mídia.
+None of these exercise the real SFU, real SDP or media.
 
-## Ensaio local com o app real (`tests/e2e/sfu.mjs`)
+## Local trial with the real app (`tests/e2e/sfu.mjs`)
 
-Roda o roteiro em Chromium headless com mídia falsa, contra a Sala e o
-Orcamento de verdade num `wrangler dev` local (`tests/e2e/sfu/`) e o app SFU
-de verdade. A tela falsa é um canvas animado, e o som do sistema é 440 Hz só à
-esquerda e 660 Hz só à direita. O receptor mede o espectro de cada canal. O
-orçamento recebe um retrato zerado, porque não há analytics local.
+Run the procedure in headless Chromium with fake media against real Sala and
+Orcamento in local `wrangler dev` (`tests/e2e/sfu/`) and the real SFU app. The
+fake screen is an animated canvas; system audio is 440 Hz on the left only and
+660 Hz on the right only. The receiver measures each channel's spectrum. Budget
+receives a zero snapshot because local analytics is unavailable.
 
 ```sh
 umask 077
 { grep -E '^SFU_APP_(ID|SECRET)=' ~/.config/disgalm/sfu.env; echo SFU_SALAS=ensaio-sfu-local; } \
-  > tests/e2e/sfu/.dev.vars          # ignorado pelo git; apagar ao fim
+  > tests/e2e/sfu/.dev.vars          # ignored by Git; remove afterward
 node worker/node_modules/wrangler/bin/wrangler.js dev -c tests/e2e/sfu/wrangler.toml \
   --ip 127.0.0.1 --port 8788 --persist-to /tmp/disgalm-sfu-persist &
-SFU_ENV=~/.config/disgalm/sfu.env PLAYWRIGHT_CORE=/caminho/com/node_modules \
+SFU_ENV=~/.config/disgalm/sfu.env PLAYWRIGHT_CORE=/path/to/node_modules \
   node tests/e2e/sfu.mjs ensaio-sfu-local
 rm tests/e2e/sfu/.dev.vars; rm -rf /tmp/disgalm-sfu-persist
 ```
 
-Rodado em 02/10/2026, entre 18h44 e 19h10 de Brasília, no Mac (Chromium 1243
-headless), em 11 rodadas. As três primeiras acharam os defeitos corrigidos em
-`84ec53d`. Resultado das rodadas finais:
+Run on 02/10/2026 between 18:44 and 19:10 Brasília time on Mac (headless
+Chromium 1243), over 11 rounds. The first three found defects fixed in `84ec53d`.
+Final-round results:
 
-| Item do roteiro | Resultado |
+| Procedure item | Result |
 |---|---|
-| 1–2. 2 → 4 clientes, uma conexão cada, uma publicação por fonte | passou: A publica mic, tela (vídeo e som) e câmera uma vez só com 4 na sala |
-| 3. câmera e tela ao mesmo tempo | passou, sem mutação simultânea na sessão |
-| 4. publicar, parar e substituir a câmera 20 vezes | passou: 20 de 20 ciclos vistos pelo outro lado, transceivers ativos = publicadas + assinadas. Às vezes sobra um transceiver `inactive` sem mídia (seção que o SFU repete na oferta), que não cresce com os ciclos |
-| 5. recapturar a tela 20 vezes | passou: a tela segue viva, sem publicação nova |
-| 6. entrada tardia | passou: os dois que entram depois recebem tela, câmera, voz e som |
-| 7. estéreo com tons L/R | passou: separação de 51 a 86 dB nos dois canais, igual à malha. Antes de `84ec53d` chegava mono, na malha e no SFU |
-| 8–9. Windows e Linux com áudio do sistema | não dá para testar headless |
-| 10. relay forçado | não testado: o ensaio local não tem credencial TURN |
-| 11. UDP bloqueado | não dá para testar headless |
-| 12–13. saída e chamada nova | passou: nenhuma sessão ficou com track ativa na API do SFU |
-| 14. sala fora da lista | passou: malha, sem SFU |
-| 15–16. cliente antigo | não rodado no e2e (coberto em `tests/sfu-gateway.test.js`) |
-| O4 (local). orçamento acima de 90% | passou: a sala de ensaio abre na malha e os dois que entram veem o aviso |
+| 1–2. 2 → 4 clients, one connection each, one publication per source | passed: A publishes mic, screen (video and audio) and camera once with four in the room |
+| 3. camera and screen simultaneously | passed, without concurrent session mutation |
+| 4. publish, stop and replace camera 20 times | passed: 20 of 20 cycles seen remotely, active transceivers = published + subscribed. An `inactive` transceiver without media sometimes remains (section repeated by SFU in its offer), but does not grow with cycles |
+| 5. recapture screen 20 times | passed: screen remains live, no new publication |
+| 6. late entry | passed: both later joiners receive screen, camera, voice and audio |
+| 7. stereo with L/R tones | passed: 51–86 dB separation in both channels, as in mesh. Before `84ec53d` it arrived mono in mesh and SFU |
+| 8–9. Windows and Linux with system audio | cannot test headless |
+| 10. forced relay | not tested: local trial has no TURN credential |
+| 11. UDP blocked | cannot test headless |
+| 12–13. departure and new call | passed: no session retained an active track in the SFU API |
+| 14. room outside list | passed: mesh without SFU |
+| 15–16. old client | not run in e2e (covered by `tests/sfu-gateway.test.js`) |
+| O4 (local). budget above 90% | passed: trial room opens in mesh and both joiners see the warning |
 
-Intermitente: em 4 das 11 rodadas, a primeira conexão de um cliente com o SFU
-ficou em `connecting`. Desde `84ec53d` o cliente refaz a sessão depois de 10 s,
-e a rodada termina com tudo recebido, mas aparece um `sfu_erro` com
-`sem_conexao`. A causa não foi achada; vale olhar num ensaio com rede real.
+Intermittent: in 4 of 11 rounds, a client's first SFU connection stayed in
+`connecting`. Since `84ec53d` the client rebuilds the session after 10 s and
+the round receives everything, but logs `sfu_erro` with `sem_conexao`. The
+cause was not found; inspect in a real-network trial.
 
-## Antes do ensaio
+## Before the trial
 
-- App criado, os dois secrets gravados e uma sala só para o ensaio em
-  `SFU_SALAS` (exemplo: `ensaio-sfu`), com o Worker publicado.
-- Better Stack aberto na source do Disgalm, filtrando `sala:ensaio-sfu`.
-- `chrome://webrtc-internals` (ou `about:webrtc` no Firefox) aberto em pelo
-  menos um cliente.
-- Em cada cliente, conferir no log da página: `transporte: sfu`.
+- Create the app, store both secrets and add a trial-only room to `SFU_SALAS`
+  (example: `ensaio-sfu`), with the Worker deployed.
+- Open Better Stack on the Disgalm source, filtering `sala:ensaio-sfu`.
+- Open `chrome://webrtc-internals` (or Firefox `about:webrtc`) on at least one client.
+- On each client, check the page log for `transporte: sfu`.
 
-## Roteiro
+## Procedure
 
-| # | Passo | Esperado |
+| # | Step | Expected |
 |---|---|---|
-| 1 | A entra na sala de ensaio, depois B | welcome com `modo: 'sfu'`; uma `RTCPeerConnection` por cliente, com destino no SFU; `sfu_sessao_criada` para cada um; B ouve a voz de A e vice-versa |
-| 2 | C e D entram | cada um com uma conexão só; A continua com uma publicação por fonte (`sfu_publicou` de A não se repete); a subida de A em webrtc-internals não cresce com C e D |
-| 3 | A compartilha tela com som e liga a câmera ao mesmo tempo | B, C e D veem a tela, a câmera em miniatura, ouvem o som da tela separado da voz; o volume da tela de A em B muda só o som da tela; nenhum `sfu_erro` com status 409 |
-| 4 | A publica, para e substitui (recaptura) a câmera 20 vezes | ao fim, nenhum quadro congelado em B, C e D; em webrtc-internals, o número de transceivers ativos volta ao do início; `sfu_publicou` e `sfu_sessao_fechada`/fechamentos batem com os ciclos; sem `sfu_api_erro` |
-| 5 | A recaptura a tela 20 vezes | a tela segue nos outros sem renegociar (`replaceTrack`); nenhuma publicação nova no SFU |
-| 6 | E entra tarde (depois de D sair, para caber nos 4) | E recebe tela, câmera, voz e som que já estavam no ar |
-| 7 | Estéreo: A toca um tom só à esquerda (440 Hz) e outro só à direita (660 Hz) no áudio do sistema, com o mic aberto | gravar em B o `<audio>` da tela e conferir os dois canais separados (a 440 Hz só em L e a 660 Hz só em R, como em `desktop/teste/analisar.py`); a voz chega em outro elemento; sincronismo entre tela e som sem deriva perceptível |
-| 8 | Windows com o app desktop: compartilhar tela com o áudio do sistema (WASAPI, sem o Discord) | os outros ouvem o som do sistema sem o Discord e sem eco do próprio Disgalm |
-| 9 | Linux com o app desktop: áudio do sistema pelo PipeWire | idem |
-| 10 | Um cliente com "Forçar conexão via relay" | o caminho com o SFU é relay em webrtc-internals; mídia nos dois sentidos; `sfu_conexao` `connected` |
-| 11 | Um cliente com UDP bloqueado (firewall) | conecta por TURN/TCP ou TLS; anotar o tempo até a mídia |
-| 12 | A fecha a aba | `sfu_sessao_fechada` com motivo `saiu`; as fontes de A somem dos outros sem quadro preso; nenhum `<audio>` de A sobrando |
-| 13 | Todos saem; alguém entra de novo | chamada nova, catálogo vazio; o que sobrou é fechado à força (`motivo: chamada_nova`) |
-| 14 | Sala fora da lista (por exemplo `galm`) com o mesmo cliente novo | welcome com `modo: 'mesh'`, log `transporte` não aparece, a malha de sempre (roteiro de `tests/transporte.md`) |
-| 15 | App desktop antigo (sem `cap=sfu1`) entra na sala de ensaio já em SFU | recebe `cheia` e mostra "Sala cheia"; nenhum loop de reconexão; `sfu_recusado` com `op: 'entrar'` |
-| 16 | App desktop antigo abre a sala de ensaio vazia, um cliente novo entra depois | os dois em malha |
+| 1 | A joins the trial room, then B | welcome with `modo: 'sfu'`; one SFU `RTCPeerConnection` per client; `sfu_sessao_criada` for each; A and B hear each other |
+| 2 | C and D join | one connection each; A still publishes once per source (no repeated `sfu_publicou`); A's webrtc-internals upload does not grow with C and D |
+| 3 | A shares screen with audio and enables camera simultaneously | B, C and D see screen and camera thumbnail, hear screen audio separately from voice; A's screen volume in B changes only screen audio; no `sfu_erro` status 409 |
+| 4 | A publishes, stops and replaces (recaptures) camera 20 times | no frozen frames in B, C or D at the end; active transceivers return to the initial count in webrtc-internals; `sfu_publicou` and `sfu_sessao_fechada`/closures match cycles; no `sfu_api_erro` |
+| 5 | A recaptures screen 20 times | screen remains visible to others without renegotiation (`replaceTrack`); no new SFU publication |
+| 6 | E joins late (after D leaves, within the limit of four) | E receives screen, camera, voice and audio already live |
+| 7 | Stereo: A plays left-only 440 Hz and right-only 660 Hz in system audio with mic on | record B's screen `<audio>` and verify separated channels (440 Hz only L, 660 Hz only R, as in `desktop/teste/analisar.py`); voice arrives in another element; screen and audio stay synchronized without perceptible drift |
+| 8 | Windows desktop app: share screen with system audio (WASAPI, without Discord) | others hear system audio without Discord or Disgalm echo |
+| 9 | Linux desktop app: system audio via PipeWire | same |
+| 10 | One client with "Forçar conexão via relay" | SFU path is relay in webrtc-internals; bidirectional media; `sfu_conexao` `connected` |
+| 11 | One client with UDP blocked (firewall) | connects via TURN/TCP or TLS; record time to media |
+| 12 | A closes the tab | `sfu_sessao_fechada` with reason `saiu`; A's sources disappear for others without frozen frames; no A `<audio>` remains |
+| 13 | Everyone leaves; someone rejoins | new call, empty catalog; leftovers force-closed (`motivo: chamada_nova`) |
+| 14 | Room outside list (e.g. `galm`) with the same new client | welcome with `modo: 'mesh'`, no `transporte` log, normal mesh (see `tests/transporte.md`) |
+| 15 | Old desktop app (without `cap=sfu1`) joins a trial room already using SFU | receives `cheia` and shows "Sala cheia"; no reconnect loop; `sfu_recusado` with `op: 'entrar'` |
+| 16 | Old desktop app opens an empty trial room, then a new client joins | both use mesh |
 
-Depois do ensaio, conferir no Better Stack:
+After the trial, check Better Stack:
 
-- `sfu_bytes` por fonte (envio de quem publica, recebimento de quem assina),
-  para estimar o consumo do ensaio;
-- nenhum evento com nome, email, token, chave ou IP;
-- `sfu_api_erro` e `sfu_recusado`: cada um explicado.
+- `sfu_bytes` per source (publisher send, subscriber receive), to estimate trial usage;
+- no event contains name, email, token, key or IP;
+- every `sfu_api_erro` and `sfu_recusado` is explained.
 
-Critério de aceite da fase 1: uma publicação por fonte, sem multiplicar por
-pessoa, som da tela separado da voz e em estéreo, e reconciliação correta
-depois de parar, substituir e sair. Se o estéreo ou a compatibilidade falharem,
-comparar o mesmo roteiro com LiveKit antes de seguir (seção 6 do plano).
+Phase 1 acceptance: one publication per source without multiplying by person,
+screen audio separate from voice and in stereo, and correct reconciliation after
+stop, replacement and exit. If stereo or compatibility fails, compare the same
+procedure with LiveKit before continuing (plan section 6).
 
-## O que esta fase não faz
+## What this phase does not do
 
-- Roteador adaptativo, simulcast e diagnóstico por assinatura (fases 2 e 4).
-  As estatísticas de vídeo por participante ficam vazias no SFU: não há conexão
-  por pessoa, e o canal `telemetria` entre pares não existe ali.
-- Reconexão longa (fase 3). Se a conexão com o SFU falha, o cliente abre outra
-  sessão e publica e assina tudo de novo. Quem cai com volta prevista mantém as
-  fontes no catálogo até voltar, até ser descartado como fantasma ou até a
-  chamada acabar.
-- `substituir` troca a track sem avisar o catálogo: a `geracao` lá fica a da
-  publicação.
+- Adaptive routing, simulcast and per-subscription diagnostics (phases 2 and 4).
+  Per-participant video stats remain empty in SFU: there is no per-person
+  connection and no peer-to-peer `telemetria` channel.
+- Long reconnection (phase 3). If the SFU connection fails, the client opens a
+  new session and republishes and resubscribes. A disconnected person expected
+  to return retains catalog sources until return, ghost removal or call end.
+- `substituir` replaces the track without notifying the catalog: its `geracao`
+  remains that of the publication.
 
-## Orçamento
+## Budget
 
-Automático (`tests/orcamento.test.js`, mais os casos de orçamento em
-`tests/sfu-gateway.test.js`, `tests/transporte*.test.js` e
-`tests/reconexao.test.js`): limiares de 90% e 98% com a margem, reservas que
-crescem e fecham, reserva TURN podada quando a medição a cobre, retrato
-ausente, incompleto ou vencido, coleta pontual com espera de 5 min, virada do
-mês, estimativa do SFU sem o dataset, separação do TURN etiquetado
-`disgalm-sfu`, cron gravando o retrato, `/ice` negando com o motivo no
-cabeçalho, `/sfu` negando publicar e assinar sem chamar a API, renovação da
-credencial (malha refaz o ICE só no relay; SFU refaz a sessão) e avisos uma vez
-por sala.
+Automated (`tests/orcamento.test.js`, plus budget cases in
+`tests/sfu-gateway.test.js`, `tests/transporte*.test.js` and
+`tests/reconexao.test.js`): 90% and 98% thresholds with margin; growing and
+closed reservations; TURN reservation pruned when measured; missing, incomplete
+or expired snapshots; on-demand collection with 5 min wait; month rollover;
+SFU estimate without the dataset; separation of TURN labeled `disgalm-sfu`;
+cron storing the snapshot; `/ice` denial reason in a header; `/sfu` denying
+publish and subscribe without calling the API; credential renewal (mesh restarts
+ICE only on relay; SFU rebuilds the session); and one warning per room.
 
-Em ambiente real, com cota de verdade:
+In a real environment with real quota:
 
-| # | Passo | Esperado |
+| # | Step | Expected |
 |---|---|---|
-| O1 | Primeira hora depois do deploy | `orcamento_snapshot` a cada hora, `completo: true`; `sfu_fonte: 'graphql'` se o dataset do SFU responder, senão `sfu_uso_falhou` e `estimativa` |
-| O2 | Chamada com "Forçar conexão via relay" por 15 min | `ice_renovado` a cada ~4 min com `reiniciados: 1`; a mídia não cai na troca; nenhum `turn_cloudflare_falhou` |
-| O3 | Mesma chamada sem relay forçado | `ice_renovado` com `reiniciados: 0` |
-| O4 | Remover temporariamente `CF_ANALYTICS_TOKEN` num ambiente de teste | `/ice` com `x-disgalm-relay: negado;snapshot_*`, aviso de relay uma vez, `rota_cota_bloqueio` com `motivo` de retrato; a sala de ensaio abre na malha com o aviso do SFU |
-| O5 | Conferir no painel da Cloudflare (Realtime → uso) contra `orcamento_snapshot` | a soma TURN + SFU bate com o painel, tirando o TURN etiquetado `disgalm-sfu` |
+| O1 | First hour after deployment | hourly `orcamento_snapshot`, `completo: true`; `sfu_fonte: 'graphql'` if the SFU dataset responds, otherwise `sfu_uso_falhou` and `estimativa` |
+| O2 | Call with "Forçar conexão via relay" for 15 min | `ice_renovado` roughly every 4 min with `reiniciados: 1`; media stays up through renewal; no `turn_cloudflare_falhou` |
+| O3 | Same call without forced relay | `ice_renovado` with `reiniciados: 0` |
+| O4 | Temporarily remove `CF_ANALYTICS_TOKEN` in a test environment | `/ice` with `x-disgalm-relay: negado;snapshot_*`, one relay warning, `rota_cota_bloqueio` with snapshot `motivo`; trial room opens in mesh with SFU warning |
+| O5 | Compare Cloudflare dashboard (Realtime → usage) against `orcamento_snapshot` | TURN + SFU matches the dashboard, excluding TURN labeled `disgalm-sfu` |
 
-### Modo sem medição
+### Unmeasured mode
 
-Sem `CF_ACCOUNT_ID`/`CF_ANALYTICS_TOKEN` (decisão do Marcus, 02/10/2026): o
-TURN não é bloqueado e o SFU para em 90% da própria conta de assinaturas, que
-zera no começo do mês (UTC). Testes em `tests/orcamento.test.js` (TURN liberado
-sem retrato, SFU parando em 90%, depois de recriar o objeto, virada do mês,
-evento por dia e volta ao modo medido quando os secrets aparecem) e em
-`tests/sfu-gateway.test.js`. Na prática, o TURN da Cloudflare fica sem teto
-nosso; só o consumo do SFU autorizado pelo gateway entra na conta.
+Without `CF_ACCOUNT_ID`/`CF_ANALYTICS_TOKEN`, TURN is not blocked and SFU stops
+at 90% of its own subscription total, reset
+at UTC month start. Tests are in `tests/orcamento.test.js` (TURN allowed without
+snapshot, SFU stopping at 90%, object recreation, month rollover, daily event
+and return to measured mode when secrets appear) and `tests/sfu-gateway.test.js`.
+In practice our system places no ceiling on Cloudflare TURN; only SFU usage
+authorized by the gateway counts toward this total.
 
-## O que falta antes de liberar fora da lista de ensaio
+## What remains before enabling outside the trial list
 
-Já existe: orçamento por conta, reserva, bloqueio em 90%/98%, credencial TURN
-de 5 min com renovação. Ainda falta, antes de qualquer sala fora de
-`SFU_SALAS` usar o SFU:
+Already available: account budget, reservations, 90%/98% blocking, and 5 min
+TURN credentials with renewal. Before any room outside `SFU_SALAS` uses SFU:
 
-1. Confirmar a medição do SFU contra o painel (O5). O dataset
-   `callsUsageAdaptiveGroups` não está documentado; até lá, a parte do SFU
-   segue pelo teto das assinaturas quando ele é maior.
-2. Fechamento ativo de assinaturas perto do limite. Hoje, acima de 90%, o
-   gateway só nega o que é novo; o que já está aberto continua até alguém
-   fechar ou sair. Isso cabe na margem de 90% a 98% com quatro pessoas, mas
-   não com mais.
-3. Calibrar `TAXA_TURN` (50 Mbps por credencial) e os tetos por tipo com
-   `relay_bytes` e `sfu_bytes` de chamadas reais.
-4. Ensaiar a virada do mês (21h de Brasília no último dia) com a cota real.
+1. Confirm SFU measurement against the dashboard (O5). `callsUsageAdaptiveGroups`
+   is undocumented; until then SFU uses subscription ceilings when greater.
+2. Actively close subscriptions near the limit. Today above 90% the gateway only
+   denies new ones; existing ones continue until closed or someone leaves. The
+   90%–98% margin covers this for four people, but not more.
+3. Calibrate `TAXA_TURN` (50 Mbps per credential) and type ceilings with
+   `relay_bytes` and `sfu_bytes` from real calls.
+4. Trial month rollover (21:00 Brasília on the last day) with real quota.
