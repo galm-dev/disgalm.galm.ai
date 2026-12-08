@@ -1,11 +1,11 @@
-// "Remover da lista" na barra de salas (3cea9fa): Chromium headless contra o
-// wrangler dev de desktop/teste/e2e (Sala de produção, login de membro fixo).
-// Convidado: a mesma origem, com /auth.js trocado só nesta aba por um stub de
-// convite. Fora do `node --test`, como tests/e2e/malha.mjs.
+// "Remover da lista" in the room sidebar (3cea9fa): headless Chromium against
+// desktop/teste/e2e wrangler dev (production Sala, fixed-member login). Guest:
+// same origin, with /auth.js replaced only in that tab by an invitation stub.
+// Outside `node --test`, like tests/e2e/malha.mjs.
 //
 //   node worker/node_modules/wrangler/bin/wrangler.js dev -c desktop/teste/e2e/wrangler.toml \
 //     --ip 127.0.0.1 --port 8787 --persist-to /tmp/disgalm-e2e-persist
-//   PLAYWRIGHT_CORE=/caminho/com/node_modules node tests/e2e/remover-lista.mjs [origem] [saida.json]
+//   PLAYWRIGHT_CORE=/path/to/node_modules node tests/e2e/remover-lista.mjs [origem] [saida.json]
 import { createRequire } from 'module'
 import { readdirSync, writeFileSync } from 'fs'
 const require = createRequire((process.env.PLAYWRIGHT_CORE || process.cwd()).replace(/\/?$/, '/'))
@@ -22,17 +22,17 @@ const exe = process.env.CHROME || cache + readdirSync(cache).filter(d => d.start
 const resultado = { origem: ORIGEM, salas: [ALFA, BETA], passos: [] }
 const passo = (nome, ok, dados) => { resultado.passos.push({ nome, ok, dados }); console.log(ok ? 'OK ' : 'FALHOU', nome, JSON.stringify(dados ?? '')) }
 
-// Mesma interface de public/auth.js para um convidado já com sessão na sala.
+// Same interface as public/auth.js for a guest with an existing room session.
 const AUTH_CONVIDADO = sala => `window.disgalmAuth = {
   ready: Promise.resolve(), login() {}, logout: async () => {}, accessToken: async () => null,
   currentToken: () => null, isGuest: r => r === ${JSON.stringify(sala)}, member: () => false,
   guestInvite: () => ${JSON.stringify(sala)}, account: async () => null,
 }
-// Como o showStatus de auth.js: convite aceito mostra o formulário de nome.
+// As auth.js showStatus: an accepted invitation shows the name form.
 document.addEventListener('DOMContentLoaded', () => { document.getElementById('guest-entry').hidden = false })`
 
-// Semeia a lista só na primeira carga do contexto: o recarregar tem de ler o
-// que a página gravou, não a semente.
+// Seed the list only on initial context load: reload must read what the page
+// saved, not the seed.
 const semear = ([salas, ultima]) => {
   localStorage.setItem('disgalm.ruido', 'navegador')
   if (localStorage.getItem('e2e.semeado')) return
@@ -62,7 +62,7 @@ async function aba(semente, authStub) {
   await ctx.addInitScript(semear, semente)
   if (authStub) await ctx.route('**/auth.js', r => r.fulfill({ contentType: 'text/javascript', body: authStub }))
   const page = await ctx.newPage()
-  // Todo request HTTP e todo quadro WebSocket enviado, para o critério de rede.
+  // Every HTTP request and sent WebSocket frame, for the network criterion.
   const rede = []
   page.on('request', r => rede.push({ t: Date.now(), metodo: r.method(), url: r.url() }))
   page.on('websocket', ws => ws.on('framesent', f => rede.push({ t: Date.now(), metodo: 'WS', url: ws.url(), dado: String(f.payload).slice(0, 200) })))
@@ -73,18 +73,18 @@ async function aba(semente, authStub) {
 
 const naSala = (X, cod) => X.page.waitForFunction(c => sala?.cod === c && meuId, cod, { timeout: 30000 })
 
-// Clica em remover e devolve o que saiu pela rede entre o clique e 1,5 s depois.
+// Click remove and return network output from the click through 1.5 s later.
 async function remover(X, cod) {
   const t0 = Date.now()
   await X.page.click(`[data-esquecer="${cod}"]`)
   await X.page.waitForTimeout(1500)
   return X.rede.filter(r => r.t >= t0)
 }
-// Telemetria e as idas e voltas da sinalização não apagam nada; o resto conta.
+// Telemetry and signaling round trips delete nothing; count the rest.
 const suspeitos = rs => rs.filter(r => r.metodo === 'DELETE' || /remov|esquec|delet|forget/i.test(r.url + (r.dado || '')))
 
 try {
-  // ---------- membro ----------
+  // ---------- member ----------
   const M = await aba([['galm', ALFA, BETA], ALFA])
   await M.page.goto(`${ORIGEM}/?sala=${ALFA}&nome=Ana`)
   await naSala(M, ALFA)
@@ -97,7 +97,7 @@ try {
   passo('3a. remover sala não ativa tira da lista; ponteiro (outra sala) fica', !l.salas.includes(BETA) &&
     !l.canais.some(c => c.sala === BETA) && l.ultima === ALFA && l.ativa === ALFA, l)
 
-  // Fora da sala, a última sala volta a ser um item comum, com botão.
+  // Outside a room, the last room becomes a normal item with a button again.
   await M.page.click('#b-sair')
   await M.page.waitForFunction(() => !sala)
   l = await M.ler()
@@ -116,7 +116,7 @@ try {
     JSON.stringify(l.salas) === '["galm"]' && l.ultima === 'galm' &&
     !l.canais.some(c => c.sala === ALFA || c.sala === BETA), l)
 
-  // Entrar de novo pelo nome, pela UI de "Nova sala".
+  // Rejoin by name via the "Nova sala" UI.
   await M.page.click('#b-new-room')
   await M.page.fill('#new-room-name', BETA)
   await M.page.press('#new-room-name', 'Enter')
@@ -138,7 +138,7 @@ try {
     caminhosHttp: [...new Set(M.rede.filter(r => r.metodo !== 'WS').map(r => r.metodo + ' ' + new URL(r.url).pathname))] })
   passo('membro: sem erro de página', !M.erros.length, M.erros)
 
-  // ---------- convidado ----------
+  // ---------- guest ----------
   const C = await aba([['galm', BETA, ALFA], 'galm'], AUTH_CONVIDADO(ALFA))
   await C.page.goto(`${ORIGEM}/?sala=${ALFA}`)
   await C.page.fill('#nome', 'Bia')

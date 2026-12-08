@@ -1,9 +1,9 @@
-// Câmera + tela no DOM real: miniatura no tile e no palco, com vídeo decodificando,
-// em quem envia, em quem recebe, em quem entra tarde e depois de F5 e queda do WS.
-// Mesma preparação de tests/e2e/malha.mjs (wrangler dev de desktop/teste/e2e e
-// playwright-core fora do repo). CHROME aponta o Chromium fora do Mac.
+// Camera + screen in the real DOM: thumbnail in tile and stage with decoding
+// video for sender, receiver, late joiner and after F5 and WS outage. Same setup
+// as tests/e2e/malha.mjs (desktop/teste/e2e wrangler dev and playwright-core
+// outside the repo). CHROME points to Chromium outside Mac.
 //
-//   PLAYWRIGHT_CORE=/caminho/com/node_modules node tests/e2e/camera-miniatura.mjs [origem] [saida.json]
+//   PLAYWRIGHT_CORE=/path/to/node_modules node tests/e2e/camera-miniatura.mjs [origem] [saida.json]
 import { createRequire } from 'module'
 import { readdirSync, writeFileSync } from 'fs'
 const require = createRequire((process.env.PLAYWRIGHT_CORE || process.cwd()).replace(/\/?$/, '/'))
@@ -20,7 +20,7 @@ const espera = ms => new Promise(r => setTimeout(r, ms))
 const resultado = { origem: ORIGEM, sala: SALA, passos: [] }
 const passo = (nome, ok, dados) => { resultado.passos.push({ nome, ok, dados }); console.log(ok ? 'OK ' : 'FALHOU', nome, JSON.stringify(dados ?? '')) }
 
-// Tela falsa: canvas animado. A câmera vem do --use-fake-device-for-media-stream.
+// Fake screen: animated canvas. Camera comes from --use-fake-device-for-media-stream.
 const falsos = () => {
   localStorage.setItem('disgalm.ruido', 'navegador')
   navigator.mediaDevices.getDisplayMedia = async () => {
@@ -31,9 +31,9 @@ const falsos = () => {
   }
 }
 
-// O que a página mostra para uma pessoa: tile e, se ela está em foco, o palco.
-// "vivo" = track live, imagem já decodificada e quadros novos chegando ao elemento.
-// "track" é o id da track exibida, para conferir que tela e câmera estão no lugar certo.
+// What the page shows for a person: tile and, if focused, stage. "vivo" = live
+// track, decoded image and new frames reaching the element. "track" is the
+// displayed track id, to check screen and camera placement.
 const VER = id => `(async () => {
   const quadros = el => el?.getVideoPlaybackQuality?.().totalVideoFrames ?? 0
   const els = el => [el, el?.srcObject?.getVideoTracks()[0], quadros(el)]
@@ -70,9 +70,9 @@ async function ate(fn, ms = 20000, passoMs = 300) {
 }
 const quando = (X, id, cond, ms) => ate(async () => { const v = await X.ver(id); return { ok: cond(v), v } }, ms)
 
-// Tile com tela grande e câmera no canto; palco com a tela e a câmera na miniatura.
+// Tile with large screen and camera in corner; stage with screen and camera thumbnail.
 const tileComMini = v => v.tile?.mini && v.tile.tela?.vivo && v.tile.cam?.vivo
-// Sem troca, a tela do tile está no centro e a câmera do tile na miniatura; com troca, o contrário.
+// Without swap, tile screen is centered and tile camera is thumbnail; with swap, vice versa.
 const palcoComMini = (v, trocado = false) => v.palco?.vivo && v.palcoMini?.vivo && !v.palcoMini.oculto &&
   v.palco.track === (trocado ? v.tile?.cam?.track : v.tile?.tela?.track) &&
   v.palcoMini.track === (trocado ? v.tile?.tela?.track : v.tile?.cam?.track)
@@ -82,7 +82,7 @@ try {
   const A = await aba('Ana'), B = await aba('Bia')
   const idA = await A.run('meuId')
 
-  // Tela primeiro, câmera depois: era o caso em que o palco local ficava sem miniatura.
+  // Screen first, camera second: this used to leave the local stage without thumbnail.
   await A.run('adicionarTela()')
   await A.run('alternarCam()')
   let r = await quando(A, 'local', v => v.foco === 'local' && tileComMini(v) && palcoComMini(v))
@@ -94,13 +94,13 @@ try {
   r = await quando(B, idA, palcoComMini)
   passo('Bia foca Ana: tela no palco e câmera na miniatura', r.ok, r.v)
 
-  // Trocar no palco e voltar.
+  // Swap on stage and back.
   await B.page.locator('#v-palco-mini').click()
   r = await quando(B, idA, v => v.camNoCentro && palcoComMini(v, true))
   passo('clique na miniatura troca câmera e tela no palco', r.ok, r.v)
   await B.page.locator('#v-palco-mini').click()
 
-  // Câmera desligada durante a tela: nada de câmera parada no palco de quem envia.
+  // Camera disabled during screen: no stopped camera on the sender's stage.
   await A.page.locator('#v-palco-mini').click()          // câmera no centro antes de desligar
   await A.run('pararCam()')
   r = await quando(A, 'local', v => !v.tile?.mini && semMiniNoPalco(v) && !v.camNoCentro)
@@ -114,12 +114,12 @@ try {
   r = await quando(B, idA, v => tileComMini(v) && palcoComMini(v))
   passo('Bia vê a câmera de Ana de volta na miniatura', r.ok, r.v)
 
-  // Entrar tarde.
+  // Join late.
   const C = await aba('Caio')
   r = await quando(C, idA, tileComMini, 30000)
   passo('Caio entra tarde e vê a tela de Ana com a câmera no canto', r.ok, r.v)
 
-  // Queda do WebSocket de quem envia: a mídia segue e a miniatura também.
+  // Sender WebSocket outage: media and thumbnail continue.
   const idAntes = idA
   await A.run('ws.close()')
   await ate(async () => ({ ok: (await A.run('ws?.readyState')) !== 1 }), 5000, 50)
@@ -127,13 +127,13 @@ try {
   r = await quando(B, idA, v => tileComMini(v) && palcoComMini(v))
   passo('queda do WS de Ana: ela volta com o mesmo id e Bia segue com a miniatura', !!volta?.ok && r.ok, { volta, v: r.v })
 
-  // F5 de quem recebe.
+  // Receiver F5.
   await B.page.reload()
   await B.page.waitForFunction(() => typeof meuId !== 'undefined' && meuId, null, { timeout: 30000 })
   r = await quando(B, idA, tileComMini, 30000)
   passo('Bia recarrega e vê de novo a tela de Ana com a câmera no canto', r.ok, r.v)
 
-  // Câmera sozinha depois de parar a tela.
+  // Camera alone after stopping screen.
   await A.run('pararTela(telas[0])')
   r = await quando(C, idA, v => !v.tile?.mini && v.tile?.cam?.vivo && !v.tile?.tela)
   passo('Ana para a tela: Caio vê só a câmera, sem miniatura', r.ok, r.v)
