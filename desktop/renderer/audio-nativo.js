@@ -1,11 +1,11 @@
-// Transforma o PCM do loopback nativo numa MediaStreamTrack de áudio comum,
-// que entra no RTCPeerConnection como qualquer outra.
+// Turn native loopback PCM into a regular audio MediaStreamTrack that can be
+// added to an RTCPeerConnection like any other track.
 //
-// Caminho: thread WASAPI → processo principal → MessagePort → AudioWorklet
-// (fila de ~40 ms) → MediaStreamAudioDestinationNode. A porta vai direto para
-// o worklet, então um engasgo na thread da página não corta o som.
-// Escolhido no lugar do MediaStreamTrackGenerator porque AudioWorklet existe
-// em todo Chromium e o relógio da saída é o do AudioContext, não o nosso.
+// Path: WASAPI thread → main process → MessagePort → AudioWorklet
+// (~40 ms queue) → MediaStreamAudioDestinationNode. The port goes directly
+// to the worklet, so a stalled page thread does not interrupt audio.
+// Chosen over MediaStreamTrackGenerator because AudioWorklet is available in
+// every Chromium and the output clock belongs to AudioContext, not to us.
 
 function esperarPorta() {
   return new Promise(resolve => {
@@ -18,9 +18,9 @@ function esperarPorta() {
   })
 }
 
-// Linux: o app liga no PipeWire uma saída virtual com o som de todos menos o
-// Disgalm e o Discord, e expõe o monitor dela como entrada de áudio. A track
-// vem dessa entrada por getUserMedia, sem nenhum processamento de voz.
+// Linux: the app creates a PipeWire virtual output with all audio except
+// Disgalm and Discord, and exposes its monitor as an audio input. The track
+// comes from that input through getUserMedia, without voice processing.
 async function abrirLinux(d, log) {
   const largar = d.aoEventoAudio(ev => { if (ev.tipo === 'aviso') log(`áudio sem o Discord: ${ev.valor}`) })
   let id = null
@@ -28,7 +28,7 @@ async function abrirLinux(d, log) {
     const r = await d.abrirAudioLinux()
     id = r.id
     let dev = null
-    // A entrada aparece no Chromium um instante depois de criada.
+    // The input appears in Chromium shortly after it is created.
     for (let i = 0; i < 20 && !dev; i++) {
       dev = (await navigator.mediaDevices.enumerateDevices())
         .find(x => x.kind === 'audioinput' && x.label.includes(r.rotulo))
@@ -57,14 +57,14 @@ async function abrirLinux(d, log) {
   }
 }
 
-// Abre a captura e devolve a track. track.stop() fecha a captura também.
+// Open capture and return the track. track.stop() also closes capture.
 export async function abrirAudioSemDiscord(log = () => {}) {
   const d = window.disgalmDesktop
   if (!d?.audioSemDiscord?.disponivel) throw new Error(d?.audioSemDiscord?.motivo || 'fora do app desktop')
   if (d.audioSemDiscord.modo === 'pipewire') return abrirLinux(d, log)
 
-  // Os primeiros eventos (qual processo ficou de fora) podem chegar antes do
-  // id; ficam guardados até saber se são desta captura.
+  // Initial events (which process was excluded) can arrive before the id;
+  // retain them until they can be matched to this capture.
   let id = null
   const antes = []
   const tratar = ev => {

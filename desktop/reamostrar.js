@@ -1,13 +1,12 @@
-// Reamostragem linear de PCM estéreo intercalado para a taxa do pipeline
-// (48 kHz). O tap do Mac sai na taxa da saída de áudio, que costuma ser 44,1
-// ou 48 kHz. Guarda a fase e a última amostra entre os pacotes, para não
-// estalar na emenda. Linear basta: é o áudio da tela, e o Opus corta acima de
-// 20 kHz de qualquer jeito.
+// Linear resampling of interleaved stereo PCM to the pipeline rate (48 kHz).
+// The Mac tap uses the audio output rate, usually 44.1 or 48 kHz. Preserve
+// phase and the last sample between packets to avoid clicks at boundaries.
+// Linear interpolation is sufficient for screen audio: Opus cuts above 20 kHz.
 class Reamostrador {
   constructor(destino = 48000) {
     this.destino = destino
-    this.fase = 0          // posição do próximo quadro de saída, em quadros da entrada
-    this.ultimo = [0, 0]   // último quadro do pacote anterior (índice -1)
+    this.fase = 0          // position of the next output frame in input frames
+    this.ultimo = [0, 0]   // last frame of the previous packet (index -1)
   }
 
   processar(pcm, origem) {
@@ -23,7 +22,7 @@ class Reamostrador {
       saida.push(amostra(i, 1) + (amostra(i + 1, 1) - amostra(i, 1)) * f)
       t += passo
     }
-    // O próximo pacote continua de onde este parou; o último quadro vira o -1.
+    // The next packet continues here; the last frame becomes index -1.
     this.fase = t - quadros
     if (quadros) this.ultimo = [pcm[(quadros - 1) * 2], pcm[(quadros - 1) * 2 + 1]]
     return Float32Array.from(saida)

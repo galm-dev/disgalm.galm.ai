@@ -1,6 +1,6 @@
-// Prova do caminho inteiro, sem servidor: getDisplayMedia (vídeo) + track do
-// loopback nativo → RTCPeerConnection A → B. Grava a track local e a recebida
-// em WAV e sai. A análise de frequência fica fora do app (desktop/teste/).
+// Exercise the full path without a server: getDisplayMedia (video) + native
+// loopback track → RTCPeerConnection A → B. Record local and received tracks
+// as WAV and exit. Frequency analysis runs outside the app (desktop/teste/).
 import { abrirAudioSemDiscord } from '/_desktop/audio-nativo.js'
 
 const q = new URLSearchParams(location.search)
@@ -38,8 +38,8 @@ async function gravar(ctx, track, segundos) {
 }
 
 async function principal() {
-  // ?proprio=1: o próprio app toca 700 Hz nas caixas, como o Disgalm tocando a
-  // voz de quem assiste. Esse som não pode entrar na captura.
+  // ?proprio=1: the app plays 700 Hz through the speakers, like Disgalm
+  // playing a viewer's voice. This sound must not enter the capture.
   if (q.get('proprio')) {
     const ctx = new AudioContext()
     const o = ctx.createOscillator(), g = ctx.createGain()
@@ -47,8 +47,8 @@ async function principal() {
     o.connect(g).connect(ctx.destination); o.start()
     log('o próprio app tocando 700 Hz')
   }
-  // ?semtela=1: vídeo sintético no lugar da tela (testa só o áudio, sem a
-  // permissão de gravação de tela).
+  // ?semtela=1: synthetic video instead of screen capture (tests only audio,
+  // without Screen Recording permission).
   const tela = q.get('semtela')
     ? (() => { const c = document.createElement('canvas'); c.width = 320; c.height = 180
         const g = c.getContext('2d'); setInterval(() => { g.fillStyle = `hsl(${Date.now() / 20 % 360} 60% 50%)`; g.fillRect(0, 0, 320, 180) }, 100)
@@ -67,7 +67,7 @@ async function principal() {
   await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription)
   await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription)
   const remoto = await recebida
-  // Chromium só decodifica áudio WebRTC remoto se houver um elemento tocando.
+  // Chromium decodes remote WebRTC audio only when an element is playing it.
   el('a').srcObject = remoto
   el('v').srcObject = remoto
   log('WebRTC conectado; aquecendo', AQUECER, 's')

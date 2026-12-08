@@ -1,23 +1,23 @@
-// Rollback em crash loop. O t3code não tem isto (docs/estudo-t3code-
-// distribuicao.md §6); o desenho é nosso.
+// Crash-loop rollback. t3code does not have this (docs/estudo-t3code-
+// distribuicao.md §6); this design is ours.
 //
-// Cada abertura de uma versão conta uma tentativa, gravada antes de qualquer
-// outra coisa. A versão só vira "saudável" depois de SAUDAVEL_MS com a janela
-// carregada e sem o renderer cair. Se uma versão nova passa de LIMITE
-// tentativas sem nunca ficar saudável, o main pede ao atualizador a última
-// versão saudável (atualizacao.js), e a versão ruim fica bloqueada para o
-// atualizador não trazê-la de volta. Sair pelo menu antes de ficar saudável
-// não conta como falha, a não ser que o renderer tenha caído.
+// Each launch of a version counts as an attempt, recorded before anything
+// else. A version becomes "healthy" only after SAUDAVEL_MS with the window
+// loaded and no renderer crash. If a new version exceeds LIMITE attempts
+// without becoming healthy, main asks the updater for the last healthy version
+// (atualizacao.js) and blocks the bad version from being reinstalled. Exiting
+// through the menu before becoming healthy is not a failure unless the renderer
+// has crashed.
 //
-// Não pega crash dentro do próprio Electron antes de este arquivo rodar: para
-// isso seria preciso um processo supervisor fora do app.
+// This cannot catch an Electron crash before this file runs; that would require
+// a supervisor process outside the app.
 const fs = require('node:fs')
 const path = require('node:path')
 
 const LIMITE = 3
 const SAUDAVEL_MS = 60_000
 
-// Puro, para testar: estado gravado + versão atual → estado novo e decisão.
+// Pure for testing: saved state + current version → new state and decision.
 function registrarAbertura(gravado, versao) {
   let s = gravado && typeof gravado === 'object' ? { ...gravado } : {}
   if (s.versao !== versao) {
@@ -47,7 +47,7 @@ function criarSaude(app) {
   return {
     estado,
     crashLoop,
-    // Começa a contar quando a janela termina de carregar.
+    // Start counting when the window finishes loading.
     janelaCarregada() {
       if (estado.saudavel || relogio) return
       relogio = setTimeout(() => {
@@ -61,7 +61,7 @@ function criarSaude(app) {
       clearTimeout(relogio)
       relogio = null
     },
-    // Saída pelo usuário antes de ficar saudável não é falha da versão.
+    // A user exit before becoming healthy is not a version failure.
     saidaLimpa() {
       if (estado.saudavel || rendererCaiu) return
       estado.tentativas = Math.max(0, estado.tentativas - 1)
