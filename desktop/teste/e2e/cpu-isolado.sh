@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Roda cpu.mjs com áudio próprio: PipeWire, WirePlumber e pipewire-pulse deste
-# XDG_RUNTIME_DIR, sem ALSA, Bluetooth nem câmera, e um sink nulo como saída.
-# Feito para rodar dentro de um compositor de teste, que já dá D-Bus, HOME e
-# XDG_RUNTIME_DIR próprios:
+# Run cpu.mjs with its own audio: PipeWire, WirePlumber and pipewire-pulse in
+# this XDG_RUNTIME_DIR, without ALSA, Bluetooth or camera, and a null output sink.
+# Intended for a test compositor providing its own D-Bus, HOME and XDG_RUNTIME_DIR:
 #
-#   fleet kwin-teste --tempo 1800 -- bash desktop/teste/e2e/cpu-isolado.sh [args do cpu.mjs]
+#   fleet kwin-teste --tempo 1800 -- bash desktop/teste/e2e/cpu-isolado.sh [cpu.mjs args]
 #
-# Recusa rodar no XDG_RUNTIME_DIR da sessão: o PipeWire daqui tomaria o lugar
-# do áudio de quem está na máquina.
+# Refuse to run in the session's XDG_RUNTIME_DIR: this PipeWire would replace
+# the machine user's audio.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -16,7 +15,7 @@ case "${XDG_RUNTIME_DIR:-}" in
   *) echo "cpu-isolado: XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-vazio} parece o da sessão; rode dentro do compositor de teste" >&2; exit 3 ;;
 esac
 
-# O ambiente herdado pode apontar o pulse da sessão; aqui vale só o deste diretório.
+# The inherited environment may point at session Pulse; use only this directory's.
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 export XDG_CONFIG_HOME="$HOME/.config"
 mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
@@ -37,8 +36,8 @@ pipewire & sleep 1
 wireplumber & pipewire-pulse &
 for _ in $(seq 20); do pactl info >/dev/null 2>&1 && break; sleep 0.5; done
 pactl info | grep -q "$XDG_RUNTIME_DIR" || { echo "cpu-isolado: pulse não é o deste diretório" >&2; exit 4; }
-# O pulse responde a info antes de aceitar módulos, e o sink criado demora a
-# aparecer para set-default-sink.
+# Pulse responds to info before accepting modules, and the created sink takes
+# time to appear for set-default-sink.
 for _ in $(seq 40); do
   pactl list short sinks 2>/dev/null | grep -q nulo ||
     pactl load-module module-null-sink sink_name=nulo >/dev/null 2>&1 || true

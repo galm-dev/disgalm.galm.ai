@@ -1,8 +1,7 @@
-// Seletor de tela do app, no lugar da caixa de diálogo do sistema: abas
-// Telas/Janelas, miniaturas que se atualizam a cada 2 s, ícone e nome de cada
-// janela, como no Discord. O processo principal manda as fontes
-// ('tela-escolher', 'tela-atualizar') e espera a resposta. Só carrega no app
-// (o preload injeta), e o Shadow DOM isola o estilo da página.
+// App screen picker instead of the system dialog: Telas/Janelas tabs,
+// thumbnails refreshed every 2 s, and icon and name per window, as in Discord.
+// Main sends sources ('tela-escolher', 'tela-atualizar') and waits for a reply.
+// Loaded only in the app by preload; Shadow DOM isolates page styles.
 const d = window.disgalmDesktop
 
 const ESTILO = `
@@ -65,8 +64,8 @@ function desenhar() {
     b.querySelector('small').textContent = n
   }
   const grade = raiz.querySelector('.grade')
-  // Reaproveita os cartões existentes: trocar só a imagem evita piscar e não
-  // perde o foco do teclado quando as miniaturas se atualizam.
+  // Reuse existing cards: replacing only the image avoids flicker and preserves
+  // keyboard focus when thumbnails refresh.
   const vistos = new Set()
   for (const f of daAba) {
     vistos.add(f.id)

@@ -1,8 +1,8 @@
-// Prova da captura Linux (pipewire.js) sem o app: três tons ao mesmo tempo.
-//   1000 Hz — programa comum: tem de aparecer.
-//   440 Hz  — tocado por um "Discord" (cópia do bash com esse nome): fora.
-//   700 Hz  — tocado dentro da árvore do "app" (pidApp): fora.
-// Grava 6 s da entrada que o app usaria e salva em teste/saida/pipewire.wav.
+// Exercise Linux capture (pipewire.js) without the app: three simultaneous tones.
+//   1000 Hz — ordinary program: must appear.
+//   440 Hz  — played by a "Discord" (bash copy with that name): excluded.
+//   700 Hz  — played within the "app" tree (pidApp): excluded.
+// Record 6 s from the input the app would use to teste/saida/pipewire.wav.
 //
 //   node teste/pipewire.mjs && python3 teste/analisar.py teste/saida/pipewire.wav
 import { spawn, execFileSync } from 'node:child_process'
@@ -32,9 +32,9 @@ const tocar = f => `while :; do pw-play '${f}'; done`
 const filhos = []
 const iniciar = (cmd, args) => { const p = spawn(cmd, args, { stdio: 'ignore', detached: true }); filhos.push(p); return p }
 
-// O "app": um bash cuja árvore toca 700 Hz.
+// The "app": a bash whose tree plays 700 Hz.
 const app = iniciar('bash', ['-c', tocar(tom(700))])
-// O "Discord": cópia do bash com esse nome, tocando 440 Hz num filho.
+// The "Discord": bash copy with that name, playing 440 Hz in a child.
 const discord = join(tmp, 'Discord')
 copyFileSync('/bin/bash', discord)
 execFileSync('chmod', ['+x', discord])
@@ -42,15 +42,15 @@ iniciar(discord, ['-c', tocar(tom(440))])
 iniciar('bash', ['-c', tocar(tom(1000))])
 
 const avisos = []
-// O Disgalm de verdade, se estiver aberto numa sala, toca o som dos outros (que
-// ouvem estes tons pelos microfones): fica de fora também para não sujar a medida.
+// Real Disgalm, if open in a room, plays others' audio (they hear these tones
+// through microphones): exclude it too to avoid contaminating the measurement.
 const captura = await abrir({ pidApp: app.pid, padrao: /^(discord|disgalm)/i, aoAviso: a => avisos.push(a) })
 await new Promise(r => setTimeout(r, 3000))
 const wav = join(saida, 'pipewire.wav')
 try {
   execFileSync('timeout', ['6', 'parecord', '--device=disgalm_captura_fonte', '--rate=48000', '--channels=2',
     '--format=s16le', '--file-format=wav', wav])
-} catch {}  // o timeout encerra com código 124
+} catch {}  // timeout exits with code 124
 await captura.fechar()
 for (const p of filhos) try { process.kill(-p.pid, 'SIGTERM') } catch {}
 console.log(avisos.join('\n'))
