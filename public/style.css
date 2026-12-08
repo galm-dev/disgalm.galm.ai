@@ -1,7 +1,7 @@
-/* Identidade visual GALM (símbolo Maré): Noite no fundo, Abismo nas
-   superfícies, Névoa no texto e Prata só onde está o caminho. Archivo largo na
-   marca e Archivo 700 nos títulos, Geist no texto, Geist Mono em números e
-   etiquetas. Cantos de 8 a 12 px e bordas de 1 px sutis. */
+/* GALM visual identity (Maré symbol): Noite background, Abismo surfaces,
+   Névoa text and Prata only along the path. Wide Archivo for the brand and
+   Archivo 700 for titles, Geist for text, Geist Mono for numbers and labels.
+   Corners of 8–12 px and subtle 1 px borders. */
 :root {
   color-scheme: dark;
   --bg: #07080b;
@@ -209,7 +209,7 @@ input[type="checkbox"] {
 .logo .wordmark {
   font-size: 19px;
 }
-/* Título GALM: Archivo 700 apertado; a segunda parte em itálico 500, mais clara. */
+/* GALM title: tight Archivo 700; second part in lighter italic 500. */
 .titulo,
 .entry-card h1 {
   font-family: var(--brand);
@@ -335,11 +335,11 @@ input[type="checkbox"] {
   text-transform: uppercase;
   color: var(--fg-3);
 }
-/* App desktop (desktop/): a janela não tem barra de título do sistema. A
-   faixa de cima arrasta a janela; na tela de entrada, que não tem a faixa,
-   uma tira invisível da mesma altura faz o papel. No Windows e no Linux os
-   botões da janela ocupam ~140 px à direita; no Mac, os semáforos ~80 px à
-   esquerda. O texto da faixa é centralizado e não colide. */
+/* Desktop app (desktop/): the window has no system title bar. The top strip
+   drags the window; on the entry screen an invisible strip of equal height does
+   this instead. Window buttons occupy ~140 px on the right on Windows/Linux;
+   Mac traffic lights occupy ~80 px on the left. Strip text is centered and
+   does not collide with them. */
 .desktop-app .app-top {
   -webkit-app-region: drag;
   user-select: none;
@@ -672,7 +672,7 @@ button.channel:hover:not(:disabled) {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  /* Céu e mar da marca, com o mar apagado perto dos controles. */
+  /* Brand sky and sea, with the sea faded near controls. */
   background:
     linear-gradient(transparent 55%, rgba(7, 8, 11, 0.7)),
     url("/marca/ceu.svg") center / cover no-repeat,
@@ -855,8 +855,8 @@ button.channel:hover:not(:disabled) {
 .tag:empty {
   display: none;
 }
-/* Ao vivo: etiqueta prata com um ponto vermelho; o vermelho cheio fica para
-   o microfone, a câmera e o sair. */
+/* Live: silver label with a red dot; solid red is reserved for microphone,
+   camera and exit. */
 .live {
   gap: 6px;
   color: var(--fg);
@@ -873,7 +873,7 @@ button.channel:hover:not(:disabled) {
   border-radius: 99px;
   background: var(--danger);
 }
-/* Na miniatura o nome vem antes: fica só o ponto. */
+/* In the thumbnail the name comes first: retain only the dot. */
 .tile .live {
   gap: 0;
   padding: 0 6px;
@@ -947,7 +947,7 @@ button.channel:hover:not(:disabled) {
 .tile.eu.traseira .v-cam {
   transform: none;
 }
-/* Câmera de quem também compartilha tela: miniatura sobre a tela. */
+/* Camera of someone also sharing a screen: thumbnail over the screen. */
 .tile video.mini {
   position: absolute;
   right: 8px;
@@ -1475,12 +1475,12 @@ button.channel:hover:not(:disabled) {
   }
 }
 
-/* A entrada continua acessível com teclado virtual ou janela baixa. */
+/* Entry remains accessible with a virtual keyboard or short window. */
 #entrada { overflow: auto; }
 .entry-card { flex-shrink: 0; margin: auto; }
 .tile .tag { white-space: nowrap; }
 
-/* O modo maximizado preserva as escolhas de lateral e participantes. */
+/* Maximized mode preserves sidebar and participant choices. */
 #sala.lateral-oculta, #sala.maximizada {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -1506,7 +1506,7 @@ button.channel:hover:not(:disabled) {
   #capa .base { flex-wrap: wrap; justify-content: flex-end; }
   #palco-stats:empty { display: none; }
 }
-/* Quem compartilha duas telas: quem assiste escolhe qual fica no palco. */
+/* When two screens are shared, viewers choose which stays on stage. */
 #capa .telas {
   display: inline-flex;
   margin-left: auto;
@@ -1533,7 +1533,7 @@ button.channel:hover:not(:disabled) {
   background: var(--fg);
   color: var(--bg);
 }
-/* Várias telas: o botão Tela mostra quantas e abre o menu para parar uma. */
+/* Multiple screens: the Tela button shows the count and opens a stop menu. */
 #barra #b-tela {
   position: relative;
 }
@@ -1604,8 +1604,8 @@ button.channel:hover:not(:disabled) {
   height: 16px;
 }
 
-/* Tela cheia da sala: o palco ocupa tudo; a barra da chamada flutua embaixo e
-   aparece com o mouse (.mostrar-controles, posta pelo index.html). */
+/* Room fullscreen: the stage fills the screen; the call bar floats below and
+   appears on mouse movement (.mostrar-controles, set by index.html). */
 .room-main:fullscreen {
   position: relative;
   background: #000;
@@ -1639,9 +1639,9 @@ button.channel:hover:not(:disabled) {
   pointer-events: none;
   transition: opacity 0.15s;
 }
-/* A faixa e o #barra ocupam a largura toda e ficam sobre o palco: só os
-   grupos de botões e o menu recebem clique, senão tapam o volume, PiP e o
-   botão de sair da tela cheia no canto do palco. */
+/* The strip and #barra span the width over the stage: only button groups and
+   the menu receive clicks, otherwise they cover volume, PiP and the stage's
+   fullscreen exit button. */
 .room-main:fullscreen.mostrar-controles .toolbar-wrap {
   opacity: 1;
 }
