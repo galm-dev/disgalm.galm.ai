@@ -1,15 +1,16 @@
-// Registro das fontes que esta aba publica. A captura (getUserMedia,
-// getDisplayMedia, ruido.js, áudio nativo do desktop) entrega tracks; aqui cada
-// uma vira uma fonte lógica com id, tipo, dono e geração, e o transporte
-// publica a fonte, não a track. Recapturar a tela ou trocar o microfone troca a
-// track e sobe a geração sem mudar o id. Vídeo e áudio da mesma tela levam o
-// mesmo id de tela, então quem recebe sabe que andam juntos.
+// Registry of sources published by this tab. Capture (getUserMedia,
+// getDisplayMedia, ruido.js, desktop native audio) supplies tracks; each becomes
+// a logical source with id, type, owner and generation, and the transport
+// publishes the source, not the track. Recapturing a screen or changing the
+// microphone replaces the track and increments the generation without changing
+// the id. A screen's video and audio share its id so receivers can group them.
 //
-// O id não leva o dono: o microfone abre antes do welcome, e uma reconexão com
-// id novo não muda a fonte. O dono é campo, atualizado por definirDono.
+// The id does not include the owner: the microphone opens before welcome, and
+// reconnecting with a new id does not change the source. The owner is a field
+// updated by definirDono.
 (() => {
   const TIPOS = ['mic', 'camera', 'tela-video', 'tela-audio']
-  // Ordem em que uma conexão nova recebe as tracks, a mesma de antes do registro.
+  // Order in which a new connection receives tracks, unchanged from before the registry.
   const ORDEM = { mic: 0, 'tela-video': 1, 'tela-audio': 1, camera: 2 }
 
   function criarRegistro() {
@@ -23,7 +24,7 @@
         for (const f of fontes.values()) f.dono = dono
       },
 
-      // Id lógico de uma tela, compartilhado pelas fontes de vídeo e de áudio dela.
+      // Logical screen id shared by its video and audio sources.
       novaTela: () => `tela-${++seq}`,
 
       abrir(tipo, track, stream, { tela } = {}) {
@@ -39,7 +40,7 @@
         return f
       },
 
-      // Mesma fonte, outra track. O stream só muda no microfone, que reabre inteiro.
+      // Same source, different track. Only the microphone gets a new stream when reopened.
       substituir(f, track, stream = f.stream) {
         if (fontes.get(f?.id) !== f) return null
         f.track = track
@@ -54,18 +55,18 @@
       porTrack: track => [...fontes.values()].find(f => f.track === track) ?? null,
       doStream: stream => [...fontes.values()].filter(f => f.stream === stream),
       daTela: tela => ({ video: fontes.get(`${tela}/video`) ?? null, audio: fontes.get(`${tela}/audio`) ?? null }),
-      // O par da mesma tela: o áudio do vídeo e o vídeo do áudio.
+      // The other source of the same screen: audio for video and vice versa.
       associada(f) {
         if (!f?.tela) return null
         const { video, audio } = registro.daTela(f.tela)
         return f.tipo === 'tela-video' ? audio : video
       },
 
-      // sort é estável: dentro do mesmo tipo vale a ordem de abertura.
+      // sort is stable: within each type, preserve opening order.
       lista: () => [...fontes.values()].sort((a, b) => ORDEM[a.tipo] - ORDEM[b.tipo]),
 
-      // O que vai no anúncio aos outros. Sem track nem dono: quem recebe já sabe
-      // de quem veio, e o id da track remota não é o mesmo daqui.
+      // What is announced to others. No track or owner: the receiver already
+      // knows who sent it, and the remote track id differs from the local one.
       catalogo: () => registro.lista().map(f => ({
         id: f.id, tipo: f.tipo, geracao: f.geracao, stream: f.stream?.id ?? null, ...(f.tela && { tela: f.tela }),
       })),
