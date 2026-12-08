@@ -1,7 +1,6 @@
-// O cliente é o index.html mais os scripts que ele carrega, sem bundler. Os
-// testes rodam tudo no mesmo contexto, na ordem da página, como o navegador:
-// scripts clássicos dividem o escopo global. auth.js e ruido.js ficam de fora;
-// os testes trocam o que precisam deles por stubs.
+// The client is index.html plus its scripts, without a bundler. Tests run all
+// in one context in page order, like the browser: classic scripts share global
+// scope. auth.js and ruido.js are omitted; tests stub what they need from them.
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
