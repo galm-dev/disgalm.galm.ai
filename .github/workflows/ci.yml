@@ -1,5 +1,5 @@
-# Testes em todo PR e push no master. O módulo nativo de áudio do Windows é
-# compilado e carregado num runner Windows quando desktop/ muda.
+# Test every PR and push to master. The Windows native audio module is built
+# and loaded on a Windows runner when desktop/ changes.
 name: CI
 
 on:
@@ -21,8 +21,8 @@ jobs:
           node-version: 22
       - run: node --test tests/*.test.js
 
-  # Push no master é publicação: Worker e UI vão ao ar pelo scripts/deploy.sh.
-  # O token é um API token da conta Galm com o modelo "Edit Cloudflare Workers".
+  # A push to master deploys the Worker and UI through scripts/deploy.sh.
+  # The token is a Galm account API token with the "Edit Cloudflare Workers" template.
   deploy:
     needs: testes
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -36,12 +36,12 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: worker/package-lock.json
-      - name: Publica
+      - name: Deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::falta o secret CLOUDFLARE_API_TOKEN do repositório"; exit 1; }
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::repository secret CLOUDFLARE_API_TOKEN is missing"; exit 1; }
           bash scripts/deploy.sh
 
   nativo-windows:
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      - name: desktop/ mudou?
+      - name: Did desktop/ change?
         id: mudou
         shell: bash
         run: |
@@ -66,7 +66,7 @@ jobs:
         if: steps.mudou.outputs.sim == 'true'
         with:
           python-version: '3.12'
-      - name: Compila e carrega o loopback.node
+      - name: Build and load loopback.node
         if: steps.mudou.outputs.sim == 'true'
         working-directory: desktop
         env:
@@ -76,15 +76,15 @@ jobs:
           npm run build:native
           node -e "const n = require('./native/build/Release/loopback.node'); if (typeof n.Captura !== 'function' || typeof n.sessoesDeAudio !== 'function') throw new Error('exports'); console.log('ok', Object.keys(n))"
 
-  # Confere, nos PRs que mexem no desktop, que o app do Mac sai assinado com o
-  # certificado do Disgalm (o mesmo do release). PR de fork não tem os secrets.
+  # Check that desktop PRs produce a Mac app signed with the Disgalm release
+  # certificate. Fork PRs do not have access to secrets.
   assinatura-mac:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      - name: desktop/ mudou e há secrets?
+      - name: Did desktop/ change and are secrets available?
         id: mudou
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -98,20 +98,20 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - name: Confia no certificado
+      - name: Trust the certificate
         if: steps.mudou.outputs.sim == 'true'
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: .github/scripts/mac-confiar-certificado.sh
-      - name: Empacota e assina (zip arm64)
+      - name: Package and sign (arm64 zip)
         if: steps.mudou.outputs.sim == 'true'
         working-directory: desktop
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           CSC_NAME: ${{ vars.CSC_NAME }}
-          # O electron-builder pula a assinatura em PR por padrão.
+          # electron-builder skips signing on PRs by default.
           CSC_FOR_PULL_REQUEST: 'true'
         run: |
           npm ci --no-fund --no-audit
