@@ -1,0 +1,10 @@
+{
+  "base": "master",
+  "reviewer": true,
+  "pr_updater": true,
+  "verify": [
+    "npm test"
+  ],
+  "auto_fix": true,
+  "auto_merge": false
+}
