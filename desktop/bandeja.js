@@ -1,18 +1,18 @@
-// Ícone na bandeja (Windows, Linux) ou na barra de menus (Mac). Fechar a
-// janela não fecha o app: ele continua na sala, e o ícone diz o que está
-// aberto. Bolinha vermelha: microfone aberto. Selo verde: tela compartilhada.
-// O menu compartilha a última tela escolhida sem abrir a janela.
+// Tray icon (Windows, Linux) or menu bar icon (Mac). Closing the window does
+// not exit the app: it stays in the room, and the icon shows what is active.
+// Red dot: microphone on. Green badge: screen sharing. The menu shares the
+// last selected screen without opening the window.
 const { app, Menu, Tray, nativeImage, BrowserWindow } = require('electron')
 const { simplificado } = require('./marca.js')
 const fs = require('node:fs')
 const path = require('node:path')
 
-// Desenha o ícone num canvas numa janela escondida, no espaço de 64 px: o
-// símbolo GALM em Névoa num quadrado Noite, como o ícone de app da marca. O
-// quadrado escuro mantém o símbolo legível em bandeja clara e escura. O ícone
-// do app (build/icon.png) sai do mesmo desenho, por gerar-icone.js; a margem é
-// a grade dos ícones do Mac. A função roda serializada no renderer, então o
-// símbolo (marca.js) chega como parâmetro.
+// Draw the icon on a canvas in a hidden window, in a 64 px space: the GALM
+// symbol in Névoa on a Noite square, like the brand's app icon. The dark
+// square keeps it legible on light and dark trays. gerar-icone.js generates the
+// app icon (build/icon.png) from the same artwork; the margin follows the Mac
+// icon grid. The function runs serialized in the renderer, so the symbol
+// (marca.js) arrives as a parameter.
 function desenho({ mic, tela, px = 64, margem = 0, simbolo, diametro = 46, brilho = false }) {
   const c = document.createElement('canvas')
   c.width = c.height = px
@@ -29,7 +29,7 @@ function desenho({ mic, tela, px = 64, margem = 0, simbolo, diametro = 46, brilh
     g.fillStyle = luz
     g.beginPath(); g.roundRect(4, 4, 56, 56, 14); g.fill()
   }
-  // O recorte (destination-out) fura só o canvas do símbolo, não o quadrado.
+  // The cutout (destination-out) affects only the symbol canvas, not the square.
   const m = document.createElement('canvas')
   m.width = m.height = px
   const h = m.getContext('2d')
@@ -63,7 +63,7 @@ async function desenharIcones() {
   for (const mic of [false, true]) for (const tela of [false, true]) {
     const url = await w.webContents.executeJavaScript(`(${desenho})(${JSON.stringify({ mic, tela, simbolo: simplificado })})`)
     const grande = nativeImage.createFromDataURL(url)
-    // Tamanho da área de notificação: 16 no Windows, 18 pt no Mac, 22–24 no KDE.
+    // Notification area size: 16 on Windows, 18 pt on Mac, 22–24 on KDE.
     const base = process.platform === 'win32' ? 16 : process.platform === 'darwin' ? 18 : 24
     const img = nativeImage.createEmpty()
     img.addRepresentation({ scaleFactor: 1, width: base, height: base, dataURL: grande.resize({ width: base }).toDataURL() })
@@ -75,7 +75,7 @@ async function desenharIcones() {
   return icones
 }
 
-// Última fonte escolhida no seletor, para o menu da bandeja.
+// Last source chosen in the picker, for the tray menu.
 const arquivo = () => path.join(app.getPath('userData'), 'ultima-tela.json')
 function lerUltima() {
   try { return JSON.parse(fs.readFileSync(arquivo(), 'utf8')) } catch { return null }
@@ -84,8 +84,8 @@ function gravarUltima(fonte) {
   try { fs.writeFileSync(arquivo(), JSON.stringify({ id: fonte.id, nome: fonte.nome, tipo: fonte.tipo })) } catch {}
 }
 
-// Telas mantêm o id entre sessões; janelas ganham id novo a cada abertura, e
-// aí vale o nome (título da janela).
+// Screens keep their id between sessions; windows get a new id each time, so
+// use the name (window title) for those.
 function acharUltima(fontes, ultima) {
   if (!ultima) return null
   return fontes.find(f => f.id === ultima.id) ||
@@ -125,7 +125,7 @@ async function criarBandeja({ janela, comando, sair, atualizacao }) {
     ]))
   }
 
-  // Versão, canal e update. Sem suporte (dev, Linux fora do AppImage), só a versão.
+  // Version, channel and update. Without support (dev, Linux outside AppImage), only version.
   function itensDeAtualizacao() {
     const a = atualizacao?.estado
     const versao = { label: `Disgalm ${app.getVersion()}`, enabled: false }
@@ -157,8 +157,8 @@ async function criarBandeja({ janela, comando, sair, atualizacao }) {
     w.focus()
   }
 
-  // Clique simples abre a janela no Windows e no Linux; no Mac o clique abre o
-  // menu, como os outros ícones da barra.
+  // A single click opens the window on Windows and Linux; on Mac it opens the
+  // menu, like other menu bar icons.
   if (process.platform !== 'darwin') tray.on('click', mostrar)
   atualizar()
 
