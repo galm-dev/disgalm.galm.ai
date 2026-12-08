@@ -18,7 +18,7 @@ afterEach(() => { console.log = logOriginal; globalThis.fetch = fetchOriginal })
 const eventos = nome => logs.map(l => { try { return JSON.parse(l) } catch { return {} } }).filter(e => e.evento === nome)
 const reservas = o => o.storage.saved.get('reservas') ?? {}
 
-test('limiares: 90% nega SFU, 98% nega TURN, contando a margem de 10 GB', async () => {
+test('thresholds: 90% denies SFU, 98% denies TURN, including 10 GB margin', async () => {
   const caso = async (turnGb, recurso) => criarOrcamento(Orcamento, { snapshot: retrato({ turn_bytes: turnGb * GB }) })
     .objeto.autorizar({ recurso })
   assert.equal((await caso(879, 'sfu')).ok, true)
@@ -27,13 +27,13 @@ test('limiares: 90% nega SFU, 98% nega TURN, contando a margem de 10 GB', async 
   assert.equal((await caso(890, 'turn')).ok, true)
   assert.equal((await caso(969, 'turn')).ok, true)
   assert.equal((await caso(970, 'turn')).ok, false)
-  // O SFU medido entra na mesma conta: a franquia é uma só.
+  // Measured SFU enters the same total: the allowance is shared.
   const somado = criarOrcamento(Orcamento, { snapshot: retrato({ turn_bytes: 500 * GB, sfu_bytes: 400 * GB }) })
   assert.equal((await somado.objeto.autorizar({ recurso: 'sfu' })).ok, false)
   assert.equal((await somado.objeto.autorizar({ recurso: 'turn' })).ok, true)
 })
 
-test('reserva: cada assinatura aberta conta até a próxima medição e para de crescer ao fechar', async () => {
+test('reservation: each open subscription counts to the next measurement and stops growing on close', async () => {
   const o = criarOrcamento(Orcamento, { snapshot: retrato({ turn_bytes: 823 * GB }) })
   const tela = TAXAS['tela-video'] * VALIDADE_MS / 1000      // ~16,9 GB por assinatura de tela
   assert.ok(tela > 16 * GB && tela < 17 * GB)
@@ -47,15 +47,15 @@ test('reserva: cada assinatura aberta conta até a próxima medição e para de 
   const quarta = await pedir('sfu:s4:aaaa0001/tela-1/video')                 // 900,5: passa de 90%
   assert.deepEqual([quarta.ok, quarta.motivo], [false, 'limite'])
   assert.equal(Object.keys(reservas(o)).length, 3)
-  // Fechar uma assinatura devolve a folga do futuro dela.
+  // Closing a subscription releases its future headroom.
   assert.equal(await o.objeto.liberar({ refs: ['sfu:s1:aaaa0001/tela-1/video'] }), 1)
   assert.ok(Object.values(reservas(o)).some(r => r.fim !== null))
   assert.equal((await pedir('sfu:s4:aaaa0001/tela-1/video')).ok, true)
-  // Por prefixo (sessão encerrada).
+  // By prefix (session ended).
   assert.equal(await o.objeto.liberar({ prefixo: 'sfu:s2:' }), 1)
 })
 
-test('reserva TURN some quando a medição cobre o período dela', async () => {
+test('TURN reservation disappears when measurement covers its period', async () => {
   const o = criarOrcamento(Orcamento)
   const r = await o.objeto.autorizar({ recurso: 'turn', op: 'ice', reservas: [{ tipo: 'turn', bps: TAXA_TURN, duracao_ms: TTL_TURN_S * 1000 }] })
   assert.equal(r.ok, true)
@@ -66,7 +66,7 @@ test('reserva TURN some quando a medição cobre o período dela', async () => {
   assert.equal(eventos('orcamento_snapshot').length, 1)
 })
 
-test('retrato ausente, incompleto ou vencido nega TURN e SFU; erro não vale zero', async () => {
+test('missing, incomplete or expired snapshot denies TURN and SFU; error is not zero', async () => {
   const motivos = []
   for (const snapshot of [null, retrato({ completo: false }), retrato({ coletado_em: Date.now() - 80 * MIN })]) {
     const o = criarOrcamento(Orcamento, { snapshot })
@@ -78,13 +78,13 @@ test('retrato ausente, incompleto ou vencido nega TURN e SFU; erro não vale zer
   }
   assert.deepEqual(motivos, ['snapshot_ausente', 'snapshot_ausente', 'snapshot_incompleto', 'snapshot_incompleto',
     'snapshot_vencido', 'snapshot_vencido'])
-  // Retrato válido, mas sem binding ou com falha na chamada: também nega.
+  // A valid snapshot with missing binding or failed call also denies.
   assert.deepEqual(await autorizarCom({}, { recurso: 'turn' }), { ok: false, motivo: 'sem_orcamento' })
   const quebrado = { ORCAMENTO: { idFromName: n => n, get: () => ({ autorizar: async () => { throw new Error('DO fora') } }) } }
   assert.equal((await autorizarCom(quebrado, { recurso: 'turn' })).motivo, 'erro')
 })
 
-test('retrato vencido dispara uma coleta pontual, no máximo a cada 5 min', async () => {
+test('expired snapshot triggers on-demand collection at most every 5 min', async () => {
   const env = { CF_ACCOUNT_ID: 'conta-1', CF_ANALYTICS_TOKEN: 'segredo-analytics' }
   const o = criarOrcamento(Orcamento, { snapshot: retrato({ coletado_em: Date.now() - 2 * 3600_000 }), env, coletar: true })
   let consultas = 0
@@ -98,13 +98,13 @@ test('retrato vencido dispara uma coleta pontual, no máximo a cada 5 min', asyn
   assert.equal(r.ok, true)
   assert.equal(consultas, 2)
   assert.equal(eventos('orcamento_snapshot_vencido').length, 1)
-  // Analytics fora do ar: a próxima falta de retrato não consulta de novo tão cedo.
+  // Analytics unavailable: the next missing snapshot does not query again so soon.
   o.storage.saved.set('snapshot', retrato({ coletado_em: Date.now() - 2 * 3600_000 }))
   assert.equal((await o.objeto.autorizar({ recurso: 'turn' })).ok, false)
   assert.equal(consultas, 2)
 })
 
-test('virada do mês: retrato do mês passado não vale e reservas dele saem', async () => {
+test('month rollover: last month’s snapshot is invalid and its reservations are removed', async () => {
   const agora = Date.now()
   const d = new Date(agora)
   const inicioMes = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
@@ -112,7 +112,7 @@ test('virada do mês: retrato do mês passado não vale e reservas dele saem', a
   const o = criarOrcamento(Orcamento, { snapshot: retrato({ mes: mesPassado, turn_bytes: 990 * GB }) })
   const r = await o.objeto.autorizar({ recurso: 'turn' })
   assert.deepEqual([r.ok, r.motivo], [false, 'snapshot_vencido'])
-  // Assinatura que atravessa a virada: só o trecho deste mês conta.
+  // A subscription crossing rollover counts only this month's portion.
   o.storage.saved.set('reservas', {
     velha: { ref: 'velha', tipo: 'sfu', bps: TAXAS['tela-video'], inicio: inicioMes - 3 * 3600_000, fim: inicioMes - 3600_000 },
     atravessa: { ref: 'atravessa', tipo: 'sfu', bps: 1e6, inicio: inicioMes - 3600_000, fim: inicioMes + 1000 },
@@ -124,19 +124,19 @@ test('virada do mês: retrato do mês passado não vale e reservas dele saem', a
   assert.ok(est.uso_protegido_pct < 1.01)                      // 10 GB de margem + 1 MB do trecho deste mês
 })
 
-test('sem medição do SFU, vale o teto das assinaturas do mês', async () => {
+test('without SFU measurement, monthly subscription ceilings apply', async () => {
   const agora = Date.now()
   const hora = { tipo: 'sfu', bps: TAXAS['tela-video'], inicio: agora - 2 * 3600_000, fim: agora - 3600_000 }
   const comMedicao = avaliar({ snapshot: retrato({ sfu_bytes: 1 * GB }), reservas: [hora], agora, recurso: 'sfu' })
   const semMedicao = avaliar({ snapshot: retrato({ sfu_bytes: null, sfu_fonte: 'estimativa' }), reservas: [hora], agora, recurso: 'sfu' })
-  // Uma hora de tela a 30 Mbps = 13,5 GB; a medição de 1 GB não baixa a conta.
+  // One hour of screen at 30 Mbps = 13.5 GB; a 1 GB measurement does not lower the total.
   assert.equal(comMedicao.uso_protegido_pct, semMedicao.uso_protegido_pct)
   assert.equal(semMedicao.uso_protegido_pct, 2.35)
   const medidoMaior = avaliar({ snapshot: retrato({ sfu_bytes: 100 * GB }), reservas: [hora], agora, recurso: 'sfu' })
   assert.equal(medidoMaior.uso_protegido_pct, 11)
 })
 
-test('coleta separa o TURN que leva ao SFU e cai na estimativa se o dataset do SFU falhar', async () => {
+test('collection separates TURN to SFU and falls back to estimate if the SFU dataset fails', async () => {
   const agora = new Date('2026-10-02T15:10:00Z')
   const turn = [
     { dimensions: { datetimeHour: '2026-10-02T13:00:00Z', customIdentifier: 'disgalm' }, sum: { egressBytes: 5e9, ingressBytes: 1 } },
@@ -156,7 +156,7 @@ test('coleta separa o TURN que leva ao SFU e cai na estimativa se o dataset do S
   assert.deepEqual(r.snapshot, { mes: '2026-10', coletado_em: +agora, medido_ate: Date.parse('2026-10-02T14:00:00Z'),
     completo: true, turn_bytes: 5e9, turn_bytes_sfu: 2e9, sfu_bytes: 7e9, sfu_fonte: 'graphql' })
   assert.deepEqual(r.linhas.map(l => l.evento), ['turn_uso'])
-  // O turn_uso continua com o TURN inteiro, como antes.
+  // turn_uso still contains all TURN, as before.
   assert.equal(r.linhas[0].egress_bytes_mes, 7e9)
   sfuOk = false
   const semSfu = await coletarUso(env, agora)
@@ -165,7 +165,7 @@ test('coleta separa o TURN que leva ao SFU e cai na estimativa se o dataset do S
   assert.doesNotMatch(JSON.stringify(semSfu.linhas), /segredo|conta-1/)
 })
 
-test('cron grava o retrato no orçamento da conta', async () => {
+test('cron stores the snapshot in the account budget', async () => {
   const o = criarOrcamento(Orcamento, { snapshot: null })
   const env = { CF_ACCOUNT_ID: 'conta-1', CF_ANALYTICS_TOKEN: 'segredo-analytics', ORCAMENTO: o.binding }
   globalThis.fetch = async (url, init) => {
@@ -179,7 +179,7 @@ test('cron grava o retrato no orçamento da conta', async () => {
   assert.equal((await o.objeto.autorizar({ recurso: 'turn' })).ok, true)
 })
 
-test('negações repetidas viram um evento só, sem dado pessoal', async () => {
+test('repeated denials become one event without personal data', async () => {
   const o = criarOrcamento(Orcamento, { snapshot: retrato({ turn_bytes: 975 * GB }) })
   for (let i = 0; i < 5; i++) await o.objeto.autorizar({ recurso: 'turn', op: 'ice', sala: 'galm' })
   await Promise.all(o.tarefas)
@@ -211,7 +211,7 @@ function envIce({ orcamento, modo = 'mesh', turn = true } = {}) {
   return { chamadas, pedir }
 }
 
-test('/ice emite TURN de 5 min com etiqueta e reserva, se o orçamento libera', async () => {
+test('/ice issues labeled 5 min TURN and reserves it when budget permits', async () => {
   const o = criarOrcamento(Orcamento)
   const { chamadas, pedir } = envIce({ orcamento: o })
   const r = await pedir()
@@ -222,14 +222,14 @@ test('/ice emite TURN de 5 min com etiqueta e reserva, se o orçamento libera', 
   assert.deepEqual(chamadas.at(-1).corpo, { ttl: 300, customIdentifier: 'disgalm' })
   assert.equal(Object.values(reservas(o)).filter(x => x.tipo === 'turn').length, 1)
 
-  // Chamada em SFU: etiqueta própria e nenhuma reserva de TURN.
+  // SFU call: its own label and no TURN reservation.
   const sfu = envIce({ orcamento: o, modo: 'sfu' })
   await sfu.pedir()
   assert.deepEqual(sfu.chamadas.at(-1).corpo, { ttl: 300, customIdentifier: 'disgalm-sfu' })
   assert.equal(Object.values(reservas(o)).filter(x => x.tipo === 'turn').length, 1)
 })
 
-test('/ice em 98%, sem retrato ou sem orçamento: só STUN, motivo no cabeçalho', async () => {
+test('/ice at 98%, without snapshot or budget: STUN only, with reason in header', async () => {
   const casos = [
     [criarOrcamento(Orcamento, { snapshot: retrato({ turn_bytes: 975 * GB }) }), 'negado;limite'],
     [criarOrcamento(Orcamento, { snapshot: null }), 'negado;snapshot_ausente'],
@@ -244,24 +244,24 @@ test('/ice em 98%, sem retrato ou sem orçamento: só STUN, motivo no cabeçalho
     assert.deepEqual(await r.json(), [{ urls: 'stun:stun.cloudflare.com:3478' }])
     assert.ok(!chamadas.some(c => String(c.url).includes('/turn/keys/')), relay)
   }
-  // Sem TURN da Cloudflare configurado, nada a negar.
+  // Without Cloudflare TURN configured, there is nothing to deny.
   const { pedir } = envIce({ turn: false })
   assert.equal((await pedir()).headers.get('x-disgalm-relay'), null)
 })
 
-// ---------- modo sem medição ----------
+// ---------- unmeasured mode ----------
 
-test('sem medição: TURN nunca é negado, mesmo sem retrato, e não reserva', async () => {
+test('unmeasured: TURN is never denied, even without snapshot, and does not reserve', async () => {
   const o = criarOrcamento(Orcamento, { snapshot: null, semMedicao: true })
   for (let i = 0; i < 3; i++) {
     const r = await o.objeto.autorizar({ recurso: 'turn', op: 'ice', reservas: [{ tipo: 'turn', bps: TAXA_TURN, duracao_ms: 300_000 }] })
     assert.deepEqual([r.ok, r.modo], [true, 'sem_medicao'])
   }
   assert.deepEqual(reservas(o), {})
-  // Nem um retrato velho de antes, nem a falta dele, mudam isso.
+  // Neither an old snapshot nor its absence changes this.
   o.storage.saved.set('snapshot', retrato({ coletado_em: Date.now() - 5 * 3600_000, turn_bytes: 999e9 }))
   assert.equal((await o.objeto.autorizar({ recurso: 'turn' })).ok, true)
-  // E o /ice entrega a credencial de 5 min normalmente.
+  // /ice also issues the 5 min credential normally.
   const { chamadas, pedir } = envIce({ orcamento: o })
   const resp = await pedir()
   assert.equal(resp.headers.get('x-disgalm-relay'), null)
@@ -269,10 +269,10 @@ test('sem medição: TURN nunca é negado, mesmo sem retrato, e não reserva', a
   assert.deepEqual(chamadas.at(-1).corpo, { ttl: 300, customIdentifier: 'disgalm' })
 })
 
-test('sem medição: o SFU conta o que autorizou e para em 90%, sem depender de retrato', async () => {
+test('unmeasured: SFU counts authorizations and stops at 90% without a snapshot', async () => {
   const o = criarOrcamento(Orcamento, { snapshot: null, semMedicao: true })
   assert.equal((await o.objeto.autorizar({ recurso: 'sfu', op: 'chamada' })).ok, true)
-  // 880 GB autorizados e já gastos neste mês (uma assinatura longa, fechada).
+  // 880 GB authorized and already spent this month (one long closed subscription).
   const agora = Date.now()
   const d = new Date(agora), inicioMes = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
   const bps = 880e9 / ((agora - inicioMes) / 1000)
@@ -282,16 +282,16 @@ test('sem medição: o SFU conta o que autorizou e para em 90%, sem depender de 
   assert.deepEqual([r.ok, r.motivo, r.modo], [false, 'limite', 'sem_medicao'])
   assert.ok(r.uso_protegido_pct >= 90 && r.uso_protegido_pct < 91)
   assert.equal((await o.objeto.autorizar({ recurso: 'sfu', op: 'publicar' })).ok, true)     // 89% sem nada novo
-  // TURN continua liberado no mesmo estado.
+  // TURN remains allowed in the same state.
   assert.equal((await o.objeto.autorizar({ recurso: 'turn' })).ok, true)
-  // Total sobrevive à hibernação: objeto novo com o mesmo storage.
+  // Total survives hibernation: new object with the same storage.
   const outro = new Orcamento({ storage: o.storage, waitUntil() {} }, {})
   assert.equal((await outro.autorizar({ recurso: 'sfu', op: 'assinar', reservas: [tela] })).ok, false)
   const est = await outro.estado()
   assert.equal(est.modo, 'sem_medicao')
 })
 
-test('sem medição: a virada do mês zera o total do SFU', async () => {
+test('unmeasured: month rollover resets the SFU total', async () => {
   const o = criarOrcamento(Orcamento, { snapshot: null, semMedicao: true })
   const d = new Date(), inicioMes = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
   o.storage.saved.set('reservas', {
@@ -302,7 +302,7 @@ test('sem medição: a virada do mês zera o total do SFU', async () => {
   assert.deepEqual(Object.keys(reservas(o)).map(k => k.split('#')[0]), ['x'])
 })
 
-test('modo: evento por dia sem medição com o total do SFU, e na troca quando os secrets aparecem', async () => {
+test('mode: one daily unmeasured event with SFU total, and one when secrets appear', async () => {
   const o = criarOrcamento(Orcamento, { snapshot: retrato(), semMedicao: true })
   for (let i = 0; i < 3; i++) await o.objeto.autorizar({ recurso: 'turn' })
   await o.objeto.autorizar({ recurso: 'sfu', reservas: [{ ref: 'a', tipo: 'sfu', bps: TAXAS.mic }] })
@@ -311,12 +311,12 @@ test('modo: evento por dia sem medição com o total do SFU, e na troca quando o
   assert.equal(modos.length, 1)
   assert.deepEqual([modos[0].modo, modos[0].modo_anterior, typeof modos[0].sfu_estimado_gb_mes, typeof modos[0].uso_protegido_pct],
     ['sem_medicao', null, 'number', 'number'])
-  // No dia seguinte, outro.
+  // Another event on the next day.
   o.storage.saved.set('modo', { modo: 'sem_medicao', dia: '2000-01-01' })
   await o.objeto.autorizar({ recurso: 'turn' })
   await Promise.all(o.tarefas)
   assert.equal(eventos('orcamento_modo').length, 2)
-  // Os secrets existem agora: mesmo código, modo medido, e o retrato volta a valer.
+  // Secrets now exist: same code, measured mode, and snapshot applies again.
   const medido = new Orcamento({ storage: o.storage, waitUntil: p => o.tarefas.push(p) },
     { CF_ACCOUNT_ID: 'conta-teste', CF_ANALYTICS_TOKEN: 'token-teste' })
   o.storage.saved.set('snapshot', retrato({ turn_bytes: 975e9 }))
