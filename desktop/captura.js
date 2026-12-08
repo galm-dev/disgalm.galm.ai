@@ -1,31 +1,30 @@
-// Processo utilitário só da captura. No processo principal, que também cuida
-// da janela, do IPC e dos arquivos da UI, os pacotes de 10 ms chegavam ao JS
-// com buracos de até ~100 ms e a fila do worklet secava. Aqui o laço de
-// eventos não tem mais nada a fazer.
+// Utility process dedicated to capture. In the main process, which also handles
+// the window, IPC and UI files, 10 ms packets reached JS with gaps of up to
+// ~100 ms and the worklet queue ran dry. This event loop has no other work.
 //
-// O WASAPI exclui só UMA árvore por captura: excluir o Discord deixava o som
-// que o próprio Disgalm toca (a voz de quem assiste) entrar na tela, e a
-// pessoa se ouvia. Então a captura é ao contrário: uma INCLUDE por programa
-// com sessão de áudio na saída padrão, menos o Disgalm e o Discord, somadas
-// aqui num relógio de 10 ms. A cada segundo a lista é refeita.
+// WASAPI excludes only ONE tree per capture: excluding Discord allowed audio
+// played by Disgalm itself (the viewer's voice) into the share, causing echo.
+// Instead, capture one INCLUDE per program with an audio session on the default
+// output, except Disgalm and Discord, and mix them here on a 10 ms clock.
+// Rebuild the list every second.
 //
-// Mensagens do principal:
+// Messages from main:
 //   { abrir: id, excluir: [...], pidApp } + MessagePort do PCM
 //   { fechar: id }
-// Para o principal: { id, tipo: 'alvo' | 'inicio' | 'erro', valor }
+// To main: { id, tipo: 'alvo' | 'inicio' | 'erro', valor }
 const nativo = require('./native/build/Release/loopback.node')
 const { planejarInclusoes, objetosParaExcluir } = require('./alvo.js')
 const { Reamostrador } = require('./reamostrar.js')
 
 const TAXA = 48000
 const CANAIS = 2
-const MAX_FILA = TAXA / 5          // 200 ms por fonte; acima disso, descarta o mais velho
+const MAX_FILA = TAXA / 5          // 200 ms per source; discard oldest beyond that
 const MAX_FONTES = 16
 
 const capturas = new Map()
 const avisar = (id, tipo, valor) => process.parentPort.postMessage({ id, tipo, valor })
 
-// Fila de quadros intercalados de uma fonte.
+// Queue of interleaved frames from one source.
 class Fila {
   constructor() { this.pedacos = []; this.n = 0 }
   empurrar(f32) {
@@ -33,7 +32,7 @@ class Fila {
     this.n += f32.length / CANAIS
     while (this.n > MAX_FILA) this.tirar(this.n - MAX_FILA, null, 0)
   }
-  // Soma até `quadros` quadros em `saida` a partir de `pos` (descarta se saida é null).
+  // Add up to `quadros` frames to `saida` from `pos` (discard if saida is null).
   tirar(quadros, saida, pos) {
     let falta = quadros
     while (falta > 0 && this.pedacos.length) {
@@ -59,7 +58,7 @@ function abrir(id, excluir, pidApp, porta) {
     f.nativa = new nativo.Captura(pid, true, (tipo, valor) => {
       if (tipo === 'dados') fila.empurrar(valor)
       else if (tipo === 'erro') {
-        // Processo saiu ou dispositivo trocou: a próxima conferência reabre se preciso.
+        // Process exited or device changed: the next check reopens if needed.
         f.nativa?.parar()
         c.fontes.delete(pid)
       }
@@ -82,9 +81,9 @@ function abrir(id, excluir, pidApp, porta) {
     }
   }
 
-  // Relógio da mistura: entrega o que o tempo de parede pede, em blocos de
-  // ~10 ms. Começa 40 ms atrás para cada fonte ter folga contra a variação de
-  // entrega dos pacotes; fonte sem dados vira silêncio.
+  // Mixing clock: deliver according to wall time in ~10 ms blocks. Start 40 ms
+  // behind so each source has slack for packet delivery jitter; a source with
+  // no data becomes silence.
   const FOLGA_MS = 40
   let t0 = performance.now() + FOLGA_MS
   let entregues = 0
@@ -92,7 +91,7 @@ function abrir(id, excluir, pidApp, porta) {
     if (c.fechada) return
     const devidos = Math.round((performance.now() - t0) * TAXA / 1000) - entregues
     if (devidos <= 0) return
-    // Depois de um engasgo longo do laço, recomeça em vez de despejar segundos.
+    // After a long event-loop stall, restart instead of dumping seconds of audio.
     const quadros = Math.min(devidos, TAXA / 10)
     if (devidos > TAXA / 10) { t0 = performance.now() + FOLGA_MS; entregues = 0; return }
     entregues += quadros
@@ -107,9 +106,9 @@ function abrir(id, excluir, pidApp, porta) {
   c.relogios.push(setInterval(conferir, 1000), setInterval(misturar, 10))
 }
 
-// macOS: um tap só, que já aceita a lista de excluídos (o próprio Disgalm e o
-// Discord). Processo que começa a tocar depois ganha objeto de áudio novo: a
-// lista é refeita a cada segundo e trocada com a captura rodando.
+// macOS: one tap accepts the exclusion list (Disgalm itself and Discord).
+// A process that starts playing later gets a new audio object: rebuild the list
+// every second and replace it while capture is running.
 function abrirMac(id, pidApp, porta) {
   const conferir = () => objetosParaExcluir(nativo.listarProcessos(), nativo.processosDeAudio(), { pidApp })
   const reamostra = new Reamostrador(TAXA)

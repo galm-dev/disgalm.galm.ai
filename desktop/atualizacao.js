@@ -1,9 +1,9 @@
-// Auto-update pelo GitHub Releases (electron-updater), com canal escolhido
-// pela pessoa: Stable (feed "latest") ou Nightly (prereleases). Modelo do
-// t3code: canal persistido, padrão derivado da versão instalada, downgrade
-// liberado só na troca de canal. Diferente dele: baixa sozinho em segundo
-// plano e instala ao sair, ou na hora pelo menu da bandeja; nunca reinicia
-// sozinho no meio de uma chamada.
+// Auto-update through GitHub Releases (electron-updater), with a user-selected
+// Stable ("latest" feed) or Nightly (prereleases) channel. Following t3code:
+// persist the channel, derive the default from the installed version, and
+// allow downgrades only when switching channels. Unlike t3code, download in
+// the background and install on exit or immediately from the tray menu; never
+// restart automatically during a call.
 const { app } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -25,7 +25,7 @@ function gravarCanal(canal) {
   try { fs.writeFileSync(arquivo(), JSON.stringify({ canal })) } catch {}
 }
 
-// Linux só atualiza o AppImage (o atualizador troca o arquivo); dev nunca.
+// Linux updates only the AppImage (the updater replaces the file), never dev.
 function suportado() {
   if (!app.isPackaged || process.env.DISGALM_SEM_ATUALIZACAO) return false
   return process.platform !== 'linux' || !!process.env.APPIMAGE
@@ -37,7 +37,7 @@ function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
     canal: lerCanal(),
     versao: app.getVersion(),
     situacao: 'parado',      // parado | procurando | baixando | pronta | instalando | erro | em-dia
-    // Versão que acabou de ser instalada por update (badge "Atualizado para…").
+    // Version just installed by an update ("Atualizado para…" badge).
     recemAtualizado: saude?.estado?.tentativas === 1 && saude.estado.ultimaSaudavel &&
       saude.estado.ultimaSaudavel !== app.getVersion() ? app.getVersion() : null,
     nova: null,
@@ -63,7 +63,7 @@ function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
   autoUpdater.on('checking-for-update', () => { estado.situacao = 'procurando'; mudou() })
   autoUpdater.on('update-not-available', () => { estado.situacao = 'em-dia'; mudou() })
   autoUpdater.on('update-available', info => {
-    // Versão que já entrou em crash loop aqui não volta.
+    // Do not reinstall a version that already entered a crash loop here.
     if (saude.bloqueada(info.version)) { estado.situacao = 'em-dia'; mudou(); return }
     estado.situacao = 'baixando'
     estado.nova = info.version
@@ -88,15 +88,15 @@ function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
 
   function instalar() {
     antesDeInstalar?.()
-    // Avisa antes de sumir: no Windows o instalador roda calado por ~10 s.
+    // Notify before disappearing: the Windows installer runs silently for ~10 s.
     estado.situacao = 'instalando'
     mudou()
-    // isSilent no Windows (sem assistente do NSIS), e reabre depois.
+    // Use isSilent on Windows (no NSIS wizard), then reopen.
     setTimeout(() => autoUpdater.quitAndInstall(true, true), 800)
   }
 
-  // Troca de canal: grava, aplica e procura já, permitindo descer de versão
-  // (de nightly para stable) só nesta checagem.
+  // On channel switch, save, apply and check immediately, allowing downgrade
+  // (nightly to stable) only for this check.
   async function trocarCanal(canal) {
     if (canal === estado.canal) return
     estado.canal = canal
@@ -107,8 +107,8 @@ function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
     try { await autoUpdater.checkForUpdates() } catch {} finally { autoUpdater.allowDowngrade = false }
   }
 
-  // Rollback: aponta o atualizador para a release de uma versão específica e
-  // instala assim que baixar. Devolve false se nem conseguiu procurar.
+  // Rollback: point the updater to a specific release and install after
+  // download. Return false if the check could not start.
   async function voltarPara(versao) {
     autoUpdater.setFeedURL({
       provider: 'generic',
