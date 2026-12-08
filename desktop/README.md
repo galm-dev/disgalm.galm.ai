@@ -115,7 +115,7 @@ bundle is re-signed ad hoc.
 - **Linux:** `./disgalm`. System audio comes from the PipeWire monitor, as on
   the web (`loopback.sh` and selection in Ajustes).
 - To open an invitation or room, pass the link as an argument:
-  `Disgalm.exe "<link>"`, `open -a Disgalm.app --args "<link>"` ou
+  `Disgalm.exe "<link>"`, `open -a Disgalm.app --args "<link>"` or
   `./disgalm "<link>"`.
 - The UI is frozen in the package (the branch UI at packaging time).
 

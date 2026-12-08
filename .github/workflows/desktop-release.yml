@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       canal:
-        description: Canal
+        description: Channel
         type: choice
         options: [nightly, stable]
         default: nightly

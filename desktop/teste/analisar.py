@@ -16,7 +16,7 @@ FREQS = {'440 Hz (excluded)': 440, '1000 Hz (ordinary)': 1000, '700 Hz (control)
 
 
 def ler(caminho):
-    """Mono, sem o primeiro 0,5 s (transiente). Aceita PCM 16 e float 32."""
+    """Mono without the first 0.5 s (transient). Accept 16-bit PCM and float32."""
     with open(caminho, 'rb') as f:
         d = f.read()
     pos, fmt, dados = 12, None, None
@@ -51,9 +51,9 @@ def goertzel(x, taxa, f):
 
 
 def residuo(x, taxa):
-    """RMS depois de subtrair, bloco a bloco (100 ms), a senoide de melhor
-    ajuste em 440 e 1000 Hz. Blocos curtos toleram o salto de fase quando o
-    tocador reinicia o arquivo do tom."""
+    """RMS after subtracting the best-fit 440 and 1000 Hz sinusoids block by
+    block (100 ms). Short blocks tolerate the phase jump when the player
+    restarts the tone file."""
     n = taxa // 10
     energia, total = 0.0, 0
     for ini in range(0, len(x) - n + 1, n):
