@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
 import { lerPublico } from './cliente.js'
 
-// Objetos do contexto da página têm outros protótipos; comparar só os dados.
+// Objects from the page context have different prototypes; compare only data.
 const simples = x => JSON.parse(JSON.stringify(x))
 const track = (id, kind = 'audio') => ({ id, kind })
 const stream = id => ({ id })
@@ -55,7 +55,7 @@ function fixture({ eu = 'aaaa0001' } = {}) {
   return { ctx, t, app, fontes, chamadas, sinais, logs, eventos }
 }
 
-test('contrato lista os métodos e recusa transporte incompleto', () => {
+test('contract lists methods and rejects an incomplete transport', () => {
   const { ctx, t } = fixture()
   const { METODOS, validar } = ctx.disgalmTransporte
   for (const m of ['entrar', 'sair', 'publicar', 'substituir', 'parar', 'assinar', 'stats'])
@@ -66,13 +66,13 @@ test('contrato lista os métodos e recusa transporte incompleto', () => {
   assert.throws(() => validar(sfuPelaMetade), /transporte sfu sem pessoaEntrou, .*substituir.*stats/)
 })
 
-test('transporte recusa sala sem os ganchos', () => {
+test('transport rejects a room without hooks', () => {
   const { ctx, app } = fixture()
   const { fontes, trackRecebida, ...semAlguns } = app
   assert.throws(() => ctx.criarTransporteMesh(semAlguns), /sala sem os ganchos trackRecebida, fontes/)
 })
 
-test('conexão nova recebe as fontes publicadas, voz primeiro, e o canal de telemetria id 0', () => {
+test('a new connection receives published sources, voice first, and telemetry channel id 0', () => {
   const f = fixture()
   const tela = stream('tela'), id = f.fontes.novaTela()
   f.fontes.abrir('camera', track('cam', 'video'), stream('cam'))
@@ -91,7 +91,7 @@ test('conexão nova recebe as fontes publicadas, voz primeiro, e o canal de tele
   assert.deepEqual(f.chamadas[0], ['conectando', 'bbbb0002', 'B'])
 })
 
-test('publicar, substituir e parar mexem só na fonte pedida, em todas as conexões', async () => {
+test('publish, replace and stop affect only the requested source across connections', async () => {
   const f = fixture()
   const mic = f.fontes.abrir('mic', track('mic'), stream('voz'))
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }, { id: 'cccc0003', nome: 'C' }])
@@ -111,7 +111,7 @@ test('publicar, substituir e parar mexem só na fonte pedida, em todas as conex�
   for (const pc of PC.criadas) assert.deepEqual(pc.senders.map(s => s.track?.id ?? null), ['mic2', null])
 })
 
-test('orçamento de malha divide por cópia e por tela; limites vão por tipo de fonte', async () => {
+test('mesh budget divides by copy and screen; limits follow source type', async () => {
   const f = fixture()
   assert.deepEqual(simples(f.t.planejarEnvio({ kbpsTela: 4000, telas: 1 })), { copias: 1, kbpsPorCopia: 4000, kbpsPorTela: 4000 })
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }, { id: 'cccc0003', nome: 'C' }, { id: 'dddd0004', nome: 'D' }])
@@ -128,10 +128,10 @@ test('orçamento de malha divide por cópia e por tela; limites vão por tipo de
   const [tv, cam, ta] = PC.criadas[0].senders
   assert.deepEqual(tv.params, { encodings: [{ maxBitrate: 1000000, maxFramerate: 60 }], degradationPreference: 'maintain-resolution' })
   assert.deepEqual(cam.params, { encodings: [{ maxBitrate: 800000, maxFramerate: 30 }] })
-  assert.deepEqual(ta.params, { encodings: [{}] })      // áudio não passa pelos limites de vídeo
+  assert.deepEqual(ta.params, { encodings: [{}] })      // audio does not receive video limits
 })
 
-test('mensagens do transporte levam o id da conexão; sem caminho, assinar diz não', async () => {
+test('transport messages carry connection id; subscribe returns false without a path', async () => {
   const f = fixture({ eu: 'zzzz0009' })                  // impolite com B: oferece primeiro
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
   const [pc] = PC.criadas
@@ -144,7 +144,7 @@ test('mensagens do transporte levam o id da conexão; sem caminho, assinar diz n
   assert.equal(f.t.assinar('cccc0003', 'mic-1'), false)
 })
 
-test('ciclo da sala: saída por queda mantém mídia viva, sair encerra tudo e avisa antes e depois', async () => {
+test('room lifecycle: a disconnect keeps media alive; exit closes all and notifies before and after', async () => {
   const f = fixture()
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }, { id: 'cccc0003', nome: 'C' }])
   f.t.pares.get('bbbb0002').pc.connectionState = 'connected'
@@ -165,7 +165,7 @@ test('ciclo da sala: saída por queda mantém mídia viva, sair encerra tudo e a
   assert.equal(f.t.pares.size, 0)
 })
 
-test('pessoaVoltou só recria quando a mídia morreu', () => {
+test('pessoaVoltou recreates only when media is dead', () => {
   const f = fixture()
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
   const vivo = f.t.pares.get('bbbb0002')
@@ -176,7 +176,7 @@ test('pessoaVoltou só recria quando a mídia morreu', () => {
   assert.notEqual(f.t.pares.get('bbbb0002'), vivo)
 })
 
-test('oferta de instância nova do outro lado recria a conexão e avisa a sala', async () => {
+test('an offer from a new remote instance recreates the connection and notifies the room', async () => {
   const f = fixture()
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
   await f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })
@@ -186,7 +186,7 @@ test('oferta de instância nova do outro lado recria a conexão e avisa a sala',
   assert.equal(f.sinais.at(-1).data.description.type, 'answer')
 })
 
-test('credencial TURN renovada: troca a configuração em todas, refaz o ICE só de quem está no relay', async () => {
+test('renewed TURN credential updates all configurations and restarts ICE only for relay peers', async () => {
   const f = fixture()
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }, { id: 'cccc0003', nome: 'C' }])
   const [relay, direto] = PC.criadas
@@ -204,12 +204,12 @@ test('credencial TURN renovada: troca a configuração em todas, refaz o ICE só
   assert.equal(await f.t.atualizarIce(novo), 1)
   for (const pc of [relay, direto]) assert.equal(pc.cfg.iceServers[0].username, 'u2')
   assert.deepEqual([relay.reinicios, direto.reinicios], [1, 0])
-  // Orçamento negou o relay: troca a lista, mas refazer o ICE não acharia relay.
+  // Budget denied relay: update the list, but ICE restart would not find a relay.
   assert.equal(await f.t.atualizarIce([{ urls: 'stun:stun.cloudflare.com:3478' }]), 0)
   assert.equal(relay.reinicios, 1)
 })
 
-test('Opus estéreo em toda seção de áudio, inclusive a do som da tela e o OPUS do SFU', () => {
+test('stereo Opus in every audio section, including screen audio and SFU OPUS', () => {
   const { ctx } = fixture()
   const sdp = ['v=0', 'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=mid:0', 'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1',
     'm=video 9 UDP/TLS/RTP/SAVPF 96', 'a=mid:1', 'a=rtpmap:96 VP8/90000',
@@ -219,16 +219,16 @@ test('Opus estéreo em toda seção de áudio, inclusive a do som da tela e o OP
   const fmtp = saida.filter(l => l.startsWith('a=fmtp:111'))
   assert.equal(fmtp.length, 3)
   assert.ok(fmtp.every(l => l.includes('stereo=1;sprop-stereo=1;maxaveragebitrate=128000')))
-  // A seção sem fmtp ganhou o dela, logo depois do rtpmap e antes de qualquer outra seção.
+  // The section without fmtp receives one after rtpmap and before any other section.
   assert.equal(saida[saida.indexOf('a=rtpmap:111 OPUS/48000/2') + 1].startsWith('a=fmtp:111 '), true)
   assert.ok(!saida.filter((l, i) => i < saida.indexOf('a=mid:1')).join().includes('a=mid:3'))
-  // Idempotente.
+  // Idempotent.
   assert.equal(ctx.criarTransporteMesh.opusEstereo(saida.join('\r\n')), saida.join('\r\n'))
 })
 
-// O navegador enfileira setRemoteDescription, setLocalDescription e
-// addIceCandidate na mesma conexão; o stub sem fila escondia a corrida. Aqui a
-// resposta só se aplica quando o teste libera.
+// The browser queues setRemoteDescription, setLocalDescription and
+// addIceCandidate on one connection; an unqueued stub hid the race. Here the
+// answer applies only when the test releases it.
 function filaComRespostaPresa(pc) {
   let fila = Promise.resolve(), liberar
   const presa = new Promise(r => { liberar = r })
@@ -245,7 +245,7 @@ function filaComRespostaPresa(pc) {
 }
 
 for (const [papel, eu] of [['impolite', 'zzzz0009'], ['polite', 'aaaa0001']])
-  test(`oferta que chega com a resposta ainda pendente é aceita (${papel})`, async () => {
+  test(`an offer arriving while the answer is pending is accepted (${papel})`, async () => {
     const f = fixture({ eu })
     f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
     const p = f.t.pares.get('bbbb0002'), { pc } = p
@@ -264,7 +264,7 @@ for (const [papel, eu] of [['impolite', 'zzzz0009'], ['polite', 'aaaa0001']])
     assert.equal(p.respostaPendente, false)
   })
 
-test('colisão de verdade: impolite ignora a oferta, polite volta atrás e responde', async () => {
+test('real collision: impolite ignores the offer, polite rolls back and answers', async () => {
   for (const [eu, ignora] of [['zzzz0009', true], ['aaaa0001', false]]) {
     const f = fixture({ eu })
     f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
@@ -277,7 +277,7 @@ test('colisão de verdade: impolite ignora a oferta, polite volta atrás e respo
   }
 })
 
-test('conexão recriada no meio da negociação: a continuação da velha não sinaliza', async () => {
+test('connection recreated during negotiation: the old continuation does not signal', async () => {
   const f = fixture()
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
   const velha = f.t.pares.get('bbbb0002')
@@ -298,7 +298,7 @@ test('conexão recriada no meio da negociação: a continuação da velha não s
   assert.equal(nova.remota, 'nova')
 })
 
-test('resposta rejeitada libera a marca: a oferta seguinte em have-local-offer é colisão', async () => {
+test('a rejected answer clears the marker: the next offer in have-local-offer is a collision', async () => {
   const f = fixture({ eu: 'zzzz0009' })                  // impolite
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
   const p = f.t.pares.get('bbbb0002'), { pc } = p
@@ -312,7 +312,7 @@ test('resposta rejeitada libera a marca: a oferta seguinte em have-local-offer �
   assert.equal(pc.signalingState, 'have-local-offer')
 })
 
-// Segura o setLocalDescription da conexão atual até o teste liberar.
+// Hold the current connection's setLocalDescription until the test releases it.
 function slPreso(pc) {
   let liberar
   const presa = new Promise(r => { liberar = r })
@@ -322,11 +322,11 @@ function slPreso(pc) {
 }
 
 for (const [caso, preparar] of [
-  ['a própria oferta', async (f, velha) => { velha.remota = 'velha'; return velha.pc.onnegotiationneeded() }],
-  ['a resposta', async f => f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })],
+  ['the offer itself', async (f, velha) => { velha.remota = 'velha'; return velha.pc.onnegotiationneeded() }],
+  ['the answer', async f => f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })],
 ])
-  test(`conexão recriada enquanto aplicava ${caso}: a descrição velha não sai com o id novo`, async () => {
-    const f = fixture({ eu: 'zzzz0009' })                // impolite: oferece sem esperar
+  test(`connection recreated while applying ${caso}: old description is not sent with new id`, async () => {
+    const f = fixture({ eu: 'zzzz0009' })                // impolite: offers without waiting
     f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
     const velha = f.t.pares.get('bbbb0002')
     const liberar = slPreso(velha.pc)
@@ -338,11 +338,11 @@ for (const [caso, preparar] of [
     const enviados = f.sinais.length
     liberar()
     await pendente
-    assert.ok(velha.pc.localDescription)                 // a velha terminou, mas calada
+    assert.ok(velha.pc.localDescription)                 // old connection finished silently
     assert.equal(f.sinais.length, enviados)
   })
 
-test('Opus separa microfone (voz 48k mono + DTX) de som da tela (estéreo 128k), inclusive por msid', () => {
+test('Opus separates mic (48k mono voice + DTX) from screen audio (128k stereo), including by msid', () => {
   const { ctx, fontes } = fixture()
   const tMic = track('mic-track'), tSom = track('som-track')
   fontes.abrir('mic', tMic, stream('s-mic'))
@@ -370,7 +370,7 @@ test('Opus separa microfone (voz 48k mono + DTX) de som da tela (estéreo 128k),
   assert.equal(perfisReuso.get('0'), 'estereo')
 })
 
-test('ordenarCodecsVideo prioriza AV1 → VP9 (profile-id=0) → VP8 → H264 mantendo RTX/RED/ULPFEC', () => {
+test('ordenarCodecsVideo prioritizes AV1 → VP9 (profile-id=0) → VP8 → H264 while retaining RTX/RED/ULPFEC', () => {
   const { ctx } = fixture()
   const entrada = [
     { mimeType: 'video/VP8' },
@@ -389,7 +389,7 @@ test('ordenarCodecsVideo prioriza AV1 → VP9 (profile-id=0) → VP8 → H264 ma
   assert.equal(res[1].sdpFmtpLine, 'profile-id=0')
 })
 
-test('aplicarParametrosSender aplica extras e faz fallback limpo se navegador rejeita scalabilityMode', async () => {
+test('aplicarParametrosSender applies extras and cleanly falls back if the browser rejects scalabilityMode', async () => {
   const { ctx } = fixture()
   const chamadas = []
   let estado = { encodings: [{}] }
@@ -413,7 +413,7 @@ test('aplicarParametrosSender aplica extras e faz fallback limpo se navegador re
   assert.equal(estado.degradationPreference, 'maintain-resolution')
 })
 
-test('resposta atrasada em estado stable é ignorada sem sinal_erro', async () => {
+test('a late answer in stable state is ignored without sinal_erro', async () => {
   const f = fixture()
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
   await f.t.receberSinal('bbbb0002', { de: 'b1', description: { type: 'answer', sdp: '' } })
