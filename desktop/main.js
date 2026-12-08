@@ -101,7 +101,7 @@ function servirLocal() {
     // credentials on third parties breaks wildcard CORS (Google Fonts).
     const credentials = url.origin === ORIGEM ? 'include' : undefined
     return net.fetch(req, { bypassCustomProtocolHandlers: true, credentials }).catch(e => {
-      console.error('falhou', req.method, req.url, e.message)
+      console.error('failed', req.method, req.url, e.message)
       throw e
     })
   })
@@ -308,7 +308,7 @@ ipcMain.on('teste-fim', (_e, codigo) => {
   if (incluido) {
     incluido.captura.parar()
     fs.writeFileSync(path.join(path.resolve(TESTE), 'incluido.wav'), wavFloat(Buffer.concat(incluido.pedacos), 48000, 2))
-    console.log('incluido.wav: só', incluido.alvo.nome, 'PID', incluido.alvo.pid)
+    console.log('incluido.wav: only', incluido.alvo.nome, 'PID', incluido.alvo.pid)
   }
   app.exit(codigo || 0)
 })
@@ -435,7 +435,7 @@ app.whenReady().then(async () => {
         // userGesture: getDisplayMedia requires a user gesture, and the tray
         // menu click does not reach the page as one.
         win.webContents.executeJavaScript(`globalThis.disgalmComando?.(${JSON.stringify(c)})`, true)
-          .catch(e => console.error('bandeja:', e))
+          .catch(e => console.error('tray:', e))
       },
     })
   }

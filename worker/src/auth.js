@@ -22,7 +22,7 @@ let cachedUntil = 0
 let fetchedAt = 0
 
 function decode(part) {
-  if (!/^[A-Za-z0-9_-]+$/.test(part)) throw new Error('base64url inválido')
+  if (!/^[A-Za-z0-9_-]+$/.test(part)) throw new Error('invalid base64url')
   const base64 = part.replace(/-/g, '+').replace(/_/g, '/')
   return Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')), c => c.charCodeAt(0))
 }
@@ -30,9 +30,9 @@ function decode(part) {
 async function fetchKeys() {
   fetchedAt = Date.now()
   const response = await fetch(JWKS_URL, { headers: { accept: 'application/json' } })
-  if (!response.ok) throw new Error('JWKS indisponível')
+  if (!response.ok) throw new Error('JWKS unavailable')
   const body = await response.json()
-  if (!Array.isArray(body.keys)) throw new Error('JWKS inválido')
+  if (!Array.isArray(body.keys)) throw new Error('invalid JWKS')
   cachedKeys = body.keys
   cachedUntil = Date.now() + KEYS_TTL
   return cachedKeys

@@ -14,7 +14,7 @@ export async function enviarLogs(env, linhas) {
       body: JSON.stringify(linhas),
     })
     if (!r.ok) console.log('Better Stack: HTTP', r.status)
-  } catch (e) { console.log('Better Stack falhou:', e.message) }
+  } catch (e) { console.log('Better Stack failed:', e.message) }
 }
 
 export const linhaWorker = (evento, campos) =>
