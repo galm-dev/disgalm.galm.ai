@@ -24,13 +24,13 @@ globalThis.Response = class {
 const { Sala, Orcamento, default: worker, pasta } = await carregarWorker()
 const { rotaSfu, MAX_PEDIDO } = await import(`${pasta}/sfu.mjs`)
 
-// Orçamento de verdade, com um retrato recém-coletado e zerado: libera tudo.
+// Real budget with a freshly collected zero snapshot: allow everything.
 let orcamento = criarOrcamento(Orcamento)
 const ENV = { SFU_APP_ID: 'app-ensaio', SFU_APP_SECRET: 'segredo-do-app', SFU_SALAS: 'ensaio, outra',
   get ORCAMENTO() { return orcamento.binding } }
 const agoraS = () => Math.floor(Date.now() / 1000)
 
-// API simulada do SFU: registra cada chamada e responde como a documentação
+// Simulated SFU API: record each call and respond as documented
 // (https://developers.cloudflare.com/realtime/sfu/api/).
 let api, logs, logOriginal
 beforeEach(() => {
@@ -62,8 +62,8 @@ beforeEach(() => {
 })
 afterEach(() => { console.log = logOriginal })
 
-// Storage que clona na escrita e na leitura, como o do runtime: nada de
-// referência compartilhada entre a sala e o que ficou gravado.
+// Storage clones on write and read, like the runtime: no shared references
+// between the room and saved data.
 function criarStorage() {
   const saved = new Map()
   return { saved, alarmAt: null,
@@ -92,7 +92,7 @@ function montar({ env = ENV, sockets = [], storage = criarStorage() } = {}) {
     const ws = sockets.at(-1)
     return Object.assign(ws, { resposta: r, id: ws.ultima('welcome')?.id, chave: ws.ultima('welcome')?.sfu?.chave, sub, papel, convite })
   }
-  // Pedido ao gateway como o Worker repassa: papel, sub ou convite, exp e a chave.
+  // Gateway request as forwarded by the Worker: role, sub or invitation, exp and key.
   s.pede = async (ws, op, corpo = {}, { chave = ws.chave, sub = ws.sub, exp = agoraS() + 600, id = ws.id } = {}) => {
     const headers = new Headers({ 'x-disgalm-sfu': chave ?? '', 'x-disgalm-role': ws.papel, 'x-disgalm-exp': String(exp) })
     if (ws.papel === 'member') headers.set('x-disgalm-sub', sub)
@@ -114,7 +114,7 @@ async function publicarMic(s, ws) {
   return sessao
 }
 
-test('modo de ensaio: SFU só em sala da lista, com cliente capaz e app configurado', async () => {
+test('trial mode: SFU only in listed rooms with a capable client and configured app', async () => {
   const s = montar()
   const a = await s.entra()
   const w = a.ultima('welcome')
@@ -122,7 +122,7 @@ test('modo de ensaio: SFU só em sala da lista, com cliente capaz e app configur
   assert.equal(w.protocolo, 1)
   assert.match(w.sfu.chave, /^[0-9a-f]{64}$/)
   assert.deepEqual(w.sfu.fontes, [])
-  // O attachment guarda só o hash da chave.
+  // The attachment stores only the key hash.
   assert.notEqual(a.att.chaveSfu, w.sfu.chave)
 
   assert.equal((await montar().entra({ sala: 'galm' })).ultima('welcome').modo, 'mesh')
@@ -132,18 +132,18 @@ test('modo de ensaio: SFU só em sala da lista, com cliente capaz e app configur
   assert.equal((await montar().entra({ sala: 'galm' })).ultima('welcome').sfu, undefined)
 })
 
-test('o modo vale para a chamada toda: quem abre decide, cliente antigo não entra em chamada SFU', async () => {
+test('mode lasts for the whole call: opener decides, old client cannot join an SFU call', async () => {
   const s = montar()
   await s.entra()
-  // Cliente antigo com aba: vê um "participante" com o recado e para de religar
-  // pelo motivo 'substituída', que ele já conhece.
+  // Old client with tab: sees a "participant" with the message and stops
+  // reconnecting on the familiar 'substituída' reason.
   const antigo = await s.entra({ cap: '' })
   assert.deepEqual(antigo.ultima('welcome').peers, [{ id: '00000000', name: 'Recarregue o Disgalm' }])
   assert.equal(antigo.ultima('cheia'), undefined)
   assert.deepEqual(antigo.fechado, [4001, 'substituída'])
   assert.equal(antigo.resposta.headers['sec-websocket-protocol'], 'disgalm')
   assert.equal(antigo.att, null)
-  // Mais antigo ainda, sem aba: 'cheia', que também para o ciclo.
+  // Older still, without tab: 'cheia', which also stops the loop.
   const r = await s.fetch({ url: 'https://x/ws?sala=ensaio&nome=V', headers: new Headers({
     'x-disgalm-exp': String(agoraS() + 600), 'x-disgalm-role': 'member', 'x-disgalm-sub': 'v' }) })
   const velho = s.sockets.at(-1)
@@ -152,7 +152,7 @@ test('o modo vale para a chamada toda: quem abre decide, cliente antigo não ent
   assert.deepEqual(velho.fechado, [1013, 'cliente sem SFU'])
   assert.equal(r.headers['sec-websocket-protocol'], 'disgalm')
 
-  // Antigo abrindo a sala: malha para todos, inclusive quem sabe SFU.
+  // Old client opens the room: mesh for all, including SFU-capable clients.
   const m = montar()
   await m.entra({ cap: '' })
   const novo = await m.entra()
@@ -160,7 +160,7 @@ test('o modo vale para a chamada toda: quem abre decide, cliente antigo não ent
   assert.equal(novo.chave, undefined)
 })
 
-test('cada operação exige a conexão viva, a chave, a credencial e o prazo de quem pede', async () => {
+test('every operation requires the requester’s live connection, key, credential and deadline', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
@@ -177,17 +177,17 @@ test('cada operação exige a conexão viva, a chave, a credencial e o prazo de 
   ]
   for (const [nome, p] of casos) assert.equal((await p).status, 403, nome)
 
-  // Acesso da conexão vencido, mesmo com token novo.
+  // Connection access expired, even with a new token.
   a.att.exp = agoraS() - 1
   assert.equal((await s.pede(a, 'sessao')).status, 403)
 
-  // Saiu da sala: a chave não vale mais.
+  // Left the room: the key is no longer valid.
   await s.webSocketClose(b, 1000)
   assert.equal((await s.pede(b, 'sessao')).status, 403)
   assert.equal(api.chamadas.filter(c => c.caminho.endsWith('/sessions/new')).length, 1)
 })
 
-test('convidado precisa de convite ainda válido em cada operação', async () => {
+test('a guest needs a still-valid invitation on every operation', async () => {
   const s = montar()
   const m = await s.entra({ sub: 'membro' })
   assert.ok(m.id)
@@ -196,12 +196,12 @@ test('convidado precisa de convite ainda válido em cada operação', async () =
   const g = await s.entra({ papel: 'guest', convite })
   assert.equal(g.ultima('welcome').modo, 'sfu')
   assert.equal((await s.pede(g, 'sessao')).status, 200)
-  // Convite revogado ou vencido no meio da chamada.
+  // Invitation revoked or expired during the call.
   for (const k of s.storage.saved.keys()) if (k.startsWith('invite:')) s.storage.saved.set(k, agoraS() - 1)
   assert.equal((await s.pede(g, 'sessao')).status, 403)
 })
 
-test('sessão alheia e sessão inexistente dão a mesma recusa, sem chamar a API', async () => {
+test('another person’s session and a missing session produce the same denial without calling the API', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
@@ -217,7 +217,7 @@ test('sessão alheia e sessão inexistente dão a mesma recusa, sem chamar a API
   assert.equal((await s.pede(b, 'qualquer', { sessao: sessaoA })).status, 400)
 })
 
-test('publicar: trackName é do servidor, fonte validada, catálogo difundido sem locators do SFU', async () => {
+test('publish: server owns trackName, source is validated and catalog broadcasts without SFU locators', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
@@ -251,12 +251,12 @@ test('publicar: trackName é do servidor, fonte validada, catálogo difundido se
   ])
   assert.ok(!JSON.stringify(b.msgs).includes(sessao))
 
-  // A mesma fonte de novo, ou o mesmo mid, não.
+  // The same source or mid cannot be published again.
   assert.equal((await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [{ ...micDe(), mid: '5' }] })).status, 409)
   assert.equal((await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [{ fonte: 'camera-2', mid: '0', stream: 'c', geracao: 1 }] })).status, 409)
 })
 
-test('assinar: só fonte do catálogo de quem está na sala; resolve o locator no servidor', async () => {
+test('subscribe: only catalog sources of people present; resolve locator on the server', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
@@ -266,13 +266,13 @@ test('assinar: só fonte do catálogo de quem está na sala; resolve o locator n
   assert.equal((await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'camera-9' }] })).status, 404)
   assert.equal((await s.pede(b, 'assinar', { sessao, alvos: [{ dono: 'deadbeef', fonte: 'mic-1' }] })).status, 404)
   assert.equal((await s.pede(b, 'assinar', { sessao, alvos: [{ dono: b.id, fonte: 'mic-1' }] })).status, 400)
-  // Campos de locator mandados pelo cliente são ignorados: quem resolve é o catálogo.
+  // Ignore client-supplied locator fields: the catalog resolves them.
   const r = await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'mic-1', sessionId: 'outra', trackName: 'x' }] })
   assert.equal(r.status, 200)
   assert.deepEqual(r.corpo, { sdp: oferta, renegociar: true, alvos: [{ dono: a.id, fonte: 'mic-1', mid: '10' }] })
   assert.deepEqual(api.chamadas.at(-1).corpo, { tracks: [{ location: 'remote', sessionId: sessaoA, trackName: `${a.id}_mic-1` }] })
 
-  // Oferta do SFU pendente: nenhuma outra mutação até a resposta.
+  // Pending SFU offer: no other mutation until the answer.
   assert.deepEqual(await s.pede(b, 'fechar', { sessao, mids: ['10'] }), { status: 409, corpo: { erro: 'sessão ocupada' } })
   assert.equal((await s.pede(b, 'renegociar', { sessao, sdp: oferta })).status, 400)
   assert.equal((await s.pede(b, 'renegociar', { sessao, sdp: resposta })).status, 200)
@@ -280,14 +280,14 @@ test('assinar: só fonte do catálogo de quem está na sala; resolve o locator n
   assert.equal((await s.pede(b, 'renegociar', { sessao, sdp: resposta })).status, 409)
   assert.equal((await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'mic-1' }] })).status, 409)
 
-  // Quem saiu deixa de ser alvo.
+  // A departed person is no longer a target.
   await s.webSocketClose(a, 1001)
   await s.esperar()
   const c = await s.entra({ sub: 'pessoa-c' })
   assert.deepEqual(c.ultima('welcome').sfu.fontes, [])
 })
 
-test('fechar: só mids da própria sessão; a publicação sai do catálogo antes do fechamento', async () => {
+test('close: only own-session mids; remove the publication from catalog before closing', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
@@ -302,7 +302,7 @@ test('fechar: só mids da própria sessão; a publicação sai do catálogo ante
   assert.equal((await s.pede(a, 'fechar', { sessao, mids: ['0'] })).status, 403)
 })
 
-test('falha da API: item recusado não entra no catálogo e o erro vai à telemetria sem segredo', async () => {
+test('API failure: rejected item stays out of catalog and telemetry contains no secret', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const { corpo: { sessao } } = await s.pede(a, 'sessao')
@@ -320,7 +320,7 @@ test('falha da API: item recusado não entra no catálogo e o erro vai à teleme
   for (const proibido of ['segredo-do-app', a.chave, sessao]) assert.ok(!texto.includes(proibido), proibido)
 })
 
-test('catálogo e sessões sobrevivem à hibernação; o ping continua automático', async () => {
+test('catalog and sessions survive hibernation; ping remains automatic', async () => {
   const storage = criarStorage(), sockets = []
   const s = montar({ storage, sockets })
   const a = await s.entra({ sub: 'pessoa-a' })
@@ -328,7 +328,7 @@ test('catálogo e sessões sobrevivem à hibernação; o ping continua automáti
   const sessaoA = await publicarMic(s, a)
   const { corpo: { sessao: sessaoB } } = await s.pede(b, 'sessao')
 
-  // Objeto descarregado: nova instância com o mesmo storage e os mesmos sockets.
+  // Object unloaded: new instance with the same storage and sockets.
   const s2 = montar({ storage, sockets })
   assert.equal(s2.ctx.auto.req, '{"t":"ping"}')
   assert.equal(s2.ctx.auto.res, '{"t":"pong"}')
@@ -337,12 +337,12 @@ test('catálogo e sessões sobrevivem à hibernação; o ping continua automáti
   const r = await s2.pede(b, 'assinar', { sessao: sessaoB, alvos: [{ dono: a.id, fonte: 'mic-1' }] })
   assert.equal(r.status, 200)
   assert.equal(api.chamadas.at(-1).corpo.tracks[0].sessionId, sessaoA)
-  // A dona continua dona depois de acordar.
+  // The owner remains the owner after waking.
   assert.equal((await s2.pede(c, 'fechar', { sessao: sessaoA, mids: ['0'] })).status, 403)
   assert.equal((await s2.pede(a, 'fechar', { sessao: sessaoA, mids: ['0'] })).status, 200)
 })
 
-test('saída de vez limpa o catálogo e fecha à força; queda com volta mantém', async () => {
+test('permanent departure cleans the catalog and force-closes; resumable outage retains it', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
@@ -365,7 +365,7 @@ test('saída de vez limpa o catálogo e fecha à força; queda com volta mantém
   assert.deepEqual(est.sessoes, {})
 })
 
-test('sala que esvazia abre chamada nova e fecha o que sobrou da anterior', async () => {
+test('an emptied room opens a new call and closes leftovers from the previous one', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const sessao = await publicarMic(s, a)
@@ -380,7 +380,7 @@ test('sala que esvazia abre chamada nova e fecha o que sobrou da anterior', asyn
   assert.ok(api.chamadas.some(c => c.caminho.endsWith(`${sessao}/tracks/close`) && c.corpo.force))
 })
 
-test('Worker: /sfu só em sala da lista, mesma origem, com chave e credencial', async () => {
+test('Worker: /sfu only in listed rooms, same origin, with key and credential', async () => {
   const delegados = []
   const convite = 'd'.repeat(64)
   const env = { ...ENV, SALA: { idFromName: n => n, get: () => ({ fetch: async req => {
@@ -417,7 +417,7 @@ test('Worker: /sfu só em sala da lista, mesma origem, com chave e credencial', 
   assert.ok(Number(repassado.headers.get('x-disgalm-exp')) > agoraS())
 })
 
-test('rota SFU: MIME exato normalizado preserva guardas, identidade e repasse', async t => {
+test('SFU route: normalized exact MIME preserves guards, identity and forwarding', async t => {
   const tipos = ['application/json', 'Application/JSON', 'APPLICATION/JSON; charset=UTF-8',
     'application/json ; charset=utf-8', 'Application/JSON\t; charset=utf-8',
     null, '', 'text/plain', 'application/jsonp', 'application/problem+json',
@@ -464,27 +464,27 @@ test('rota SFU: MIME exato normalizado preserva guardas, identidade e repasse', 
   assert.equal(api.chamadas.length, 0)
 })
 
-// ---------- orçamento ----------
+// ---------- budget ----------
 
-test('orçamento negando na abertura: a sala de ensaio fica na malha e avisa', async () => {
+test('budget denial on opening: the trial room stays in mesh and warns', async () => {
   orcamento = criarOrcamento(Orcamento, { snapshot: retrato({ turn_bytes: 900e9 }) })
   const s = montar()
   const a = await s.entra()
   const w = a.ultima('welcome')
   assert.deepEqual([w.modo, w.aviso, w.sfu], ['mesh', 'sfu_cota', undefined])
-  // Quem chega depois na mesma chamada também sabe por quê.
+  // Later joiners in the same call also learn why.
   assert.equal((await s.entra()).ultima('welcome').aviso, 'sfu_cota')
   orcamento = criarOrcamento(Orcamento, { snapshot: null })
   assert.equal((await montar().entra()).ultima('welcome').aviso, 'sfu_cota')
 })
 
-test('publicar e assinar acima de 90% são negados sem chamar a API, e a sessão não fica presa', async () => {
+test('publish and subscribe above 90% are denied without API calls or locking the session', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
   await publicarMic(s, a)
   const { corpo: { sessao } } = await s.pede(b, 'sessao')
-  // A cota estoura no meio da chamada.
+  // Quota is exhausted during the call.
   orcamento.storage.saved.set('snapshot', retrato({ turn_bytes: 900e9 }))
   const antes = api.chamadas.length
   const pub = await s.pede(a, 'publicar', { sessao: Object.keys((await s.storage.get('sfu')).sessoes)[0], sdp: oferta,
@@ -495,11 +495,11 @@ test('publicar e assinar acima de 90% são negados sem chamar a API, e a sessão
   assert.equal(api.chamadas.length, antes)
   const est = await s.storage.get('sfu')
   assert.ok(Object.values(est.sessoes).every(x => x.ocupada === null && x.pend === null))
-  // Fechar e encerrar continuam valendo: cortar gasto nunca é negado.
+  // Close and end remain available: cutting spending is never denied.
   assert.equal((await s.pede(b, 'encerrar', { sessao })).status, 200)
 })
 
-test('assinatura reserva o teto do tipo e libera ao fechar e ao sair', async () => {
+test('subscription reserves its type ceiling and releases on close and exit', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
@@ -519,11 +519,11 @@ test('assinatura reserva o teto do tipo e libera ao fechar e ao sair', async () 
   await s.webSocketClose(b, 1000)
   await s.esperar()
   assert.equal(abertas().length, 0)
-  // As duas reservas fechadas continuam no mês: são a estimativa do SFU.
+  // Both closed reservations remain for the month: they are the SFU estimate.
   assert.equal(Object.keys(orcamento.storage.saved.get('reservas')).length, 2)
 })
 
-test('sem medição: a sala de ensaio abre em SFU sem retrato, e a assinatura entra na conta do mês', async () => {
+test('unmeasured: trial room opens in SFU without snapshot and subscription counts for the month', async () => {
   orcamento = criarOrcamento(Orcamento, { snapshot: null, semMedicao: true })
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
