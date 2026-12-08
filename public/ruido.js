@@ -1,7 +1,7 @@
-// Captura do microfone com a supressão de ruído escolhida. Nos modos RNNoise e
-// DeepFilterNet o navegador não filtra ruído (só eco e ganho) e o áudio passa
-// por uma rede neural num AudioWorklet antes de ir para os pares. Os outros
-// modos entregam a track do getUserMedia direto, como antes.
+// Microphone capture with the selected noise suppression. In RNNoise and
+// DeepFilterNet modes the browser handles only echo and gain, and audio passes
+// through a neural network in an AudioWorklet before reaching peers. Other
+// modes use the getUserMedia track directly, as before.
 (() => {
   const CHAVE = 'disgalm.ruido'
   const CHAVE_MIC = 'disgalm.microfone'
@@ -15,9 +15,9 @@
   }
   const definirModo = m => { if (MODOS.includes(m)) localStorage.setItem(CHAVE, m) }
 
-  // Vazio é o padrão do sistema. O Chromium ignora deviceId ideal, então o
-  // escolhido vai como exact; se o aparelho sumiu (fone desconectado), a
-  // captura cai no padrão em vez de deixar a pessoa sem voz.
+  // Empty means system default. Chromium ignores ideal deviceId, so use exact;
+  // if the device disappeared (headset disconnected), fall back to default
+  // rather than leaving the person without voice.
   const microfone = () => localStorage.getItem(CHAVE_MIC) || ''
   const definirMicrofone = id => { id ? localStorage.setItem(CHAVE_MIC, id) : localStorage.removeItem(CHAVE_MIC) }
 
@@ -31,14 +31,14 @@
     return navigator.mediaDevices.getUserMedia({ audio })
   }
 
-  // Qual aparelho o navegador abriu de fato, para o seletor e o log.
+  // Device actually opened by the browser, for the picker and log.
   function dispositivo(stream) {
     const t = stream.getAudioTracks()[0]
     return { id: t?.getSettings().deviceId || '', rotulo: t?.label || '' }
   }
 
-  // Sem gesto do usuário (entrada automática depois do login) o contexto nasce
-  // suspenso e o destino entrega silêncio; o primeiro clique ou tecla destrava.
+  // Without a user gesture (automatic entry after login), the context starts
+  // suspended and the destination outputs silence; the first click or key resumes it.
   function destravar(ctx) {
     if (ctx.state === 'running') return
     const retomar = () => ctx.resume()
@@ -50,17 +50,17 @@
     return ler(r)
   })
 
-  // O WASM do DeepFilterNet tem 32 MiB e o Workers aceita 25 MiB por asset, por
-  // isso vai em gzip. Se algum servidor mandar Content-Encoding: gzip, o fetch
-  // já entrega o WASM; os primeiros bytes dizem qual dos dois chegou.
+  // DeepFilterNet WASM is 32 MiB and Workers accepts 25 MiB per asset, so use
+  // gzip. If a server sends Content-Encoding: gzip, fetch already returns WASM;
+  // the first bytes distinguish the two cases.
   async function descompactar(r) {
     const bytes = new Uint8Array(await r.arrayBuffer())
     if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes
     return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
   }
 
-  // Cada filtro: worklet, processador e o que o worklet recebe. O módulo vem
-  // pronto da thread principal porque o worklet não tem fetch.
+  // Each filter: worklet, processor and its input. The module comes prepared
+  // from the main thread because the worklet has no fetch.
   const FILTROS = {
     rnnoise: {
       worklet: '/rnnoise-worklet.js',
@@ -70,8 +70,8 @@
     deepfilter: {
       worklet: '/deepfilter-worklet.js',
       processador: 'deepfilter',
-      // O worklet só responde depois de instanciar o modelo; sem isso uma falha
-      // passaria áudio mudo para os pares.
+      // The worklet responds only after instantiating the model; otherwise a
+      // failure would send silent audio to peers.
       esperarPronto: true,
       opcoes: () => carregar('/vendor/deepfilternet/df_bg.wasm.gz', descompactar)
         .then(b => WebAssembly.compile(b)).then(modulo => ({ modulo })),
@@ -105,7 +105,7 @@
         channelCount: 1,
         channelCountMode: 'explicit',
       })
-      // O contexto suspenso não roda o construtor do processador; destrava antes de esperar.
+      // A suspended context cannot run the processor constructor; resume before waiting.
       ctx.resume().catch(() => {})
       if (cfg.esperarPronto) await pronto(filtro)
       bruto = await capturar(false)
@@ -119,9 +119,8 @@
         rotulo: ROTULOS[m],
         stream: destino.stream,
         dispositivo: dispositivo(bruto),
-        // A gravação usa destinos próprios: a track enviada aos pares pode estar
-        // desativada pelo mudo, e a comparação precisa do mesmo trecho de fala
-        // antes e depois do filtro.
+        // Recording uses separate destinations: the peer track may be muted,
+        // and comparison needs the same speech before and after filtering.
         tapar() {
           const dBruto = ctx.createMediaStreamDestination()
           const dFiltrado = ctx.createMediaStreamDestination()
@@ -164,12 +163,12 @@
     }
   }
 
-  // Se o filtro neural falhar (navegador sem AudioWorklet, wasm fora do ar), a
-  // chamada segue com o filtro do navegador e quem chamou registra o motivo.
+  // If the neural filter fails (no AudioWorklet, unavailable WASM), continue
+  // the call with the browser filter and let the caller record the reason.
   async function abrir(m = modo(), aoFalhar = () => {}) {
     if (FILTROS[m]) {
       try { return await comWorklet(m) } catch (e) {
-        // Permissão negada ou microfone ausente não melhora trocando de filtro.
+        // Switching filters cannot fix denied permission or a missing microphone.
         if (ERROS_DE_CAPTURA.includes(e.name)) throw e
         aoFalhar(e)
         m = 'navegador'
