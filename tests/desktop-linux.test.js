@@ -6,9 +6,9 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 
 const { entradaDesktop, integrarLinux } = createRequire(import.meta.url)('../desktop/linux.js')
-const linux = { skip: process.platform !== 'linux' && 'só no Linux' }
+const linux = { skip: process.platform !== 'linux' && 'Linux only' }
 
-// nativeImage de mentira: o PNG é o tamanho pedido em texto.
+// Fake nativeImage: the PNG is the requested size as text.
 const nativeImage = {
   createFromPath: () => ({ resize: ({ width }) => ({ toPNG: () => Buffer.from(`png ${width}`) }) }),
 }
@@ -17,18 +17,18 @@ function dados() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'disgalm-xdg-'))
 }
 
-test('o .desktop aponta para o AppImage, usa o ícone do tema e liga a janela pelo WM class', () => {
+test('the .desktop points to the AppImage, uses the theme icon and matches the window by WM class', () => {
   const t = entradaDesktop('/home/x/Applications/Disgalm.AppImage')
   assert.match(t, /^Exec=\/home\/x\/Applications\/Disgalm\.AppImage %U$/m)
   assert.match(t, /^Icon=disgalm$/m)
   assert.match(t, /^StartupWMClass=Disgalm$/m)
 })
 
-test('caminho com espaço vai entre aspas no Exec', () => {
+test('a path with spaces is quoted in Exec', () => {
   assert.match(entradaDesktop('/home/x/Meus Apps/Disgalm.AppImage'), /^Exec="\/home\/x\/Meus Apps\/Disgalm\.AppImage" %U$/m)
 })
 
-test('o AppImage grava o .desktop e o ícone em 256 e 512 px', linux, () => {
+test('the AppImage writes the .desktop and 256 and 512 px icons', linux, () => {
   const d = dados()
   integrarLinux({ nativeImage, icone: 'icon.png', appimage: '/a/Disgalm.AppImage', env: { XDG_DATA_HOME: d } })
   assert.match(fs.readFileSync(path.join(d, 'applications', 'disgalm.desktop'), 'utf8'), /Exec=\/a\/Disgalm\.AppImage/)
@@ -36,7 +36,7 @@ test('o AppImage grava o .desktop e o ícone em 256 e 512 px', linux, () => {
     assert.equal(fs.readFileSync(path.join(d, 'icons', 'hicolor', `${px}x${px}`, 'apps', 'disgalm.png'), 'utf8'), `png ${px}`)
 })
 
-test('troca o ícone antigo e não regrava o que já está igual', linux, () => {
+test('replaces the old icon and does not rewrite identical content', linux, () => {
   const d = dados()
   const png = path.join(d, 'icons', 'hicolor', '256x256', 'apps', 'disgalm.png')
   fs.mkdirSync(path.dirname(png), { recursive: true })
@@ -49,7 +49,7 @@ test('troca o ícone antigo e não regrava o que já está igual', linux, () => 
   assert.equal(fs.statSync(png).mtimeMs, antes)
 })
 
-test('fora do AppImage (dev) não grava nada', linux, () => {
+test('outside AppImage (dev) writes nothing', linux, () => {
   const d = dados()
   integrarLinux({ nativeImage, icone: 'icon.png', appimage: '', env: { XDG_DATA_HOME: d } })
   assert.deepEqual(fs.readdirSync(d), [])
