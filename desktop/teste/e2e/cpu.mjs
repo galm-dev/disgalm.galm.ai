@@ -69,7 +69,7 @@ async function ate(cond, ms, oque) {
   const fim = Date.now() + ms
   for (;;) {
     try { const v = await cond(); if (v) return v } catch {}
-    if (Date.now() > fim) throw new Error(`tempo esgotado: ${oque}`)
+    if (Date.now() > fim) throw new Error(`timed out: ${oque}`)
     await esperar(500)
   }
 }
@@ -79,7 +79,7 @@ async function ate(cond, ms, oque) {
 async function pagina(porta) {
   const alvos = await (await fetch(`http://127.0.0.1:${porta}/json`)).json()
   const alvo = alvos.find(a => a.type === 'page' && a.url.startsWith(ORIGEM))
-  if (!alvo) throw new Error('página ainda não abriu')
+  if (!alvo) throw new Error('page has not opened yet')
   const ws = new WebSocket(alvo.webSocketDebuggerUrl)
   await new Promise((ok, erro) => { ws.onopen = ok; ws.onerror = erro })
   let n = 0
@@ -94,7 +94,7 @@ async function pagina(porta) {
     ws.send(JSON.stringify({ id, method: 'Runtime.evaluate',
       params: { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true } }))
     const m = await new Promise(r => pendentes.set(id, r))
-    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description || 'erro na página')
+    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description || 'page error')
     return m.result?.result?.value
   }
 }
@@ -257,15 +257,15 @@ const TROCAS_ZERAR = `(() => {
 })()`
 
 async function principal() {
-  log('wrangler dev em', ORIGEM)
+  log('wrangler dev at', ORIGEM)
   iniciar(WRANGLER, ['dev', '-c', join(REPO, 'desktop', 'teste', 'e2e', 'wrangler.toml'),
     '--ip', '127.0.0.1', '--port', String(PORTA), '--persist-to', join(tmp, 'wrangler')],
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } })
   await ate(async () => (await fetch(ORIGEM + '/')).ok, 60000, 'wrangler dev')
 
   const navA = navegador('A', 9301), navB = navegador('B', 9302)
-  const a = await ate(() => pagina(9301), 60000, 'página A')
-  const b = await ate(() => pagina(9302), 60000, 'página B')
+  const a = await ate(() => pagina(9301), 60000, 'page A')
+  const b = await ate(() => pagina(9302), 60000, 'page B')
   const conectado = 'typeof pares !== "undefined" && [...pares.values()].some(p => p.pc.connectionState === "connected")'
   try {
     await ate(() => a(conectado), 60000, 'A conectado')
@@ -275,14 +275,14 @@ async function principal() {
     log('B:', JSON.stringify(await b('eventos.slice(-15)').catch(x => String(x))))
     throw e
   }
-  log('pareados na sala', SALA)
+  log('paired in room', SALA)
 
   const resultado = { sha: process.env.SHA || null, navegador: NAVEGADOR, janela: JANELA, voz: VOZ, segundos: SEGUNDOS,
                       aquecer: AQUECER, nucleos: (ler('/proc/cpuinfo').match(/^processor/gm) || []).length,
                       cenarios: [] }
   for (const nome of NOMES) {
     const c = CENARIOS[nome]
-    if (!c) throw new Error(`cenário desconhecido: ${nome}`)
+    if (!c) throw new Error(`unknown scenario: ${nome}`)
     if (c.js) { await a(c.js); await b(c.js) }
     const estado = await a(PREPARAR(c))
     log(nome, JSON.stringify(estado))
@@ -301,7 +301,7 @@ async function principal() {
       video: { A: { ...v1A, fpsEnviado: +(((v1A.enviados || 0) - (v0A.enviados || 0)) / dt).toFixed(1) },
                B: { ...v1B, fpsRecebido: +(((v1B.recebidos || 0) - (v0B.recebidos || 0)) / dt).toFixed(1) } },
       trocasAnelPorSegundo: trocas, carga: ler('/proc/loadavg').trim(), pressaoCpu: pressao }
-    log(nome, 'A', r.A.total, '% B', r.B.total, '% trocas', JSON.stringify(trocas), JSON.stringify(r.video))
+    log(nome, 'A', r.A.total, '% B', r.B.total, '% changes', JSON.stringify(trocas), JSON.stringify(r.video))
     resultado.cenarios.push(r)
   }
   return resultado
@@ -311,7 +311,7 @@ let saida
 try {
   saida = await principal()
 } catch (e) {
-  console.error('FALHOU', e.stack || e)
+  console.error('FAILED', e.stack || e)
   process.exitCode = 1
 } finally {
   for (const p of filhos.reverse()) { try { process.kill(-p.pid, 'SIGTERM') } catch {} }

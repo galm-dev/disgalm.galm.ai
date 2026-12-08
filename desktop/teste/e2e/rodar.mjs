@@ -41,7 +41,7 @@ async function ate(cond, ms, oque) {
   const fim = Date.now() + ms
   for (;;) {
     try { const v = await cond(); if (v) return v } catch {}
-    if (Date.now() > fim) throw new Error(`tempo esgotado: ${oque}`)
+    if (Date.now() > fim) throw new Error(`timed out: ${oque}`)
     await esperar(500)
   }
 }
@@ -51,7 +51,7 @@ async function ate(cond, ms, oque) {
 async function pagina(porta) {
   const alvos = await (await fetch(`http://127.0.0.1:${porta}/json`)).json()
   const alvo = alvos.find(a => a.type === 'page' && a.url.startsWith(ORIGEM))
-  if (!alvo) throw new Error('página ainda não abriu')
+  if (!alvo) throw new Error('page has not opened yet')
   const ws = new WebSocket(alvo.webSocketDebuggerUrl)
   await new Promise((ok, erro) => { ws.onopen = ok; ws.onerror = erro })
   let n = 0
@@ -66,7 +66,7 @@ async function pagina(porta) {
     ws.send(JSON.stringify({ id, method: 'Runtime.evaluate',
       params: { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true } }))
     const m = await new Promise(r => pendentes.set(id, r))
-    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description || 'erro na página')
+    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description || 'page error')
     return m.result?.result?.value
   }
 }
@@ -91,10 +91,10 @@ function tom(hz, arquivo) {
 // Record the sender's received screen audio in Edge.
 const GRAVAR = segundos => `(async () => {
   const p = [...pessoas.values()].find(p => p.telas?.size)
-  if (!p) return { erro: 'ninguém compartilhando' }
+  if (!p) return { erro: 'nobody sharing' }
   const ids = idsTelas(p.estado || {})
   const a = [...p.audios.entries()].find(([sid]) => ids.includes(sid))?.[1]
-  if (!a) return { erro: 'tela sem áudio', ids, audios: [...p.audios.keys()] }
+  if (!a) return { erro: 'screen has no audio', ids, audios: [...p.audios.keys()] }
   const ctx = new AudioContext({ sampleRate: 48000 })
   const url = URL.createObjectURL(new Blob(["registerProcessor('g', class extends AudioWorkletProcessor {" +
     " process([e]) { if (e.length) this.port.postMessage(e.map(c => c.slice())); return true } })"],
@@ -163,16 +163,16 @@ async function principal() {
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } })
   await ate(async () => (await fetch(ORIGEM + '/')).ok, 60000, 'wrangler dev')
 
-  log('tom de 1000 Hz')
+  log('1000 Hz tone')
   iniciar('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
     `(New-Object Media.SoundPlayer '${t1000}').PlayLooping(); Start-Sleep 3600`])
 
-  log('Electron (transmite)')
+  log('Electron (sender)')
   const electron = iniciar(join(DESKTOP, 'node_modules', 'electron', 'dist', 'electron.exe'),
     [DESKTOP, `${ORIGEM}/?sala=${SALA}&nome=Electron`, '--remote-debugging-port=9222'],
     { env: { ...process.env, DISGALM_URL: ORIGEM, DISGALM_UI_LOCAL: '0', DISGALM_TELA_AUTO: '1' } })
 
-  log('Edge (assiste)')
+  log('Edge (viewer)')
   const edgeExe = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(existsSync)
   iniciar(edgeExe, [`--user-data-dir=${join(tmp, 'edge-e2e')}`, '--remote-debugging-port=9223',
@@ -182,29 +182,29 @@ async function principal() {
     // it again (Disgalm does not exclude itself when Discord is open).
     '--mute-audio', `${ORIGEM}/?sala=${SALA}&nome=Assiste`])
 
-  const app = await ate(() => pagina(9222), 60000, 'página do Electron')
-  const edge = await ate(() => pagina(9223), 60000, 'página do Edge')
+  const app = await ate(() => pagina(9222), 60000, 'Electron page')
+  const edge = await ate(() => pagina(9223), 60000, 'Edge page')
   const conectado = 'typeof pares !== "undefined" && [...pares.values()].some(p => p.pc.connectionState === "connected")'
   await ate(() => app(conectado), 60000, 'Electron conectado')
   await ate(() => edge(conectado), 60000, 'Edge conectado')
   // Edge's fake mic beeps; without it the only source is screen.
   await edge('micStream?.getAudioTracks().forEach(t => t.enabled = false); true')
   resumo.desktop = await app('JSON.stringify(window.disgalmDesktop?.audioSemDiscord)')
-  log('pareados; desktop:', resumo.desktop)
+  log('paired; desktop:', resumo.desktop)
 
   resumo.compartilhaNativo = await app(COMPARTILHAR(true))
-  log('nativo:', JSON.stringify(resumo.compartilhaNativo))
+  log('native:', JSON.stringify(resumo.compartilhaNativo))
   await gravar(edge, 'nativo')
 
   resumo.compartilhaSistema = await app(COMPARTILHAR(false))
-  log('sistema inteiro:', JSON.stringify(resumo.compartilhaSistema))
+  log('full system:', JSON.stringify(resumo.compartilhaSistema))
   await gravar(edge, 'controle')
 
   if (SOAK > 0) {
     await app(COMPARTILHAR(true))
     const cpu0 = cpuSegundos(electron.pid), t0 = Date.now()
     const ocult0 = await edge(`(async () => { const p = [...pares.values()][0]; return [...(await p.pc.getStats()).values()].filter(s => s.type === 'inbound-rtp' && s.kind === 'audio').reduce((n, s) => n + s.concealedSamples, 0) })()`)
-    log(`soak de ${SOAK} min`)
+    log(`soak for ${SOAK} min`)
     await esperar(SOAK * 60000)
     const cpu1 = cpuSegundos(electron.pid)
     const ocult1 = await edge(`(async () => { const p = [...pares.values()][0]; return [...(await p.pc.getStats()).values()].filter(s => s.type === 'inbound-rtp' && s.kind === 'audio').reduce((n, s) => n + s.concealedSamples, 0) })()`)
@@ -222,9 +222,9 @@ async function principal() {
 try {
   await principal()
   writeFileSync(join(SAIDA, 'resumo.json'), JSON.stringify(resumo, null, 2))
-  log('ok; saída em', SAIDA)
+  log('ok; output in', SAIDA)
 } catch (e) {
-  console.error('FALHOU', e.stack || e)
+  console.error('FAILED', e.stack || e)
   writeFileSync(join(SAIDA, 'resumo.json'), JSON.stringify({ ...resumo, erro: String(e.stack || e) }, null, 2))
   process.exitCode = 1
 } finally {

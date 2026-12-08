@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 
 case "${XDG_RUNTIME_DIR:-}" in
   /run/user/*/*) ;;
-  *) echo "cpu-isolado: XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-vazio} parece o da sessão; rode dentro do compositor de teste" >&2; exit 3 ;;
+  *) echo "cpu-isolado: XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-empty} appears to be the session directory; run inside the test compositor" >&2; exit 3 ;;
 esac
 
 # The inherited environment may point at session Pulse; use only this directory's.
@@ -35,7 +35,7 @@ EOF
 pipewire & sleep 1
 wireplumber & pipewire-pulse &
 for _ in $(seq 20); do pactl info >/dev/null 2>&1 && break; sleep 0.5; done
-pactl info | grep -q "$XDG_RUNTIME_DIR" || { echo "cpu-isolado: pulse não é o deste diretório" >&2; exit 4; }
+pactl info | grep -q "$XDG_RUNTIME_DIR" || { echo "cpu-isolado: Pulse is not from this directory" >&2; exit 4; }
 # Pulse responds to info before accepting modules, and the created sink takes
 # time to appear for set-default-sink.
 for _ in $(seq 40); do
@@ -44,6 +44,6 @@ for _ in $(seq 40); do
   pactl set-default-sink nulo >/dev/null 2>&1 && break
   sleep 0.5
 done
-[ "$(pactl get-default-sink)" = nulo ] || { echo "cpu-isolado: sink nulo não ficou como padrão" >&2; exit 5; }
+[ "$(pactl get-default-sink)" = nulo ] || { echo "cpu-isolado: null sink did not become default" >&2; exit 5; }
 
 node cpu.mjs "$@"
