@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Nível de cada tom de prova numa gravação WAV (Goertzel), só com stdlib.
+"""Level of each test tone in a WAV recording (Goertzel), using stdlib only.
 
   python analisar.py teste/saida/exclui/recebida.wav [mais.wav ...]
 
-Imprime o nível em dBFS de 440 Hz (fonte excluída), 1000 Hz (fonte comum) e
-uma frequência de controle (700 Hz, nenhuma fonte), o RMS total e o RMS do
-resíduo: o que sobra depois de tirar os dois tons. Com o Discord de verdade
-(som que não é tom), o resíduo é o que denuncia vazamento.
+Print dBFS levels for 440 Hz (excluded source), 1000 Hz (ordinary source) and
+a control frequency (700 Hz, no source), total RMS and residual RMS after
+removing the two tones. With real Discord (non-tone audio), residual reveals
+leakage.
 """
 import math
 import struct
 import sys
 
-FREQS = {'440 Hz (excluído)': 440, '1000 Hz (comum)': 1000, '700 Hz (controle)': 700}
+FREQS = {'440 Hz (excluded)': 440, '1000 Hz (ordinary)': 1000, '700 Hz (control)': 700}
 
 
 def ler(caminho):
@@ -71,9 +71,9 @@ def residuo(x, taxa):
 for caminho in sys.argv[1:]:
     taxa, x = ler(caminho)
     rms = math.sqrt(sum(v * v for v in x) / len(x)) if x else 0
-    print(f'{caminho}  ({len(x) / taxa:.1f} s, RMS {db(rms):.1f} dBFS, resíduo sem os tons {db(residuo(x, taxa)):.1f} dBFS)')
-    # Bloco de 100 ms (resolução de 10 Hz): o app ajusta o passo de leitura em
-    # até ±0,3% (±3 Hz em 1 kHz), o que sai de um bin de 0,1 Hz do sinal inteiro.
+    print(f'{caminho}  ({len(x) / taxa:.1f} s, RMS {db(rms):.1f} dBFS, residual without tones {db(residuo(x, taxa)):.1f} dBFS)')
+    # 100 ms block (10 Hz resolution): the app adjusts reading step by up to
+    # ±0.3% (±3 Hz at 1 kHz), outside a 0.1 Hz bin of the full signal.
     n = taxa // 10
     blocos = [x[i:i + n] for i in range(0, len(x) - n + 1, n)]
     for nome, f in FREQS.items():
