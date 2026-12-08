@@ -5,9 +5,9 @@ import { runInNewContext } from 'node:vm'
 import { lerPublico } from './cliente.js'
 import { carregarWorker } from './worker.js'
 
-// O adaptador do navegador contra o gateway de verdade (worker/src/sfu.js),
-// com a API do SFU simulada. Cada cliente roda num contexto próprio, como uma
-// aba; os pedidos passam por JSON, como pela rede.
+// Browser adapter against the real gateway (worker/src/sfu.js) with a simulated
+// SFU API. Each client runs in its own context like a tab; requests pass through
+// JSON as they would over the network.
 const { pasta } = await carregarWorker()
 const { operar, novoEstado, catalogo } = await import(join(pasta, 'sfu.mjs'))
 
@@ -15,17 +15,17 @@ const estado = c => JSON.parse(JSON.stringify(c.t.estado()))
 const pelaRede = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x))
 const mids = sdp => [...String(sdp).matchAll(/^a=mid:(\d+) (audio|video)$/gm)].map(m => [m[1], m[2]])
 
-// ---------- API do SFU simulada ----------
-// Responde como https://developers.cloudflare.com/realtime/sfu/api/: publicar
-// devolve answer; assinar devolve offer com requiresImmediateRenegotiation e os
-// mids da sessão que assina; fechar devolve answer quando houve oferta.
+// ---------- simulated SFU API ----------
+// Respond as https://developers.cloudflare.com/realtime/sfu/api/ documents:
+// publish returns answer; subscribe returns offer with
+// requiresImmediateRenegotiation and subscriber mids; close answers an offer.
 function criarCloudflare() {
   const cf = { chamadas: [], sessoes: new Map(), seq: 0, emVoo: new Map(), maxEmVoo: 0, vazias: new Set() }
   cf.chamar = async (metodo, caminho, corpo) => {
     cf.chamadas.push({ metodo, caminho, corpo })
-    // Criar sessão não é mutação de uma sessão existente.
+    // Creating a session does not mutate an existing session.
     const sid = caminho === '/sessions/new' ? `nova-${cf.chamadas.length}` : caminho.split('/')[2]
-    // A mesma sessão nunca recebe duas mutações ao mesmo tempo.
+    // One session never receives two simultaneous mutations.
     const n = (cf.emVoo.get(sid) ?? 0) + 1
     cf.emVoo.set(sid, n)
     cf.maxEmVoo = Math.max(cf.maxEmVoo, n)
@@ -64,7 +64,7 @@ function criarCloudflare() {
   return cf
 }
 
-// ---------- sala: o estado que o DO guardaria, e a difusão do catálogo ----------
+// ---------- room: state the DO would store, and catalog broadcast ----------
 function criarSala() {
   const cf = criarCloudflare()
   const sala = { cf, clientes: new Map(), est: novoEstado('sfu', 'chamada-1'), eventos: [] }
@@ -85,7 +85,7 @@ function criarSala() {
   return sala
 }
 
-// ---------- navegador simulado ----------
+// ---------- simulated browser ----------
 let seqTrack = 0
 const track = (kind, nome = kind) => ({ id: `${nome}-${++seqTrack}`, kind, eventos: [],
   dispatchEvent(e) { this.eventos.push(e.type) } })
@@ -114,7 +114,7 @@ function criarPC(registro) {
     async createAnswer() { return { type: 'answer', sdp: 'a=rtpmap:111 opus/48000/2' } }
     addEventListener(nome, fn) { (this.ouvintes ??= []).push([nome, fn]) }
     removeEventListener(nome, fn) { this.ouvintes = (this.ouvintes ?? []).filter(o => o[1] !== fn) }
-    // A primeira troca completa conecta, um tique depois, como o ICE.
+    // The first completed exchange connects one tick later, like ICE.
     conectar() {
       if (this.connectionState !== 'new') return
       this.connectionState = 'connecting'
@@ -181,14 +181,14 @@ function cliente(sala, id, { relay = false } = {}) {
   }
   c.t = ctx.criarTransporteCloudflare(app, { api })
   c.pc = () => pcs.at(-1)
-  // Captura no formato da sala: mic, tela com som, câmera.
+  // Capture in room format: mic, screen with audio, camera.
   c.mic = () => fontes.abrir('mic', track('audio', 'mic'), { id: `voz-${id}` })
   c.tela = () => {
     const stream = { id: `tela-${id}-${seqTrack}` }, tela = fontes.novaTela()
     return [fontes.abrir('tela-video', track('video', 'tela'), stream, { tela }), fontes.abrir('tela-audio', track('audio', 'som'), stream, { tela })]
   }
   c.camera = () => fontes.abrir('camera', track('video', 'cam'), { id: `cam-${id}-${seqTrack}` })
-  // Entra como o welcome manda: quem já está, e o catálogo.
+  // Join as welcome specifies: existing people and catalog.
   c.entrar = () => {
     const presentes = [...sala.clientes.keys()].map(p => ({ id: p, nome: p }))
     for (const outro of sala.clientes.values()) outro.t.pessoaEntrou(id, id)
@@ -201,7 +201,7 @@ function cliente(sala, id, { relay = false } = {}) {
 
 const publicacoes = cf => cf.chamadas.filter(c => c.caminho.endsWith('/tracks/new') && c.corpo.sessionDescription)
 
-test('o adaptador cumpre o contrato e exige a api do gateway', () => {
+test('adapter satisfies the contract and requires the gateway API', () => {
   const sala = criarSala()
   cliente(sala, 'aaaa0001').entrar()
   const { t } = sala.clientes.get('aaaa0001')
@@ -212,14 +212,14 @@ test('o adaptador cumpre o contrato e exige a api do gateway', () => {
   assert.throws(() => runInNewContext('criarTransporteCloudflare({})', ctx), /sala sem os ganchos/)
 })
 
-test('2 → 4 clientes: cada fonte é publicada uma vez e todos recebem, com o stream de quem publicou', async () => {
+test('2 → 4 clients: each source is published once and everyone receives the publisher’s stream', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001')
   const mic = a.mic()
   const [video, som] = a.tela()
   a.entrar()
   await sala.ocioso()
-  // Uma chamada de publicação para as três fontes, oferta com Opus estéreo.
+  // One publish call for three sources, offer with stereo Opus.
   assert.equal(publicacoes(sala.cf).length, 1)
   assert.deepEqual(publicacoes(sala.cf)[0].corpo.tracks.map(t => t.trackName), ['aaaa0001_mic-1', 'aaaa0001_tela-2_video', 'aaaa0001_tela-2_audio'])
   assert.match(publicacoes(sala.cf)[0].corpo.sessionDescription.sdp, /stereo=1;sprop-stereo=1;maxaveragebitrate=128000/)
@@ -227,7 +227,7 @@ test('2 → 4 clientes: cada fonte é publicada uma vez e todos recebem, com o s
   assert.deepEqual(a.pc().trs.map(t => [t.direction, t.mid]), [['sendonly', '0'], ['sendonly', '1'], ['sendonly', '2']])
 
   for (const id of ['bbbb0002', 'cccc0003', 'dddd0004']) { cliente(sala, id).entrar(); await sala.ocioso() }
-  // Mais gente não publica de novo: a subida de A não cresce com a sala.
+  // More people do not cause republishing: A's upload does not grow with the room.
   assert.equal(publicacoes(sala.cf).length, 1)
   assert.equal(a.pcs.length, 1)
   for (const id of ['bbbb0002', 'cccc0003', 'dddd0004']) {
@@ -236,12 +236,12 @@ test('2 → 4 clientes: cada fonte é publicada uma vez e todos recebem, com o s
     assert.deepEqual(c.recebidas.map(r => [r.dono, r.kind, r.stream]).sort(), [
       ['aaaa0001', 'audio', mic.stream.id], ['aaaa0001', 'audio', som.stream.id], ['aaaa0001', 'video', video.stream.id]].sort(), id)
     assert.deepEqual([...c.pessoas].sort(), [...sala.clientes.keys()].filter(p => p !== id).sort())
-    // O SFU oferece e o cliente responde por /renegotiate, com estéreo na resposta.
+    // SFU offers and the client answers via /renegotiate, with stereo in the answer.
     const reneg = c.pedidos.filter(p => p.op === 'renegociar')
     assert.equal(reneg.length, 1)
     assert.match(reneg[0].sdp.sdp, /stereo=1/)
   }
-  // Ninguém assina a si mesmo nem pede locator do SFU.
+  // Nobody subscribes to themselves or requests an SFU locator.
   for (const c of sala.clientes.values())
     for (const p of c.pedidos) {
       assert.ok(!p.alvos?.some(x => x.dono === c.id))
@@ -250,7 +250,7 @@ test('2 → 4 clientes: cada fonte é publicada uma vez e todos recebem, com o s
   assert.equal(sala.cf.maxEmVoo, 1)
 })
 
-test('publicar, parar e substituir 20 vezes não deixa publicação, assinatura nem track sobrando', async () => {
+test('publishing, stopping and replacing 20 times leaves no publication, subscription or track', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic()
@@ -270,31 +270,31 @@ test('publicar, parar e substituir 20 vezes não deixa publicação, assinatura 
   assert.deepEqual(estado(a).publicadas, ['mic-1'])
   assert.deepEqual(estado(b).assinadas.map(s => s.fonte), ['mic-1'])
   assert.deepEqual(catalogo(sala.est).map(f => f.fonte), ['mic-1'])
-  // Uma conexão só, e nenhum transceiver de câmera vivo dos dois lados.
+  // One connection, and no live camera transceiver on either side.
   assert.equal(a.pcs.length, 1)
   assert.equal(b.pcs.length, 1)
   assert.equal(a.pc().trs.filter(t => !t.stopped).length, 1)
   assert.equal(b.pc().trs.filter(t => !t.stopped).length, 1)
-  // Cada câmera recebida foi encerrada para a sala (sem quadro fantasma).
+  // Each received camera was ended for the room (no ghost frame).
   const cams = b.recebidas.filter(r => r.kind === 'video')
   assert.equal(cams.length, 20)
   assert.ok(cams.every(r => r.track.eventos.includes('ended')))
-  // substituir não renegocia.
+  // substituir does not renegotiate.
   assert.equal(a.pedidos.filter(p => p.op === 'publicar').length, 21)
   assert.equal(a.pc().trs.filter(t => t.sender.trocas === 1).length, 20)
-  // Toda câmera publicada foi fechada no SFU dos dois lados.
+  // Every published camera was closed in SFU on both sides.
   assert.equal(sala.cf.chamadas.filter(c => c.caminho.endsWith('/tracks/close')).length, 40)
   assert.deepEqual(Object.values(sala.est.sessoes).map(s => Object.keys(s.mids).length).sort(), [1, 1])
   assert.equal(sala.cf.maxEmVoo, 1)
 })
 
-test('câmera e tela ao mesmo tempo passam pela fila, sem mutação simultânea na sessão', async () => {
+test('simultaneous camera and screen pass through the queue without concurrent session mutation', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic(); a.entrar(); b.entrar()
   const cam = a.camera(), [video, som] = a.tela()
   a.t.publicar(cam); a.t.publicar(video); a.t.publicar(som)
-  // B liga a câmera no mesmo instante.
+  // B enables the camera at the same time.
   const camB = b.camera()
   b.t.publicar(camB)
   await sala.ocioso()
@@ -305,7 +305,7 @@ test('câmera e tela ao mesmo tempo passam pela fila, sem mutação simultânea 
   assert.equal(new Set(estado(b).assinadas.map(s => s.mid)).size, 4)
 })
 
-test('entrada tardia recebe o que já estava publicado; saída limpa as assinaturas', async () => {
+test('a late joiner receives existing publications; exit cleans subscriptions', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic(); a.tela()
@@ -316,7 +316,7 @@ test('entrada tardia recebe o que já estava publicado; saída limpa as assinatu
   await sala.ocioso()
   assert.equal(d.recebidas.length, 3)
   assert.equal(publicacoes(sala.cf).length, 1)
-  // A sai de vez: quem fica perde a pessoa e as assinaturas dela.
+  // A leaves permanently: remaining peers lose that person and subscriptions.
   sala.clientes.delete('aaaa0001')
   for (const c of sala.clientes.values()) c.t.pessoaSaiu('aaaa0001', { volta: false })
   const est = structuredClone(sala.est)
@@ -332,7 +332,7 @@ test('entrada tardia recebe o que já estava publicado; saída limpa as assinatu
   }
 })
 
-test('queda com volta não desmonta nada; catálogo antigo é ignorado', async () => {
+test('resumable outage tears down nothing; old catalog is ignored', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic(); a.entrar(); b.entrar()
@@ -344,7 +344,7 @@ test('queda com volta não desmonta nada; catálogo antigo é ignorado', async (
   assert.deepEqual(estado(b).assinadas.map(s => s.fonte), ['mic-1'])
 })
 
-test('assinatura de fonte ainda sem pacotes tenta de novo poucas vezes', async () => {
+test('subscription to a source without packets retries a few times', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   sala.cf.vazias.add('aaaa0001_mic-1')
@@ -359,7 +359,7 @@ test('assinatura de fonte ainda sem pacotes tenta de novo poucas vezes', async (
   assert.deepEqual(estado(b).assinadas.map(s => s.fonte), ['mic-1'])
 })
 
-test('falha da API ao publicar desfaz a oferta e a fila segue', async () => {
+test('API failure on publish rolls back the offer and the queue continues', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001')
   a.entrar()
@@ -379,7 +379,7 @@ test('falha da API ao publicar desfaz a oferta e a fila segue', async () => {
   assert.deepEqual(estado(a).publicadas, ['camera-1'])
 })
 
-test('relay forçado vai para a conexão com o SFU; uso sai em bytes por fonte, sem nome', async () => {
+test('forced relay applies to the SFU connection; usage reports bytes per source without names', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001', { relay: true }), b = cliente(sala, 'bbbb0002')
   a.mic(); a.tela()
@@ -388,10 +388,10 @@ test('relay forçado vai para a conexão com o SFU; uso sai em bytes por fonte, 
   assert.equal(a.pc().cfg.iceTransportPolicy, 'relay')
   assert.equal(b.pc().cfg.iceTransportPolicy, 'all')
   assert.equal(a.pc().cfg.bundlePolicy, 'max-bundle')
-  // Uma cópia só, por mais gente que assista.
+  // One copy regardless of viewer count.
   assert.deepEqual(JSON.parse(JSON.stringify(a.t.planejarEnvio({ kbpsTela: 4000, orcamentoKbps: 3000, telas: 2 }))),
     { copias: 1, kbpsPorCopia: 3000, kbpsPorTela: 1500 })
-  // Amostra e relata.
+  // Sample and report.
   a.t.parar(a.fontes.porId('tela-2/video'))
   await sala.ocioso()
   a.t.relatarUso(); b.t.relatarUso()
@@ -403,7 +403,7 @@ test('relay forçado vai para a conexão com o SFU; uso sai em bytes por fonte, 
   for (const e of [...a.eventos, ...b.eventos]) assert.ok(!('nome' in e) && !JSON.stringify(e).includes('segredo'))
 })
 
-test('sair fecha a conexão e avisa a saída de cada pessoa', async () => {
+test('exit closes the connection and announces each person’s departure', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic(); a.entrar(); b.entrar()
@@ -414,7 +414,7 @@ test('sair fecha a conexão e avisa a saída de cada pessoa', async () => {
   assert.deepEqual(estado(b), { sessao: null, versao: 0, publicadas: [], assinadas: [], conexao: null, transceivers: 0 })
 })
 
-test('credencial TURN renovada: só quem chega ao SFU pelo relay refaz a sessão', async () => {
+test('renewed TURN credential: only SFU relay connections rebuild the session', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001', { relay: true }), b = cliente(sala, 'bbbb0002')
   a.mic(); a.entrar(); b.entrar()
@@ -432,7 +432,7 @@ test('credencial TURN renovada: só quem chega ao SFU pelo relay refaz a sessão
   assert.equal(b.pc().cfg.iceServers[0].username, 'u2')
   assert.equal(await a.t.atualizarIce(novo), 1)
   await sala.ocioso()
-  // Sessão nova, a velha encerrada, a fonte publicada de novo, e B continua recebendo.
+  // New session, old one closed, source republished and B still receiving.
   assert.equal(a.pcs.length, 2)
   assert.notEqual(estado(a).sessao, sessaoA)
   assert.ok(a.pedidos.some(p => p.op === 'encerrar' && p.sessao === sessaoA))
@@ -440,7 +440,7 @@ test('credencial TURN renovada: só quem chega ao SFU pelo relay refaz a sessão
   assert.deepEqual(estado(b).assinadas.map(s => s.fonte), ['mic-1'])
 })
 
-test('limites de envio configurados antes de publicar no SFU são aplicados assim que a publicação termina', async () => {
+test('send limits set before publishing to SFU apply as soon as publication completes', async () => {
   const sala = criarSala()
   const a = cliente(sala, 'aaaa0001')
   const mic = a.mic()
