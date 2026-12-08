@@ -88,8 +88,8 @@
   // Microphone is mono voice (ruido.js): reserving 128 kbps stereo without DTX
   // made BitrateAllocator hold ~158 kbps even while muted, leaving 1080p video
   // at 30 kbps during network fluctuations. usedtx=1 saves bandwidth in silence
-  // while keeping comfort packets (Cloudflare SFU collects tracks with no
-  // packets for 30 s). Screen audio remains stereo at 128 kbps.
+  // while keeping comfort packets (Cloudflare SFU garbage-collects tracks with
+  // no packets for 30 s). Screen audio remains stereo at 128 kbps.
   const OPUS_PERFIS = {
     voz: { stereo: '0', 'sprop-stereo': '0', maxaveragebitrate: '48000', useinbandfec: '1', usedtx: '1' },
     estereo: { stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000', useinbandfec: '1' },

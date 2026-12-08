@@ -1,21 +1,20 @@
-// Gateway do Cloudflare Realtime SFU. O navegador nunca fala com a API do SFU:
-// pede uma operação da lista abaixo, o Worker autentica (membro ou convidado) e
-// repassa à Sala, e a Sala confere quem pede, se a pessoa ainda está nela, se a
-// sessão é dela e se o alvo da assinatura está publicado, e só então chama a API
-// com o App Secret. O cliente nunca vê sessionId de outra pessoa nem trackName:
-// pede "a fonte X da pessoa Y", e a Sala resolve no catálogo.
+// Cloudflare Realtime SFU gateway. The browser never calls the SFU API: it
+// requests an operation below, the Worker authenticates the member or guest and
+// forwards it to Sala, which checks the requester, room presence, session
+// ownership and published subscription target before calling the API with the
+// App Secret. Clients never see another person's sessionId or trackName; they
+// request "person Y's source X" and Sala resolves it in the catalog.
 //
 // API: https://developers.cloudflare.com/realtime/sfu/api/
-// Negociação: https://developers.cloudflare.com/realtime/sfu/concepts/negotiation/
-// Receitas: https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/
-// Erros: https://developers.cloudflare.com/realtime/sfu/observability/error-codes/
-// Limites: https://developers.cloudflare.com/realtime/sfu/platform/limits/
+// Negotiation: https://developers.cloudflare.com/realtime/sfu/concepts/negotiation/
+// Recipes: https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/
+// Errors: https://developers.cloudflare.com/realtime/sfu/observability/error-codes/
+// Limits: https://developers.cloudflare.com/realtime/sfu/platform/limits/
 //
-// Fase 1 é ensaio: o SFU só liga nas salas de SFU_SALAS, com SFU_APP_ID e
-// SFU_APP_SECRET configurados. Publicar e assinar passam antes pelo orçamento
-// da conta (orcamento.js): acima de 90% do uso protegido, ou sem medição
-// válida, são negados. Cada assinatura reserva o teto do tipo da fonte até ser
-// fechada.
+// Phase 1 is a trial: SFU starts only in SFU_SALAS rooms with SFU_APP_ID and
+// SFU_APP_SECRET configured. Publish and subscribe first check the account
+// budget (orcamento.js): above 90% protected usage or without valid measurement,
+// they are denied. Each subscription reserves its source-type ceiling until closed.
 
 const API = 'https://rtc.live.cloudflare.com/v1'
 
@@ -24,9 +23,9 @@ export const OPS = ['sessao', 'publicar', 'assinar', 'renegociar', 'fechar', 'en
 export const MAX_PEDIDO = 128 * 1024
 
 const LIMITES = { sessoesPorPessoa: 2, fontesPorPessoa: 8, assinaturasPorSessao: 32, lote: 16, sdp: 96 * 1024 }
-// Uma operação em andamento, ou uma oferta do SFU esperando resposta, segura a
-// sessão. O prazo é conferido na próxima operação, sem timer: um cliente que
-// sumiu no meio não trava a sessão para sempre.
+// An operation in progress or an SFU offer awaiting an answer holds the session.
+// Its deadline is checked on the next operation, without a timer, so a client
+// that disappears cannot hold the session forever.
 const PRAZO_MS = 15_000
 
 export const salasSfu = env => new Set(String(env?.SFU_SALAS || '')
@@ -34,7 +33,7 @@ export const salasSfu = env => new Set(String(env?.SFU_SALAS || '')
 export const sfuConfigurado = env => !!(env?.SFU_APP_ID && env?.SFU_APP_SECRET)
 export const salaEmEnsaio = (env, sala) => sfuConfigurado(env) && salasSfu(env).has(sala)
 
-// ---------- validação do que vem do navegador ----------
+// ---------- browser input validation ----------
 
 const RE_FONTE = /^(?:(mic|camera)-\d{1,6}|(tela-\d{1,6})\/(video|audio))$/
 const RE_ID = /^[0-9a-f]{8}$/
@@ -42,7 +41,7 @@ const RE_MID = /^\d{1,4}$/
 const RE_STREAM = /^[\w{}.-]{1,80}$/
 const RE_SESSAO = /^[\w-]{8,64}$/
 
-// O tipo sai do id, não do que o cliente diz: fontes.js monta os dois juntos.
+// Type comes from the id, not the client's claim: fontes.js constructs both together.
 function lerFonte(id) {
   const m = RE_FONTE.exec(id || '')
   if (!m) return null
@@ -58,25 +57,25 @@ import { lerCorpo } from './corpo.js'
 const resposta = (status, corpo) => ({ status, corpo })
 const erro = (status, motivo, extra) => resposta(status, { erro: motivo, ...extra })
 
-// ---------- estado da sala ----------
+// ---------- room state ----------
 //
-// Um documento só, numa chave do storage do DO: sobrevive à hibernação e é
-// lido e gravado sem chamada externa no meio, então duas operações não se
-// cruzam entre o get e o put.
-//   modo     'sfu' ou 'mesh', decidido por quem abre a chamada.
-//   chamada  id opaco da ocupação contínua da sala.
-//   versao   sobe a cada mudança do catálogo; o cliente descarta versão velha.
+// One document under one DO storage key: it survives hibernation and is read
+// and written without an external call between them, so operations do not
+// interleave between get and put.
+//   modo     'sfu' or 'mesh', chosen by whoever opens the call.
+//   chamada  opaque id for continuous room occupancy.
+//   versao   increments on each catalog change; clients discard old versions.
 //   sessoes  sessionId → { dono, exp, ocupada, pend, mids: { mid → { tipo, fonte, dono } } }
 //   pubs     'dono/fonte' → { dono, fonte, tipo, tela, stream, geracao, sessao, trackName, mid }
 
 export const novoEstado = (modo, chamada) => ({ modo, chamada, versao: 1, sessoes: {}, pubs: {} })
 
-// O que os clientes veem: sem sessionId, trackName nem mid.
+// What clients see: no sessionId, trackName or mid.
 export const catalogo = est => Object.values(est?.pubs || {}).map(p => ({
   dono: p.dono, fonte: p.fonte, tipo: p.tipo, stream: p.stream, geracao: p.geracao, ...(p.tela && { tela: p.tela }),
 }))
 
-// ---------- chamada à API ----------
+// ---------- API call ----------
 
 export async function chamarApi(env, metodo, caminho, corpo) {
   try {
@@ -93,18 +92,18 @@ export async function chamarApi(env, metodo, caminho, corpo) {
   }
 }
 
-// Fecha à força as tracks conhecidas de uma sessão: quem saiu não responde mais.
+// Force-close known session tracks: someone who left no longer responds.
 async function fecharAForca(c, sid, mids, motivo) {
   if (!mids.length) return
   const r = await c.api('PUT', `/sessions/${sid}/tracks/close`, { tracks: mids.map(mid => ({ mid })), force: true })
-  // 410 session_error: a sessão já acabou do lado do SFU (o navegador fechou a
-  // conexão), e as tracks junto. Para limpeza, basta.
+  // 410 session_error: the SFU session already ended (browser closed the
+  // connection), along with its tracks. This is enough for cleanup.
   if (!r.ok && !(r.status === 410 && r.json.errorCode === 'session_error')) c.registrar('sfu_api_erro', { op: 'fechar_forcado', motivo, status: r.status, codigo: r.json.errorCode ?? null })
 }
 
-// ---------- operações ----------
+// ---------- operations ----------
 //
-// c = { autor: { id, exp }, presentes: Set de ids na sala em modo SFU,
+// c = { autor: { id, exp }, presentes: Set of room ids in SFU mode,
 //       carregar(), salvar(est), api(metodo, caminho, corpo), registrar(evento, campos),
 //       difundir(est), agora(), orcamento: { autorizar(pedido), liberar(pedido) } }
 
@@ -116,8 +115,8 @@ export async function operar(c, op, corpo) {
 
   const sid = corpo?.sessao
   if (typeof sid !== 'string' || !RE_SESSAO.test(sid)) return erro(400, 'sessão inválida')
-  // Sessão que não existe e sessão de outra pessoa dão a mesma resposta: quem
-  // pergunta não descobre ids alheios.
+  // Missing sessions and other people's sessions return the same response, so
+  // the requester cannot discover others' ids.
   const s = est.sessoes[sid]
   if (!s || s.dono !== c.autor.id) return erro(403, 'sessão alheia')
   if (op === 'encerrar') return encerrar(c, est, sid)
@@ -132,8 +131,8 @@ export async function operar(c, op, corpo) {
   return fn(c, est, sid, corpo)
 }
 
-// Marca a sessão como ocupada antes da chamada externa e devolve o estado
-// recarregado depois dela. null: a sessão sumiu no meio (a pessoa saiu).
+// Mark the session busy before the external call and return reloaded state
+// afterward. null means the session disappeared in the meantime (person left).
 async function segurar(c, est, sid, op) {
   est.sessoes[sid].ocupada = { op, ate: c.agora() + PRAZO_MS }
   await c.salvar(est)
@@ -163,8 +162,8 @@ async function criarSessao(c, est) {
   const sid = r.json.sessionId
   if (!r.ok || typeof sid !== 'string' || !RE_SESSAO.test(sid)) return erroApi(c, 'sessao', r)
   const depois = await c.carregar()
-  // A chamada acabou ou a pessoa saiu enquanto a API respondia: a sessão nasce
-  // órfã e sem tracks, e o SFU a descarta sozinho.
+  // The call ended or the person left while the API responded: the session is
+  // orphaned with no tracks and the SFU discards it automatically.
   if (depois?.modo !== 'sfu' || depois.chamada !== est.chamada || !c.presentes.has(c.autor.id))
     return erro(410, 'saiu da sala')
   depois.sessoes[sid] = { dono: c.autor.id, exp: c.autor.exp, criada: c.agora(), ocupada: null, pend: null, mids: {} }
@@ -173,7 +172,7 @@ async function criarSessao(c, est) {
   return resposta(200, { sessao: sid })
 }
 
-// Negado pelo orçamento: 503 com o motivo, para o cliente avisar sem insistir.
+// Budget denial: 503 with the reason, so the client can notify without retrying.
 const negadoPorCota = r => erro(503, 'cota', { motivo: r.motivo, uso_protegido_pct: r.uso_protegido_pct ?? null })
 const refAssinatura = (sid, dono, fonte) => `sfu:${sid}:${dono}/${fonte}`
 
@@ -192,14 +191,14 @@ async function publicar(c, est, sid, corpo) {
     if (mids.has(f.mid) || s.mids[f.mid]) return erro(409, 'mid em uso')
     if (est.pubs[`${c.autor.id}/${f.fonte}`] || novas.some(n => n.fonte === f.fonte)) return erro(409, 'fonte já publicada')
     mids.add(f.mid)
-    // O trackName é nosso, não do cliente: dono e fonte, sem nada pessoal.
+    // trackName is ours, not the client's: owner and source, no personal data.
     novas.push({ dono: c.autor.id, fonte: f.fonte, ...lida, stream: f.stream, geracao: f.geracao,
       sessao: sid, mid: f.mid, trackName: `${c.autor.id}_${f.fonte.replace('/', '_')}` })
   }
 
-  // Publicar não gera saída da Cloudflare (entrada é de graça), mas é o que
-  // abre caminho para as assinaturas: acima do limite, nada de fonte nova.
-  // A sessão fica segura antes da consulta, que é uma chamada externa.
+  // Publishing creates no Cloudflare egress (ingress is free), but enables
+  // subscriptions: above the limit, allow no new source. Lock the session
+  // before checking, because the check is an external call.
   await segurar(c, est, sid, 'publicar')
   const cota = await c.orcamento.autorizar({ recurso: 'sfu', op: 'publicar' })
   if (!cota.ok) return desistir(c, sid, negadoPorCota(cota))
@@ -241,8 +240,8 @@ async function assinar(c, est, sid, corpo) {
     if (!RE_ID.test(a?.dono || '') || !lerFonte(a.fonte)) return erro(400, 'alvo inválido')
     if (a.dono === c.autor.id) return erro(400, 'alvo é a própria pessoa')
     const pub = est.pubs[`${a.dono}/${a.fonte}`]
-    // Só o que está no catálogo, de quem está na sala agora. Fonte que não
-    // existe e fonte de quem saiu dão o mesmo 404.
+    // Only catalog entries from people currently in the room. A missing source
+    // and a departed person's source both return the same 404.
     if (!pub || !c.presentes.has(a.dono)) return erro(404, 'fonte não publicada')
     if (assinadas.some(m => m.dono === a.dono && m.fonte === a.fonte) ||
         pedidos.some(p => p.pub === pub)) return erro(409, 'fonte já assinada')
@@ -250,7 +249,7 @@ async function assinar(c, est, sid, corpo) {
   }
 
   await segurar(c, est, sid, 'assinar')
-  // Cada assinatura reserva o teto do tipo dela até ser fechada.
+  // Each subscription reserves its type's ceiling until closed.
   const cota = await c.orcamento.autorizar({ recurso: 'sfu', op: 'assinar', reservas: pedidos.map(({ pub }) =>
     ({ ref: refAssinatura(sid, pub.dono, pub.fonte), tipo: 'sfu', bps: TAXAS[pub.tipo] ?? TAXAS['tela-video'] })) })
   if (!cota.ok) return desistir(c, sid, negadoPorCota(cota))
@@ -283,8 +282,8 @@ async function renegociar(c, est, sid, corpo) {
   const r = await c.api('PUT', `/sessions/${sid}/renegotiate`, { sessionDescription: corpo.sdp })
   const { est: depois, s: s2 } = await soltar(c, sid)
   if (!s2) return erro(410, 'sessão encerrada')
-  // Aceita ou não, a oferta não espera mais: uma resposta repetida falha
-  // depois que a primeira passou, e o cliente refaz a conexão.
+  // Whether accepted or not, the offer is no longer pending: a repeated answer
+  // fails after the first succeeds, and the client rebuilds the connection.
   s2.pend = null
   await c.salvar(depois)
   if (!r.ok) return erroApi(c, 'renegociar', r)
@@ -299,8 +298,8 @@ async function fechar(c, est, sid, corpo) {
     return erro(403, 'mid alheio')
   if (corpo.sdp !== undefined && !sdpValido(corpo.sdp, 'offer')) return erro(400, 'oferta inválida')
 
-  // Primeiro sai do catálogo, depois fecha: quem assina para de pedir a fonte
-  // mesmo que o fechamento falhe.
+  // Remove from the catalog before closing so subscribers stop requesting the
+  // source even if closing fails.
   let mudou = false
   for (const m of mids) {
     const ref = s.mids[m]
@@ -322,7 +321,7 @@ async function fechar(c, est, sid, corpo) {
   const liberadas = []
   const resultado = mids.map(mid => {
     const item = itens.find(t => t.mid === mid)
-    // close_track_error: já não existe. Para limpeza, isso basta.
+    // close_track_error: it no longer exists. This suffices for cleanup.
     const fechado = item && (!item.errorCode || item.errorCode === 'close_track_error')
     if (fechado && s2.mids[mid]?.tipo === 'sub') liberadas.push(refAssinatura(sid, s2.mids[mid].dono, s2.mids[mid].fonte))
     if (fechado) delete s2.mids[mid]
@@ -353,9 +352,9 @@ function tirarSessao(est, sid) {
   return s
 }
 
-// Pessoa saiu de vez (botão Sair, F5, acesso expirado, fantasma): o catálogo
-// perde as fontes dela e as sessões são fechadas à força, porque ela não vai
-// mandar oferta de fechamento. Queda com volta prevista não passa por aqui.
+// Person left permanently (Sair, F5, expired access, ghost): remove their
+// sources from the catalog and force-close sessions because they will not send
+// a closing offer. An outage expecting resumption does not come through here.
 export async function limparPessoa(c, id, motivo) {
   const est = await c.carregar()
   if (est?.modo !== 'sfu') return
@@ -373,7 +372,7 @@ export async function limparPessoa(c, id, motivo) {
   }
 }
 
-// Chamada nova (sala vazia): o que sobrou da anterior é fechado à força.
+// New call (empty room): force-close what remains from the previous one.
 export async function encerrarChamada(c, est) {
   for (const [sid, s] of Object.entries(est?.sessoes || {})) {
     const mids = Object.keys(s.mids)
@@ -383,10 +382,10 @@ export async function encerrarChamada(c, est) {
   }
 }
 
-// ---------- rota no Worker ----------
+// ---------- Worker route ----------
 //
-// O Worker só autentica e repassa; quem decide é a Sala, que sabe quem está
-// nela. identificar() devolve { papel, sub, exp, convite } ou null.
+// The Worker only authenticates and forwards; Sala decides because it knows who
+// is present. identificar() returns { papel, sub, exp, convite } or null.
 export async function rotaSfu(req, env, { sala, mesmaOrigem, identificar, objeto, origem }) {
   if (req.method !== 'POST') return new Response('método inválido', { status: 405 })
   if (!mesmaOrigem) return new Response('origem inválida', { status: 403 })
