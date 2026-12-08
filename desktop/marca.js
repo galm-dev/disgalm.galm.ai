@@ -1,7 +1,7 @@
-// Símbolo GALM (Maré), copiado dos SVGs da identidade visual (02-logo/svg),
-// no espaço de 100 px. Lua cheia; as ondas e as estrelas são recortadas do
-// disco. A versão completa vale a partir de 48 px; abaixo, a simplificada.
-// Mesmo desenho de public/marca/simbolo.svg e simbolo-simplificado.svg.
+// GALM symbol (Maré), copied from the visual identity SVGs (02-logo/svg),
+// in a 100 px space. Full moon; waves and stars are cut out of the disk.
+// Use the full version from 48 px and the simplified version below that.
+// Same artwork as public/marca/simbolo.svg and simbolo-simplificado.svg.
 const completo = {
   raio: 40,
   ondas: [

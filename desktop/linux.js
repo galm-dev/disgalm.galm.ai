@@ -1,8 +1,8 @@
-// No Linux, o menu de aplicativos e a barra de tarefas do KDE tiram o nome e
-// o ícone do .desktop do usuário, não da janela nem de dentro do AppImage.
-// Escritos uma vez à mão, eles ficavam com o ícone antigo (o do Electron) para
-// sempre. O AppImage os reescreve a cada abertura: o caminho do arquivo e o
-// ícone acompanham cada versão, inclusive as trocadas pelo atualizador.
+// On Linux, KDE's application menu and taskbar take the name and icon from the
+// user's .desktop file, not the window or the AppImage. When written once by
+// hand, they kept the old Electron icon indefinitely. The AppImage rewrites
+// them on every launch so the path and icon follow each version, including
+// versions installed by the updater.
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -10,7 +10,7 @@ const path = require('node:path')
 const NOME = 'disgalm'
 const TAMANHOS = [256, 512]
 
-// Exec com espaço ou aspas vai entre aspas, como pede a especificação.
+// Quote Exec arguments containing spaces or quotes, as required by the spec.
 function argumento(s) {
   return /[\s"'\\$`]/.test(s) ? `"${s.replace(/(["\\$`])/g, '\\$1')}"` : s
 }
@@ -26,15 +26,15 @@ function entradaDesktop(appimage) {
     `Icon=${NOME}`,
     'Terminal=false',
     'Categories=Network;',
-    // A janela se apresenta como "Disgalm" (productName): é assim que o KDE
-    // liga a janela a este arquivo.
+    // The window identifies as "Disgalm" (productName), which is how KDE
+    // associates it with this file.
     'StartupWMClass=Disgalm',
     'X-AppImage-Integrate=false',
     '',
   ].join('\n')
 }
 
-// Grava só o que mudou, para não acordar o cache de ícones à toa.
+// Write only changes to avoid needlessly invalidating the icon cache.
 function gravar(arquivo, conteudo) {
   try {
     if (fs.readFileSync(arquivo).equals(Buffer.from(conteudo))) return false
@@ -55,11 +55,11 @@ function integrarLinux({ nativeImage, icone, appimage = process.env.APPIMAGE, en
       const png = imagem.resize({ width: px, height: px, quality: 'best' }).toPNG()
       mudou = gravar(path.join(hicolor, `${px}x${px}`, 'apps', `${NOME}.png`), png) || mudou
     }
-    // O mtime da raiz do tema é o que invalida o cache de ícones.
+    // The theme root's mtime invalidates the icon cache.
     if (mudou) fs.utimesSync(hicolor, new Date(), new Date())
     gravar(path.join(dados, 'applications', `${NOME}.desktop`), entradaDesktop(appimage))
   } catch (e) {
-    console.error('integração com o desktop Linux falhou:', e.message)
+    console.error('Linux desktop integration failed:', e.message)
   }
 }
 
