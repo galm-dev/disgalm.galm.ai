@@ -9,8 +9,7 @@ const { criarRetorno, urlDeLoginValida } = createRequire(import.meta.url)('../de
 const ISSUER = 'https://auth.galm.ai'
 const STATE = 'desktop.51234.abcdefghijklmnopqrstuv'
 
-// Roda o auth.js numa página falsa em `href`. Devolve o que ele fez com a
-// navegação e com a rede.
+// Run auth.js on a fake page at `href`. Return its navigation and network actions.
 function pagina(href, { pendente = null, desktop = null } = {}) {
   const url = new URL(href)
   const feito = { replace: null, assign: null, fetch: [] }
@@ -40,7 +39,7 @@ function pagina(href, { pendente = null, desktop = null } = {}) {
 
 const espera = () => new Promise(r => setTimeout(r, 20))
 
-test('callback no navegador com state do app repassa a query inteira para o loopback', async () => {
+test('browser callback with app state forwards the full query to loopback', async () => {
   const q = `code=c0d3&state=${STATE}&iss=${encodeURIComponent(ISSUER)}`
   const { feito } = pagina(`https://disgalm.galm.ai/auth/callback?${q}`)
   await espera()
@@ -48,13 +47,13 @@ test('callback no navegador com state do app repassa a query inteira para o loop
   assert.equal(feito.fetch.length, 0)          // não troca o code nem tenta refresh
 })
 
-test('erro do auth também volta para o app', async () => {
+test('auth errors also return to the app', async () => {
   const { feito } = pagina(`https://disgalm.galm.ai/auth/callback?error=access_denied&state=${STATE}`)
   await espera()
   assert.match(feito.replace, /^http:\/\/127\.0\.0\.1:51234\/callback\?error=access_denied/)
 })
 
-test('callback com login pendente desta aba segue o fluxo da web', async () => {
+test('callback with a pending login in this tab follows the web flow', async () => {
   const pendente = { verifier: 'v', state: STATE, returnTo: '/' }
   const q = `code=c0d3&state=${STATE}&iss=${encodeURIComponent(ISSUER)}`
   const { feito } = pagina(`https://disgalm.galm.ai/auth/callback?${q}`, { pendente })
@@ -64,7 +63,7 @@ test('callback com login pendente desta aba segue o fluxo da web', async () => {
   assert.equal(JSON.parse(feito.fetch[0][1].body).code_verifier, 'v')
 })
 
-test('state comum ou porta fora da faixa não sai da página', async () => {
+test('ordinary state or an out-of-range port stays on the page', async () => {
   for (const state of ['abcdefghijklmnopqrstuv', 'desktop.80.abcdefghijklmnopqrstuv', 'desktop.70000.abcdefghijklmnopqrstuv']) {
     const { feito } = pagina(`https://disgalm.galm.ai/auth/callback?code=c&state=${state}`)
     await espera()
@@ -72,7 +71,7 @@ test('state comum ou porta fora da faixa não sai da página', async () => {
   }
 })
 
-test('na web, Entrar navega para o authorize como antes', async () => {
+test('on the web, Entrar navigates to authorize as before', async () => {
   const { feito, auth } = pagina('https://disgalm.galm.ai/')
   await auth.login()
   const u = new URL(feito.assign)
@@ -80,7 +79,7 @@ test('na web, Entrar navega para o authorize como antes', async () => {
   assert.doesNotMatch(u.searchParams.get('state'), /^desktop\./)
 })
 
-test('no app, Entrar abre o navegador com o state do loopback e guarda o verificador', async () => {
+test('in the app, Entrar opens the browser with loopback state and keeps the verifier', async () => {
   const abertos = []
   const desktop = { preparar: async () => 51234, abrir: async (url, state) => abertos.push([url, state]) }
   const { feito, store, auth, el } = pagina('https://disgalm.galm.ai/', { desktop })
@@ -94,7 +93,7 @@ test('no app, Entrar abre o navegador com o state do loopback e guarda o verific
   assert.match(el('auth-state').textContent, /navegador/)
 })
 
-test('o app só abre o authorize do auth, com a volta para a própria origem', () => {
+test('the app opens only auth authorize with a redirect to its own origin', () => {
   const ok = `${ISSUER}/authorize?state=${STATE}&redirect_uri=${encodeURIComponent('https://disgalm.galm.ai/auth/callback')}`
   assert.ok(urlDeLoginValida(ok, STATE, 'https://disgalm.galm.ai'))
   assert.ok(!urlDeLoginValida(ok.replace(ISSUER, 'https://evil.example'), STATE, 'https://disgalm.galm.ai'))
@@ -102,7 +101,7 @@ test('o app só abre o authorize do auth, com a volta para a própria origem', (
   assert.ok(!urlDeLoginValida('file:///etc/passwd', STATE, 'https://disgalm.galm.ai'))
 })
 
-test('loopback aceita só o state esperado, uma vez', async () => {
+test('loopback accepts only the expected state, once', async () => {
   const voltas = []
   const r = criarRetorno(q => voltas.push(q.toString()))
   const porta = await r.preparar()
