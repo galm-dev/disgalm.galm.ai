@@ -2,9 +2,9 @@ name = "disgalm"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
 
-# O cliente. Aponta para ../public, que contém SÓ arquivos de cliente: os
-# segredos ficam em ../local, fora daqui. Assets são publicados na web, então
-# um diretório com cert.pem dentro viraria chave privada acessível por URL.
+# Client assets. Points to ../public, which contains ONLY client files: secrets
+# stay in ../local outside this directory. Assets are public, so a directory
+# containing cert.pem would expose a private key by URL.
 [assets]
 directory = "../public"
 binding = "ASSETS"
@@ -13,13 +13,13 @@ binding = "ASSETS"
 name = "SALA"
 class_name = "Sala"
 
-# Orçamento da franquia do Realtime (SFU + TURN), um objeto para a conta toda.
-# Sem ele o /ice não emite TURN da Cloudflare e o SFU não publica nem assina.
+# Realtime allowance budget (SFU + TURN), one object for the entire account.
+# Without it /ice issues no Cloudflare TURN and SFU neither publishes nor subscribes.
 [[durable_objects.bindings]]
 name = "ORCAMENTO"
 class_name = "Orcamento"
 
-# new_sqlite_classes: só o backend SQLite existe no plano gratuito.
+# new_sqlite_classes: only the SQLite backend exists on the free plan.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Sala"]
@@ -28,11 +28,10 @@ new_sqlite_classes = ["Sala"]
 tag = "v2"
 new_sqlite_classes = ["Orcamento"]
 
-# Consumo do TURN para o Better Stack (evento turn_uso). De hora em hora porque
-# a consulta agrupa por datetimeHour e a hora cheia anterior é o período; no
-# minuto 10, para a analytics já ter fechado essa hora. São 24 consultas por
-# dia, longe do limite do GraphQL (300 a cada 5 min), e um cron só dos cinco
-# que o plano gratuito permite.
+# TURN usage for Better Stack (turn_uso event). Hourly because the query groups
+# by datetimeHour and the previous full hour is the period; at minute 10 so
+# analytics has closed that hour. This is 24 queries per day, well below the
+# GraphQL limit (300 per 5 min), and one of five crons allowed on the free plan.
 [triggers]
 crons = ["10 * * * *"]
 
@@ -40,13 +39,13 @@ crons = ["10 * * * *"]
 enabled = true
 
 [vars]
-# Fase 1 do SFU, só ensaio: salas onde o Cloudflare Realtime SFU liga, separadas
-# por vírgula (nome da sala em minúsculas, como na URL). Vazio: todas em malha.
-# Também exige os secrets SFU_APP_ID e SFU_APP_SECRET; ver README.
+# SFU phase 1 trial only: comma-separated rooms where Cloudflare Realtime SFU
+# starts (lowercase room names, as in the URL). Empty: all use mesh. Also
+# requires SFU_APP_ID and SFU_APP_SECRET secrets; see README.
 SFU_SALAS = ""
 
-# TURN entra por secrets, nunca aqui (./secrets.sh publica os de ../local/turn.env).
-# O principal é o TURN da Cloudflare, CF_TURN_KEY_ID e CF_TURN_API_TOKEN: o /ice
-# gera credenciais curtas quando o orçamento libera. TURN_HOST, TURN_PORT,
-# TURN_USER e TURN_PASS são o coturn de casa, opcional. Sem nenhum dos dois, o
-# /ice devolve só um STUN público e o relay não existe.
+# TURN is configured via secrets, never here (./secrets.sh publishes those in
+# ../local/turn.env). Primary is Cloudflare TURN, CF_TURN_KEY_ID and
+# CF_TURN_API_TOKEN: /ice generates short credentials when budget permits.
+# TURN_HOST, TURN_PORT, TURN_USER and TURN_PASS are optional home coturn. Without
+# either, /ice returns only public STUN and no relay exists.
