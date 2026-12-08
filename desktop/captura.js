@@ -9,7 +9,7 @@
 // Rebuild the list every second.
 //
 // Messages from main:
-//   { abrir: id, excluir: [...], pidApp } + MessagePort do PCM
+//   { abrir: id, excluir: [...], pidApp } + PCM MessagePort
 //   { fechar: id }
 // To main: { id, tipo: 'alvo' | 'inicio' | 'erro', valor }
 const nativo = require('./native/build/Release/loopback.node')
