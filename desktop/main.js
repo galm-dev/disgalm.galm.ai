@@ -1,10 +1,10 @@
-// Casca Electron do Disgalm. A UI é a mesma da web; o que o app acrescenta é
-// o áudio do sistema sem o Discord, que o navegador não sabe capturar.
+// Disgalm's Electron shell. The UI is the same as the web; the app adds system
+// audio without Discord, which the browser cannot capture.
 //
-// A janela carrega https://disgalm.galm.ai (login, /ice e /ws são os de
-// produção). Em desenvolvimento os arquivos estáticos saem de ../public deste
-// checkout, para testar a UI do branch sem publicar; instalado, vale a UI
-// publicada (UI_LOCAL abaixo). /_desktop/* sai de ./renderer e só existe no app.
+// The window loads https://disgalm.galm.ai (login, /ice and /ws are production).
+// In development static files come from this checkout's ../public to test the
+// branch UI without publishing; installed builds use the published UI (UI_LOCAL
+// below). /_desktop/* comes from ./renderer and exists only in the app.
 const { app, BrowserWindow, MessageChannelMain, desktopCapturer, ipcMain, nativeImage, net, protocol, session,
   shell, utilityProcess, webContents } = require('electron')
 const fs = require('node:fs')
@@ -17,33 +17,31 @@ const { criarBandeja, lerUltima, gravarUltima, acharUltima } = require('./bandej
 const { criarSaude } = require('./saude.js')
 const { criarAtualizacao } = require('./atualizacao.js')
 
-// Uma instância só: abrir de novo (atalho, o app reaberto por um update) traz
-// a janela existente para a frente, em vez de entrar na sala duas vezes. Sai
-// antes de contar a abertura na saúde da versão.
+// Single instance: reopening (shortcut or updater) brings the existing window
+// forward instead of joining the room twice. Exit before counting the launch
+// toward version health.
 if (!process.argv.some(a => a.startsWith('--teste=')) && !app.requestSingleInstanceLock()) process.exit(0)
 
-// Conta esta abertura antes de tudo: é o que detecta crash loop (saude.js).
+// Count this launch first: this detects crash loops (saude.js).
 const saude = process.argv.some(a => a.startsWith('--teste=')) ? null : criarSaude(app)
 
-// No Wayland, o Chromium marca a janela como sRGB e o KWin a converte para a
-// gama 2.2 da tela: os pretos clareiam (#07080b sai #101113) e a UI fica
-// cinza, diferente da mesma página no navegador. Sem a marcação, a cor passa
-// como está.
+// On Wayland, Chromium marks the window as sRGB and KWin converts it to the
+// display's gamma 2.2: blacks lighten (#07080b becomes #101113) and the UI
+// turns gray compared with the browser. Without the tag, color passes unchanged.
 if (process.platform === 'linux') app.commandLine.appendSwitch('disable-features', 'WaylandWpColorManagerV1')
 
 const ORIGEM = new URL(process.env.DISGALM_URL || 'https://disgalm.galm.ai').origin
-// Argumento livre na linha de comando: uma URL do Disgalm (link de convite,
-// sala) para abrir direto.
+// A free command-line argument may be a Disgalm URL (invitation or room) to open.
 const urlInicial = process.argv.slice(1).find(a => a.startsWith(ORIGEM)) || ORIGEM + '/'
-// Instalado, o app carrega a UI publicada (igual à web); em desenvolvimento,
-// a de ../public deste checkout. DISGALM_UI_LOCAL=1/0 força.
+// Installed builds load the published UI; development uses this checkout's
+// ../public. DISGALM_UI_LOCAL=1/0 overrides the choice.
 const UI_LOCAL = process.env.DISGALM_UI_LOCAL ? process.env.DISGALM_UI_LOCAL !== '0' : !app.isPackaged
 const PUBLIC = path.join(__dirname, '..', 'public')
 const RENDERER = path.join(__dirname, 'renderer')
-// Modo de teste: abre a página de gravação em vez da sala e sai ao terminar.
+// Test mode opens the recording page instead of a room and exits when done.
 const TESTE = process.argv.find(a => a.startsWith('--teste='))?.slice(8)
-// Executáveis a excluir (Discord estável, PTB e Canary). DISGALM_EXCLUIR troca
-// a lista, separada por vírgula; os testes põem um substituto.
+// Executables to exclude (Discord stable, PTB and Canary). DISGALM_EXCLUIR
+// replaces the comma-separated list; tests supply a substitute.
 const EXCLUIR = (process.env.DISGALM_EXCLUIR || 'Discord.exe,DiscordPTB.exe,DiscordCanary.exe')
   .split(',').map(n => n.trim()).filter(Boolean)
 
@@ -57,7 +55,7 @@ if (process.platform === 'win32' || process.platform === 'darwin') {
   }
 } else erroNativo = process.platform === 'linux' ? 'PipeWire indisponível (pw-dump, pactl)' : 'só existe no Windows e no Linux por enquanto'
 
-// ---------- arquivos locais por cima da origem de produção ----------
+// ---------- local files over the production origin ----------
 
 function arquivoLocal(pathname) {
   if (pathname.startsWith('/_desktop/')) {
@@ -65,14 +63,14 @@ function arquivoLocal(pathname) {
     return f.startsWith(RENDERER + path.sep) ? f : null
   }
   if (!UI_LOCAL) return null
-  // O Worker serve o index em / e em /auth/callback.
+  // The Worker serves the index at / and /auth/callback.
   if (pathname === '/' || pathname === '/auth/callback') return path.join(PUBLIC, 'index.html')
   const f = path.join(PUBLIC, path.normalize(decodeURIComponent(pathname)))
   return f.startsWith(PUBLIC + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile() ? f : null
 }
 
 function servirLocal() {
-  // O esquema da origem: https em produção, http no teste local
+  // Origin scheme: https in production, http in local tests
   // (DISGALM_URL=http://localhost:8787).
   protocol.handle(new URL(ORIGEM).protocol.slice(0, -1), async req => {
     const url = new URL(req.url)
@@ -85,9 +83,9 @@ function servirLocal() {
       if (f.endsWith('.wasm')) headers.set('content-type', 'application/wasm')
       return new Response(r.body, { status: r.status, headers })
     }
-    // O handler recebe o pedido sem Origin, e o Worker recusa POST sem ele
-    // (/auth/refresh, /guest/redeem). Só a janela do app carrega a origem,
-    // então quem pede para ela é a própria página.
+    // The handler receives requests without Origin, but the Worker rejects
+    // POST without it (/auth/refresh, /guest/redeem). Only the app window
+    // loads this origin, so the request comes from the page itself.
     if (url.origin === ORIGEM && req.method !== 'GET' && req.method !== 'HEAD') {
       const headers = new Headers(req.headers)
       headers.set('origin', ORIGEM)
@@ -99,8 +97,8 @@ function servirLocal() {
         bypassCustomProtocolHandlers: true,
       })
     }
-    // Cookies (sessão GALM, convite) só para a própria origem: forçar
-    // credenciais em terceiros quebra CORS com '*' (fontes do Google).
+    // Cookies (GALM session, invitation) only for our origin: forcing
+    // credentials on third parties breaks wildcard CORS (Google Fonts).
     const credentials = url.origin === ORIGEM ? 'include' : undefined
     return net.fetch(req, { bypassCustomProtocolHandlers: true, credentials }).catch(e => {
       console.error('falhou', req.method, req.url, e.message)
@@ -109,13 +107,13 @@ function servirLocal() {
   })
 }
 
-// ---------- compartilhamento de tela ----------
+// ---------- screen sharing ----------
 
-// O getDisplayMedia do renderer cai aqui. Com uma tela só, compartilha direto;
-// com mais fontes, pergunta qual. audio: 'loopback' é o sistema inteiro, igual
-// ao Chrome no Windows — o caminho sem o Discord não pede áudio aqui.
-// Fontes com miniatura para o seletor do app (preload.js). A janela do próprio
-// Disgalm fica de fora: compartilhar a si mesmo faz o efeito de túnel.
+// Renderer getDisplayMedia arrives here. One screen is shared directly; with
+// more sources, ask which one. audio: 'loopback' is the whole system, as in
+// Chrome on Windows; the Discord-free path does not request audio here.
+// Sources include thumbnails for the app picker (preload.js). Exclude the
+// Disgalm window itself to avoid a tunnel effect.
 async function fontesComMiniatura(wc) {
   const fontes = await desktopCapturer.getSources({
     types: ['screen', 'window'], thumbnailSize: { width: 480, height: 270 }, fetchWindowIcons: true,
@@ -130,13 +128,13 @@ async function fontesComMiniatura(wc) {
   }))
 }
 
-// O menu da bandeja marca que o próximo getDisplayMedia é dele.
+// The tray menu marks the next getDisplayMedia as its own request.
 let pedidoDaBandeja = false
 let bandeja = null
 let saindo = false
 let atualizacaoAtual = null
 
-// Um pedido de getDisplayMedia por vez espera a escolha no seletor.
+// One getDisplayMedia request at a time waits for a picker selection.
 const escolhas = new Map()
 let proximoPedido = 1
 ipcMain.on('tela-escolhida', (_e, pedido, id) => {
@@ -144,9 +142,9 @@ ipcMain.on('tela-escolhida', (_e, pedido, id) => {
   escolhas.delete(pedido)
 })
 
-// O getDisplayMedia do renderer cai aqui. O app mostra o próprio seletor, com
-// miniaturas que se atualizam, como o do Discord. No Linux com Wayland o
-// portal do sistema já escolheu e só sobra uma fonte: vai direto.
+// Renderer getDisplayMedia arrives here. The app shows its own picker with
+// updating thumbnails, like Discord. On Linux Wayland the system portal has
+// already selected one source, so it is used directly.
 function tratarGetDisplayMedia() {
   session.defaultSession.setDisplayMediaRequestHandler(async (req, responder) => {
     const wc = webContents.fromFrame(req.frame)
@@ -154,12 +152,12 @@ function tratarGetDisplayMedia() {
     try {
       let fontes = await fontesComMiniatura(wc)
       let id = fontes[0]?.id
-      // Pedido vindo do menu da bandeja: a última fonte, sem seletor. Se ela
-      // não existe mais (janela fechada, monitor desligado), mostra o seletor.
+      // Tray request: use the last source without a picker. If it no longer
+      // exists (closed window, disconnected monitor), show the picker.
       const daBandeja = pedidoDaBandeja
       pedidoDaBandeja = false
       const ultima = daBandeja ? acharUltima(fontes, lerUltima()) : null
-      // DISGALM_TELA_AUTO=1 pula a pergunta (testes automatizados).
+      // DISGALM_TELA_AUTO=1 skips the prompt (automated tests).
       if (TESTE || process.env.DISGALM_TELA_AUTO || fontes.length <= 1)
         id = (fontes.find(f => f.tipo === 'tela') || fontes[0])?.id
       else if (ultima) id = ultima.id
@@ -171,7 +169,7 @@ function tratarGetDisplayMedia() {
           wc.once('destroyed', () => r(null))
         })
         wc.send('tela-escolher', { pedido, fontes })
-        // Miniaturas vivas enquanto o seletor está aberto; janelas novas entram.
+        // Live thumbnails while the picker is open; new windows are added.
         relogio = setInterval(async () => {
           try {
             fontes = await fontesComMiniatura(wc)
@@ -183,8 +181,8 @@ function tratarGetDisplayMedia() {
       const fonte = fontes.find(f => f.id === id)
       if (!fonte) return responder({})
       if (fontes.length > 1) gravarUltima(fonte)
-      // O Electron só tem áudio do sistema ('loopback') no Windows. No Linux a
-      // UI cai no monitor do PipeWire (loopback.sh); no Mac a tela vai sem som.
+      // Electron supports system audio ('loopback') only on Windows. On Linux
+      // the UI falls back to the PipeWire monitor (loopback.sh); Mac has no audio.
       const audio = req.audioRequested && process.platform === 'win32' ? { audio: 'loopback' } : {}
       responder({ video: { id: fonte.id, name: fonte.nome }, ...audio })
     } catch (e) {
@@ -196,11 +194,11 @@ function tratarGetDisplayMedia() {
   })
 }
 
-// ---------- áudio do sistema sem o Discord ----------
+// ---------- system audio without Discord ----------
 
-// A captura roda num processo utilitário (captura.js): no principal, os
-// pacotes chegavam ao JS com buracos de até ~100 ms. O PCM vai de lá por um
-// MessagePort direto até o AudioWorklet; o principal só repassa os eventos.
+// Capture runs in a utility process (captura.js): in main, packets reached JS
+// with gaps of up to ~100 ms. PCM goes from there directly to the AudioWorklet
+// over a MessagePort; main only forwards events.
 let utilitario = null
 const capturas = new Map() // id → webContents
 let proximoId = 1
@@ -214,8 +212,8 @@ function processoDeCaptura() {
   if (utilitario) return utilitario
   utilitario = utilityProcess.fork(path.join(__dirname, 'captura.js'), [], { serviceName: 'Disgalm: áudio' })
   utilitario.on('message', m => avisar(m.id, m.tipo, m.valor))
-  // Se o processo cair, as tracks abertas ficam mudas; avisa a página. A
-  // próxima captura sobe um processo novo.
+  // If the process crashes, open tracks go silent; notify the page. The next
+  // capture starts a new process.
   utilitario.on('exit', codigo => {
     utilitario = null
     for (const id of capturas.keys()) avisar(id, 'erro', `processo de captura saiu (${codigo})`)
@@ -240,8 +238,8 @@ function fecharCaptura(id) {
   utilitario?.postMessage({ fechar: id })
 }
 
-// Linux: o mesmo recurso pelo PipeWire (pipewire.js); a track sai de uma
-// entrada de áudio que o app cria, e não de um MessagePort.
+// Linux: the same feature via PipeWire (pipewire.js); the track comes from an
+// audio input created by the app, not a MessagePort.
 const pipewire = process.platform === 'linux' ? require('./pipewire.js') : null
 let pipewireOk = false
 const capturasLinux = new Map()
@@ -255,7 +253,7 @@ ipcMain.on('audio-disponivel', e => {
 app.on('will-quit', () => { for (const c of capturasLinux.values()) c.fecharJa() })
 ipcMain.handle('audio-linux-abrir', async e => {
   if (!pipewireOk) throw new Error(erroNativo)
-  // Uma por vez: a saída virtual tem nome fixo.
+  // One at a time: the virtual output has a fixed name.
   for (const [id, c] of capturasLinux) { capturasLinux.delete(id); await c.fechar() }
   const id = proximoId++
   const wc = e.sender
@@ -271,7 +269,7 @@ ipcMain.handle('audio-abrir', e => {
 })
 ipcMain.on('audio-fechar', (_e, id) => fecharCaptura(id))
 
-// Só no modo de teste: o renderer devolve as gravações e o resumo.
+// Test mode only: the renderer returns recordings and the summary.
 ipcMain.handle('teste-salvar', (_e, nome, dados) => {
   if (!TESTE) throw new Error('fora do modo de teste')
   const destino = path.resolve(TESTE)
@@ -280,9 +278,9 @@ ipcMain.handle('teste-salvar', (_e, nome, dados) => {
   fs.writeFileSync(f, Buffer.from(dados))
   return f
 })
-// Com DISGALM_TESTE_INCLUIR=1, grava em paralelo SÓ a árvore excluída (modo
-// INCLUDE) em incluido.wav: prova que o processo excluído estava tocando
-// mesmo quando o som dele não é um tom conhecido (Discord de verdade).
+// With DISGALM_TESTE_INCLUIR=1, also record ONLY the excluded tree (INCLUDE
+// mode) to incluido.wav: this proves the excluded process was playing even
+// when its sound is not a known tone (real Discord).
 let incluido = null
 if (TESTE && process.env.DISGALM_TESTE_INCLUIR && nativo) {
   app.whenReady().then(() => {
@@ -315,12 +313,12 @@ ipcMain.on('teste-fim', (_e, codigo) => {
   app.exit(codigo || 0)
 })
 
-// ---------- login pelo navegador do sistema ----------
+// ---------- login through the system browser ----------
 
-// Login dentro do app obriga a digitar senha sem o gerenciador do navegador.
-// A página (auth.js) gera o PKCE e guarda o verificador; o app só abre o
-// /authorize no navegador e, quando a query volta pelo loopback, carrega
-// /auth/callback com ela na janela, onde o auth.js termina a troca.
+// Login inside the app requires typing a password without the browser's manager.
+// The page (auth.js) generates PKCE and keeps the verifier; the app only opens
+// /authorize in the browser and loads /auth/callback with the loopback query
+// in the window, where auth.js completes the exchange.
 let janela = null
 const retorno = criarRetorno(query => {
   if (!janela || janela.isDestroyed()) return
@@ -338,16 +336,16 @@ ipcMain.handle('login-abrir', async (_e, href, state) => {
   await shell.openExternal(href)
 })
 
-// ---------- janela ----------
+// ---------- window ----------
 
 app.whenReady().then(async () => {
   if (pipewire) pipewireOk = await pipewire.disponivel()
   integrarLinux({ nativeImage, icone: path.join(__dirname, 'build', 'icon.png') })
   servirLocal()
   tratarGetDisplayMedia()
-  // Microfone, câmera, tela e tela cheia: a UI pede, o app concede. Sem
-  // 'fullscreen' aqui, o requestFullscreen do palco fica pendente para sempre.
-  // Notificações e o resto seguem negados.
+  // Microphone, camera, screen and fullscreen: the UI asks, the app grants.
+  // Without 'fullscreen' here, the stage's requestFullscreen remains pending.
+  // Notifications and other permissions remain denied.
   session.defaultSession.setPermissionRequestHandler((_wc, permissao, ok) =>
     ok(['media', 'display-capture', 'clipboard-sanitized-write', 'fullscreen'].includes(permissao)))
 
@@ -355,14 +353,13 @@ app.whenReady().then(async () => {
     width: 1280,
     height: 800,
     title: 'Disgalm',
-    // Mac e Windows tiram o ícone do pacote; no Linux a janela precisa dele.
+    // Mac and Windows use the package icon; on Linux the window needs it.
     ...(process.platform === 'linux' && { icon: path.join(__dirname, 'build', 'icon.png') }),
     autoHideMenuBar: true,
     backgroundColor: '#07080b',
-    // Sem barra de título do sistema, como o Discord: a faixa de cima da UI
-    // (40 px, .app-top) arrasta a janela. No Mac os semáforos ficam dentro
-    // dela; no Windows e no Linux os botões do sistema são desenhados por cima
-    // do canto direito, nas cores da UI.
+    // No system title bar, like Discord: the UI's top strip (40 px, .app-top)
+    // drags the window. On Mac the traffic lights sit inside it; on Windows and
+    // Linux the system buttons overlay the right corner in the UI's colors.
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
       ? { trafficLightPosition: { x: 14, y: 13 } }
@@ -372,22 +369,22 @@ app.whenReady().then(async () => {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      // O AudioContext do áudio nativo nasce fora de um clique no teste.
+      // Native audio's AudioContext is created outside a click in tests.
       autoplayPolicy: 'no-user-gesture-required',
-      // A chamada continua com a janela fechada na bandeja; sem isto o
-      // Chromium desacelera timers e o worklet da página escondida.
+      // Calls continue with the window closed to the tray; without this Chromium
+      // throttles timers and the hidden page's worklet.
       backgroundThrottling: false,
     },
   })
-  // Fechar esconde: o app segue na sala, com o ícone na bandeja. Sair é pelo
-  // menu da bandeja (ou ⌘Q no Mac).
+  // Closing hides the window: the app stays in the room with a tray icon. Exit
+  // through the tray menu (or ⌘Q on Mac).
   win.on('close', e => {
     if (saindo || TESTE) return
     e.preventDefault()
     win.hide()
   })
-  // Esc também sai da tela cheia da janela (o botão verde no Mac). A do palco
-  // (HTML) é tratada no preload.
+  // Escape also exits window fullscreen (the green button on Mac). Stage
+  // fullscreen (HTML) is handled by preload.
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape' && win.isFullScreen()) {
       e.preventDefault()
@@ -395,8 +392,8 @@ app.whenReady().then(async () => {
     }
   })
 
-  // Saúde da versão: conta só depois da janela carregada; renderer que cai é
-  // recarregado até 3 vezes por minuto (como no t3code) e invalida a contagem.
+  // Version health: count only after the window loads; a crashed renderer is
+  // reloaded up to three times per minute (as in t3code) and resets the count.
   const quedas = []
   win.webContents.on('did-finish-load', () => saude?.janelaCarregada())
   win.webContents.on('render-process-gone', (_e, d) => {
@@ -410,7 +407,7 @@ app.whenReady().then(async () => {
 
   const atualizacao = TESTE ? null : criarAtualizacao({
     saude,
-    // Bandeja e o badge no topo da janela (renderer/atualizacao-ui.js).
+    // Tray and badge at the top of the window (renderer/atualizacao-ui.js).
     aoMudar: estado => {
       bandeja?.redesenhar()
       if (!win.isDestroyed()) win.webContents.send('atualizacao', estado)
@@ -418,11 +415,11 @@ app.whenReady().then(async () => {
     antesDeInstalar: () => { saindo = true },
   })
   atualizacaoAtual = atualizacao
-  // Reaberto pelo instalador depois de um update: traz a janela para a frente
-  // (no Windows ela voltava atrás das outras, e parecia que nada tinha acontecido).
+  // Reopened by the installer after an update: bring the window forward (on
+  // Windows it used to reopen behind others, appearing to do nothing).
   if (atualizacao?.estado.recemAtualizado) win.once('ready-to-show', () => { win.show(); win.focus() })
-  // Versão nova que não abre direito: volta para a última saudável e bloqueia
-  // esta. O app segue aberto enquanto baixa; instala assim que terminar.
+  // If a new version fails to open, roll back to the last healthy one and block
+  // this version. The app stays open during download and installs when it ends.
   if (saude?.crashLoop && atualizacao) {
     saude.bloquear(app.getVersion())
     atualizacao.voltarPara(saude.estado.ultimaSaudavel)
@@ -435,26 +432,26 @@ app.whenReady().then(async () => {
       atualizacao,
       comando: c => {
         if (c === 'tela') pedidoDaBandeja = true
-        // userGesture: o getDisplayMedia exige um gesto do usuário, e o clique
-        // no menu da bandeja não chega à página como gesto.
+        // userGesture: getDisplayMedia requires a user gesture, and the tray
+        // menu click does not reach the page as one.
         win.webContents.executeJavaScript(`globalThis.disgalmComando?.(${JSON.stringify(c)})`, true)
           .catch(e => console.error('bandeja:', e))
       },
     })
   }
-  // Login e links externos: o que é da origem fica na janela; auth.galm.ai
-  // também, porque o login volta para cá por redirect.
+  // Login and external links: our origin stays in the window; auth.galm.ai
+  // does too, because login redirects back here.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.loadURL(TESTE ? `${ORIGEM}/_desktop/teste.html?${process.env.DISGALM_TESTE_QUERY || ''}` : urlInicial)
 })
 
 app.on('before-quit', () => {
-  // Sair pelo menu (ou pelo ⌘Q) antes de a versão ficar saudável não é falha.
+  // Exiting through the menu (or ⌘Q) before the version is healthy is not failure.
   if (!saindo) saude?.saidaLimpa()
   saindo = true
 })
 app.on('window-all-closed', () => app.quit())
-// Mac: clicar no ícone do Dock traz a janela escondida de volta.
+// Mac: clicking the Dock icon brings back the hidden window.
 app.on('activate', () => bandeja?.mostrar())
 ipcMain.on('estado', (_e, novo) => bandeja?.estado(novo))
 app.on('second-instance', () => {
