@@ -1,8 +1,8 @@
-// Logs estruturados. Sempre no console do Worker; com BETTERSTACK_TOKEN e
-// BETTERSTACK_HOST (secrets), também no Better Stack, num POST por lote. O plano
-// gratuito do Workers não tem Logpush, por isso o envio sai daqui mesmo.
-// Regra da Galm: nunca nome, email, token, credencial TURN nem IP cru; id de
-// conexão e sub (UUID) podem ir.
+// Structured logs. Always write to the Worker console; with BETTERSTACK_TOKEN
+// and BETTERSTACK_HOST (secrets), also send one POST per batch to Better Stack.
+// The Workers free plan lacks Logpush, so this module sends the logs itself.
+// Galm rule: never include names, emails, tokens, TURN credentials or raw IPs;
+// connection id and sub (UUID) are allowed.
 export async function enviarLogs(env, linhas) {
   if (!linhas.length) return
   for (const l of linhas) console.log(JSON.stringify(l))

@@ -1,7 +1,7 @@
-// Client público OAuth: code + PKCE. O access token fica só na memória desta
-// aba. O refresh fica num cookie HttpOnly host-only que só o Worker lê, para a
-// sessão sobreviver ao recarregar; nenhum token entra em URL de sala,
-// localStorage ou cookie compartilhado.
+// Public OAuth client: code + PKCE. The access token stays in this tab's
+// memory. The refresh token is in a host-only HttpOnly cookie read only by the
+// Worker, so the session survives reload; no token enters a room URL,
+// localStorage or a shared cookie.
 (() => {
   const issuer = 'https://auth.galm.ai'
   const clientId = 'disgalm'
@@ -20,9 +20,9 @@
   let guestPending = false
   let profile = null
   let noNavegador = false
-  // App desktop: o login abre no navegador do sistema e volta ao app por um
-  // servidor local em 127.0.0.1. O state leva a porta; o verificador PKCE
-  // fica no app, então o code que passa pelo navegador não serve sozinho.
+  // Desktop app: login opens in the system browser and returns to the app via
+  // a local server on 127.0.0.1. State carries the port; the PKCE verifier
+  // stays in the app, so the code passing through the browser cannot work alone.
   const desktopState = /^desktop\.(\d{4,5})\.[A-Za-z0-9_-]{16,}$/
 
   function showStatus() {
@@ -53,8 +53,8 @@
     setTimeout(() => accessToken().catch(() => {}), delay)
   }
 
-  // O auth rotaciona o refresh e derruba a família se um já trocado voltar.
-  // Abas do mesmo navegador dividem o cookie, então uma troca por vez.
+  // Auth rotates refresh tokens and revokes the family if a used one returns.
+  // Tabs in the same browser share the cookie, so exchange only one at a time.
   async function postSession(path, json) {
     const run = async () => {
       const response = await fetch(path, {
@@ -77,8 +77,8 @@
     if (location.pathname !== '/auth/callback') return
     const params = new URLSearchParams(location.search)
     const saved = JSON.parse(sessionStorage.getItem(pendingKey) || 'null')
-    // No navegador do sistema, a volta de um login começado no app: sem login
-    // pendente desta aba, repassa a resposta inteira para o app.
+    // In the system browser, a login started in the app returns here: with no
+    // login pending in this tab, forward the full response to the app.
     const desktop = desktopState.exec(params.get('state') || '')
     if (desktop && saved?.state !== params.get('state')) {
       const porta = Number(desktop[1])
@@ -102,8 +102,8 @@
     }
   }
 
-  // Nome e foto vêm da conta; o access token só carrega o email. Sem /userinfo,
-  // o email ainda dá um nome razoável.
+  // Name and photo come from the account; the access token carries only email.
+  // Without /userinfo, the email still provides a reasonable name.
   function claims() {
     try {
       const part = tokens.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
@@ -148,7 +148,7 @@
     if (!tokens) throw new Error('Entre com GALM para usar o Disgalm.')
     if (!refreshing) refreshing = postSession('/auth/refresh').then(accept).then(() => tokens.access_token)
       .catch(e => {
-        // Falha de rede não derruba a sessão; recusa do auth sim.
+        // Network failure does not end the session; auth rejection does.
         if (e.status === 401 || e.status === 403) {
           tokens = null
           error = 'Sessão expirada. Entre com GALM novamente.'
@@ -160,8 +160,8 @@
     return refreshing
   }
 
-  // Volta da última visita: o cookie do Worker vira um access token novo sem
-  // passar pela tela de login. Sem cookie (401) a tela aparece calada.
+  // Return from a previous visit: exchange the Worker cookie for a new access
+  // token without showing login. Without a cookie (401), silently show login.
   async function restore() {
     if (tokens) return
     try { accept(await postSession('/auth/refresh')) }
@@ -171,7 +171,7 @@
     }
   }
 
-  // Sair revoga a família no auth e apaga o cookie; as outras abas recarregam.
+  // Logout revokes the auth token family and deletes the cookie; other tabs reload.
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('disgalm.auth') : null
   channel?.addEventListener('message', e => { if (e.data === 'logout') location.assign('/') })
 
