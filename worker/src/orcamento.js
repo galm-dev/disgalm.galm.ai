@@ -1,27 +1,25 @@
-// Orçamento da franquia gratuita do Cloudflare Realtime: 1.000 GB de saída por
-// mês, divididos entre SFU e TURN, sem teto de gasto do lado da Cloudflare. A
-// decisão é não pagar nada, então o bloqueio é nosso: em 90% do uso protegido
-// o SFU para de aceitar publicações e assinaturas novas, e em 98% o /ice para
-// de emitir credenciais TURN da Cloudflare.
+// Cloudflare Realtime free-tier budget: 1,000 GB monthly egress shared by SFU
+// and TURN, with no Cloudflare spending cap. The decision is to pay nothing,
+// so our own guard stops new SFU publications and subscriptions at 90% of
+// protected usage, and /ice stops issuing Cloudflare TURN credentials at 98%.
 // https://developers.cloudflare.com/realtime/sfu/platform/pricing/
 //
-// Um objeto por conta (idFromName('conta')), não por sala: a franquia é da
-// conta inteira. Guarda o último retrato do consumo e as reservas do que já
-// foi autorizado e ainda não aparece na medição. Sem timer: a coleta sai do
-// cron horário e, se o retrato venceu, de uma consulta pontual no meio de um
-// pedido, no máximo a cada 5 min.
+// One object per account (idFromName('conta')), not per room: the allowance
+// covers the whole account. It stores the latest usage snapshot and reservations
+// authorized but not yet measured. No timer: collection runs from the hourly
+// cron and, if the snapshot expires, on a request at most once per 5 min.
 //
-// Uso protegido = TURN medido + reservas TURN depois da medição
-//               + SFU (o maior entre o medido e o teto das assinaturas)
-//               + reservas SFU daqui para frente + margem.
-// Retrato ausente, incompleto, de outro mês ou com mais de 75 min nega tudo o
-// que é cobrado. Erro não vale como consumo zero.
+// Protected usage = measured TURN + TURN reservations since measurement
+//                 + SFU (greater of measured usage and subscription ceilings)
+//                 + future SFU reservations + margin.
+// A missing, incomplete, previous-month or over-75-minute-old snapshot denies
+// all billable use. An error does not count as zero usage.
 //
-// Modo sem medição (decisão do Marcus: sem CF_ACCOUNT_ID/CF_ANALYTICS_TOKEN):
-// o TURN da Cloudflare não é bloqueado, como antes do orçamento, e o SFU conta
-// só o que o gateway autorizou (teto das assinaturas × tempo), com o mesmo
-// limite de 90%. Esse total vive nas reservas do storage e zera na virada do
-// mês (UTC). Com os secrets, volta o modo medido, sem mudar código.
+// Unmeasured mode (Marcus's decision: without CF_ACCOUNT_ID/CF_ANALYTICS_TOKEN):
+// Cloudflare TURN is not blocked, as before the budget, and SFU counts only
+// what the gateway authorized (subscription ceilings × time), with the same
+// 90% limit. This total lives in storage reservations and resets each UTC month.
+// Adding the secrets restores measured mode without code changes.
 import { DurableObject } from 'cloudflare:workers'
 import { enviarLogs, linhaWorker } from './logs.js'
 
@@ -29,18 +27,18 @@ export const COTA_BYTES = 1000e9
 export const LIMIARES = { sfu: 0.90, turn: 0.98 }
 export const VALIDADE_MS = 75 * 60_000
 export const MARGEM_BYTES = 10e9
-// Credencial TURN curta: quando vence, a Cloudflare para de cobrar na hora e
-// derruba a alocação logo depois (FAQ do TURN). O cliente renova antes.
+// Short-lived TURN credential: on expiry Cloudflare stops charging immediately
+// and soon drops the allocation (TURN FAQ). The client renews beforehand.
 // https://developers.cloudflare.com/realtime/turn/faq/
 export const TTL_TURN_S = 300
-// Tetos por segundo, em bytes, usados nas reservas. Não são médias: o SFU
-// repassa o que o publicador manda, e o maior preset de tela é 25 Mbps.
+// Per-second byte ceilings used for reservations, not averages: SFU forwards
+// what the publisher sends, and the largest screen preset is 25 Mbps.
 export const TAXAS = { mic: 0.5e6 / 8, 'tela-audio': 0.5e6 / 8, camera: 2.5e6 / 8, 'tela-video': 30e6 / 8 }
-// O que um cliente da malha pode baixar pelo relay numa sala de 4 (três telas
-// no preset Equilíbrio com folga). Calibrar com relay_bytes.
+// What a mesh client can download by relay in a four-person room (three screens
+// on the Equilíbrio preset with headroom). Calibrate with relay_bytes.
 export const TAXA_TURN = 50e6 / 8
-// O tráfego entre o TURN e o SFU não é cobrado duas vezes: credencial emitida
-// para uma chamada em SFU leva esta etiqueta e sai da conta do TURN.
+// TURN-to-SFU traffic is not charged twice: credentials for SFU calls carry
+// this label and are excluded from the TURN total.
 // https://developers.cloudflare.com/realtime/turn/faq/
 export const TAG_SFU = 'disgalm-sfu'
 export const TAG_MALHA = 'disgalm'
@@ -51,8 +49,8 @@ const HORA = 3600_000
 
 export const comMedicao = env => !!(env?.CF_ACCOUNT_ID && env?.CF_ANALYTICS_TOKEN)
 
-// Retrato que o modo sem medição usa: nada medido, válido sempre, e o mês
-// inteiro coberto só pelas reservas.
+// Snapshot for unmeasured mode: nothing measured, always valid, with the
+// entire month covered only by reservations.
 const retratoSemMedicao = agora => ({ mes: mesDe(agora), coletado_em: agora, medido_ate: inicioDoMes(agora),
   completo: true, turn_bytes: 0, turn_bytes_sfu: 0, sfu_bytes: null, sfu_fonte: 'estimativa' })
 
@@ -61,16 +59,15 @@ const inicioDoMes = t => { const d = new Date(t); return Date.UTC(d.getUTCFullYe
 const gb = b => Math.round(b / 1e9 * 1000) / 1000
 const pct = b => Math.round(b / COTA_BYTES * 10000) / 100
 
-// ---------- coleta ----------
+// ---------- collection ----------
 //
-// TURN: dataset callsTurnUsageAdaptiveGroups, documentado em
-// https://developers.cloudflare.com/realtime/turn/analytics/ (agrupado também
-// por customIdentifier, para separar as credenciais do SFU).
-// SFU: dataset callsUsageAdaptiveGroups. Ele existe no schema do GraphQL
-// Analytics (dimensões appId, datetimeHour; soma egressBytes), mas não aparece
-// na documentação da Cloudflare. Por isso a parte do SFU nunca fica abaixo do
-// teto das assinaturas que o gateway autorizou no mês, e se a consulta falhar
-// vale só esse teto.
+// TURN: callsTurnUsageAdaptiveGroups dataset, documented at
+// https://developers.cloudflare.com/realtime/turn/analytics/ (also grouped by
+// customIdentifier to separate SFU credentials).
+// SFU: callsUsageAdaptiveGroups exists in the GraphQL Analytics schema
+// (appId, datetimeHour dimensions; egressBytes sum), but not Cloudflare's
+// documentation. SFU usage therefore never falls below the ceiling of monthly
+// gateway-authorized subscriptions; if the query fails, use that ceiling alone.
 
 const GRAPHQL = 'https://api.cloudflare.com/client/v4/graphql'
 const USO_TURN = `query ($conta: string!, $de: Date!, $ate: Date!) {
@@ -106,8 +103,8 @@ async function consultar(env, query, variables, dataset) {
   return Array.isArray(grupos) ? { grupos } : { erro: `resposta sem ${dataset}` }
 }
 
-// Devolve as linhas de log (turn_uso como antes, e falhas) e o retrato para o
-// orçamento. null sem os secrets de analytics.
+// Return log lines (turn_uso as before, and failures) and the budget snapshot.
+// Return null without analytics secrets.
 export async function coletarUso(env, agora = new Date()) {
   if (!env?.CF_ACCOUNT_ID || !env?.CF_ANALYTICS_TOKEN) return null
   const dia = d => d.toISOString().slice(0, 10)
@@ -115,9 +112,9 @@ export async function coletarUso(env, agora = new Date()) {
   const horaAtual = new Date(agora); horaAtual.setUTCMinutes(0, 0, 0)
   const horaAnterior = new Date(horaAtual - HORA)
   const conta = env.CF_ACCOUNT_ID
-  // Uma consulta traz o mês (UTC) em fatias de uma hora: a soma é o acumulado,
-  // e a fatia da hora cheia anterior é o período. Na virada do mês a hora
-  // anterior é do mês passado: a consulta começa nela.
+  // One query returns the month (UTC) in hourly slices: their sum is cumulative
+  // and the previous full hour is the period. At month rollover the previous
+  // hour belongs to the prior month, so the query starts there.
   const turn = await consultar(env, USO_TURN,
     { conta, de: dia(new Date(Math.min(inicioMes, horaAnterior))), ate: dia(agora) }, 'callsTurnUsageAdaptiveGroups')
   const sfu = await consultar(env, USO_SFU, { conta, de: dia(inicioMes), ate: dia(agora) }, 'callsUsageAdaptiveGroups')
@@ -146,9 +143,8 @@ export async function coletarUso(env, agora = new Date()) {
     snapshot: {
       mes: mesDe(agora),
       coletado_em: +agora,
-      // A hora que acabou de fechar pode ainda não estar inteira na analytics:
-      // a medição só vale até o começo dela. O que vier depois disso continua
-      // contando pelas reservas.
+      // The hour that just closed may not be complete in analytics: measurement
+      // is valid only up to its start. Later usage remains covered by reservations.
       medido_ate: +horaAnterior,
       completo: !!turn.grupos,
       turn_bytes: soma(turnMes.filter(g => !deSfu(g)), 'egressBytes'),
@@ -159,19 +155,19 @@ export async function coletarUso(env, agora = new Date()) {
   }
 }
 
-// ---------- conta ----------
+// ---------- account ----------
 
 function validade(snapshot, agora) {
   if (!snapshot) return 'snapshot_ausente'
   if (!snapshot.completo) return 'snapshot_incompleto'
-  // Virada do mês: o retrato do mês passado não diz nada sobre este.
+  // Month rollover: last month's snapshot says nothing about this month.
   if (snapshot.mes !== mesDe(agora)) return 'snapshot_vencido'
   if (agora - snapshot.coletado_em > VALIDADE_MS) return 'snapshot_vencido'
   return null
 }
 
-// Bytes de uma reserva dentro de [de, ate). Reserva aberta (fim null) é uma
-// assinatura que ainda corre: conta até o horizonte da próxima medição válida.
+// Bytes of a reservation inside [de, ate). An open reservation (fim null) is
+// an active subscription: count it to the next valid measurement horizon.
 const trecho = (r, de, ate) => Math.max(0, Math.min(r.fim ?? Infinity, ate) - Math.max(r.inicio, de)) / 1000 * r.bps
 
 export function avaliar({ snapshot, reservas = [], agora, recurso, novas = [] }) {
@@ -184,7 +180,7 @@ export function avaliar({ snapshot, reservas = [], agora, recurso, novas = [] })
   const soma = (rs, de, ate) => rs.reduce((t, r) => t + trecho(r, de, ate), 0)
 
   const turnBytes = (motivoSnapshot ? 0 : snapshot.turn_bytes) + soma(turn, medidoAte, Infinity)
-  // SFU: o passado pelo maior entre medição e teto autorizado; o futuro pelas reservas.
+  // SFU: past usage is the greater of measurement and authorized ceiling; future uses reservations.
   const sfuPassado = Math.max(motivoSnapshot ? 0 : snapshot.sfu_bytes ?? 0, soma(sfu, inicioMes, agora))
   const sfuBytes = sfuPassado + soma(sfu, agora, horizonte)
   const reservaBytes = soma(novas, inicioMes, horizonte)
@@ -203,8 +199,8 @@ export function avaliar({ snapshot, reservas = [], agora, recurso, novas = [] })
   }
 }
 
-// TURN coberto pela medição sai; SFU fica até o mês acabar, porque é ele que
-// sustenta a estimativa enquanto o dataset do SFU não for documentado.
+// Remove TURN covered by measurement; retain SFU until month end because it
+// supports the estimate while the SFU dataset remains undocumented.
 function podar(reservas, snapshot, agora) {
   const inicioMes = inicioDoMes(agora)
   const medidoAte = validade(snapshot, agora) ? -Infinity : snapshot.medido_ate
@@ -226,13 +222,13 @@ export class Orcamento extends DurableObject {
     return { snapshot: snapshot ?? null, reservas: reservas ?? {} }
   }
 
-  // Pedido = { recurso: 'sfu'|'turn', op, sala, reservas: [{ ref?, tipo, bps, duracao_ms? }] }.
-  // Reserva sem duração fica aberta até liberar().
+  // Request = { recurso: 'sfu'|'turn', op, sala, reservas: [{ ref?, tipo, bps, duracao_ms? }] }.
+  // A reservation without duration remains open until liberar().
   async autorizar(pedido = {}) {
     const agora = Date.now()
     const novas = (pedido.reservas ?? []).map((r, i) => ({
-      // A ref de quem pede vira prefixo: a mesma fonte assinada de novo não
-      // apaga a reserva da vez anterior, que ainda conta no mês.
+      // The requester's ref becomes a prefix: resubscribing to the same source
+      // does not erase the previous reservation, which still counts this month.
       ref: `${String(r.ref ?? pedido.recurso).slice(0, 100)}#${agora.toString(36)}.${i}.${Math.random().toString(36).slice(2, 8)}`,
       tipo: r.tipo === 'turn' ? 'turn' : 'sfu', bps: Math.max(0, Number(r.bps) || 0), inicio: agora,
       fim: Number.isFinite(r.duracao_ms) ? agora + r.duracao_ms : null, sala: pedido.sala ?? null,
@@ -249,8 +245,8 @@ export class Orcamento extends DurableObject {
       await this.#bloqueio(pedido, r, agora)
       return r
     }
-    // Sem chamada externa entre a leitura acima e esta gravação: duas
-    // autorizações não reservam em cima da mesma folga.
+    // No external call between the read above and this write: two authorizations
+    // cannot reserve against the same remaining capacity.
     est = await this.#ler()
     for (const n of novas) est.reservas[n.ref] = n
     await this.ctx.storage.put('reservas', podar(est.reservas, est.snapshot, agora))
@@ -263,7 +259,7 @@ export class Orcamento extends DurableObject {
     const snapshot = retratoSemMedicao(agora)
     const sfu = novas.filter(n => n.tipo === 'sfu')
     await this.#registrarModo('sem_medicao', agora, reservas)
-    // TURN sem bloqueio e sem reserva: sem medição não há com o que comparar.
+    // TURN without blocking or reservations: without measurement there is no baseline.
     if (pedido.recurso === 'turn') return { ok: true, motivo: null, modo: 'sem_medicao', refs: [] }
     const r = { ...avaliar({ snapshot, reservas: Object.values(reservas), agora, recurso: pedido.recurso, novas: sfu }),
       cota_pct: null, medicao_idade_s: null, medicao_completa: false, modo: 'sem_medicao' }
@@ -276,7 +272,7 @@ export class Orcamento extends DurableObject {
     return { ...r, refs: sfu.map(n => n.ref) }
   }
 
-  // Um evento por dia (UTC) no modo sem medição, e um na troca de modo.
+  // One event per UTC day in unmeasured mode, and one on mode changes.
   async #registrarModo(modo, agora, reservas) {
     const dia = new Date(agora).toISOString().slice(0, 10)
     const anterior = await this.ctx.storage.get('modo')
@@ -294,8 +290,8 @@ export class Orcamento extends DurableObject {
     this.#registrar('orcamento_modo', campos)
   }
 
-  // Fecha reservas abertas (assinatura encerrada): pela ref dada em autorizar,
-  // pela devolvida, ou por prefixo.
+  // Close open reservations (subscription ended): by the ref given to
+  // autorizar, the returned ref, or by prefix.
   async liberar({ refs = [], prefixo = null } = {}) {
     const agora = Date.now()
     const est = await this.#ler()
@@ -335,7 +331,7 @@ export class Orcamento extends DurableObject {
       modo: medido ? 'medido' : 'sem_medicao', snapshot: est.snapshot, reservas: Object.keys(est.reservas).length }
   }
 
-  // Coleta fora do cron: primeiro deploy, cron que falhou, virada do mês.
+  // Collect outside cron: first deployment, failed cron, month rollover.
   async #coletarSobDemanda(agora, r) {
     const ultima = await this.ctx.storage.get('coleta_tentativa')
     if (ultima && agora - ultima < COLETA_MIN_MS) return false
@@ -348,7 +344,7 @@ export class Orcamento extends DurableObject {
     return res.snapshot.completo && await this.gravarSnapshot(res.snapshot)
   }
 
-  // Negações iguais em sequência viram uma linha com o número de repetições.
+  // Consecutive identical denials become one line with a repetition count.
   async #bloqueio(pedido, r, agora) {
     const chave = `${pedido.recurso}|${pedido.op ?? ''}|${r.motivo}`
     const anterior = await this.ctx.storage.get('bloqueio')
@@ -365,10 +361,10 @@ export class Orcamento extends DurableObject {
   }
 }
 
-// O objeto da conta, ou null sem o binding (aí tudo o que é cobrado é negado).
+// Account object, or null without the binding (then all billable use is denied).
 export const orcamentoDa = env => env?.ORCAMENTO ? env.ORCAMENTO.get(env.ORCAMENTO.idFromName('conta')) : null
 
-// Consulta segura: binding ausente ou erro na chamada negam, nunca liberam.
+// Safe query: a missing binding or call error denies, never grants.
 export async function autorizarCom(env, pedido) {
   const o = orcamentoDa(env)
   if (!o) return { ok: false, motivo: 'sem_orcamento' }
