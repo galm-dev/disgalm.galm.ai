@@ -46,7 +46,7 @@ const incoming = (extra = {}) => ({
   frameWidth: 1280, frameHeight: 720, ...extra,
 })
 
-test('envio aparece sem receber vídeo e mede bytes entre duas amostras', async () => {
+test('send stats appear without received video and measure bytes between samples', async () => {
   const f = fixture()
   await f.tick([source(), out()])
   assert.match(f.$('env').textContent, /tela 1920x1080.*limitado: banda/)
@@ -54,7 +54,7 @@ test('envio aparece sem receber vídeo e mede bytes entre duas amostras', async 
   assert.match(f.$('env').textContent, /30.0fps · 2000kbps/)
 })
 
-test('tela não herda resolução da câmera nem do último relatório', async () => {
+test('screen does not inherit resolution from the camera or last report', async () => {
   const f = fixture()
   await f.tick([
     source(), out(), incoming(),
@@ -66,7 +66,7 @@ test('tela não herda resolução da câmera nem do último relatório', async (
   assert.match(f.$('palco-stats').textContent, /1280x720/)
 })
 
-test('recebimento funciona sem envio e limpa indicador de envio anterior', async () => {
+test('receive stats work without sending and clear the previous send indicator', async () => {
   const f = fixture()
   await f.tick([source(), out()])
   await f.tick([incoming()])
@@ -74,7 +74,7 @@ test('recebimento funciona sem envio e limpa indicador de envio anterior', async
   assert.match(f.$('palco-stats').textContent, /1280x720/)
 })
 
-test('câmera é medida quando não há tela compartilhada', async () => {
+test('camera is measured when no screen is shared', async () => {
   const f = fixture()
   runInNewContext('telas.length = 0', f.state)
   f.p.telas = new Map()
@@ -83,7 +83,7 @@ test('câmera é medida quando não há tela compartilhada', async () => {
   assert.match(f.$('palco-stats').textContent, /1280x720/)
 })
 
-test('troca de track não mistura contadores e ausência não mantém número antigo', async () => {
+test('track replacement does not mix counters and absence clears old numbers', async () => {
   const f = fixture()
   await f.tick([incoming()])
   await f.tick([incoming({ id: 'new-in', timestamp: 3000, bytesReceived: 900000 })])
@@ -93,7 +93,7 @@ test('troca de track não mistura contadores e ausência não mantém número an
   assert.equal(f.previous.size, 0)
 })
 
-test('mede caminho selecionado e preserva estimativa zero de banda', async () => {
+test('measures selected path and preserves a zero bandwidth estimate', async () => {
   const f = fixture()
   await f.tick([
     source(), out(),
@@ -105,7 +105,7 @@ test('mede caminho selecionado e preserva estimativa zero de banda', async () =>
   assert.match(f.$('env').textContent, /banda estimada 0kbps · relay/)
 })
 
-test('campos ausentes, timestamp repetido e contadores reiniciados não inventam taxas', async () => {
+test('missing fields, repeated timestamps and reset counters do not invent rates', async () => {
   const f = fixture()
   await f.tick([source(), out({ frameWidth: undefined, qualityLimitationReason: undefined })])
   assert.doesNotMatch(f.$('env').textContent, /limitado:/)
@@ -115,7 +115,7 @@ test('campos ausentes, timestamp repetido e contadores reiniciados não inventam
   assert.doesNotMatch(f.$('env').textContent, /NaN|Infinity|-[0-9]/)
 })
 
-test('resultado atrasado de conexão removida não atualiza a tela', async () => {
+test('a late result from a removed connection does not update the screen', async () => {
   const f = fixture()
   runInNewContext('pares.clear()', f.state)
   await f.tick([source(), out()])

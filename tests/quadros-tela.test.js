@@ -25,7 +25,7 @@ async function observar(imagens) {
   return amostra
 }
 
-test('conta transições entre imagens consecutivas e libera cada quadro', async () => {
+test('counts transitions between consecutive images and releases each frame', async () => {
   for (const [sequencia, esperado] of [
     [[0, 1, 2, 3, 0, 1], 5], [[0, 0, 0, 1, 1, 1], 1], [[0, 0, 0], 0], [[0], 0], [[], 0],
   ]) {
@@ -37,7 +37,7 @@ test('conta transições entre imagens consecutivas e libera cada quadro', async
   }
 })
 
-test('falta de acesso à captura fica distinta de imagem estática', async () => {
+test('unavailable capture is distinct from a static image', async () => {
   const ctx = {}
   runInNewContext(lerPublico('quadros-tela.js'), ctx)
   const r = await ctx.observarQuadrosTela({}, 1500)
@@ -45,7 +45,7 @@ test('falta de acesso à captura fica distinta de imagem estática', async () =>
   assert.equal(r.mudancas, undefined)
 })
 
-test('envio mede fila por pacote e apenas a carga concorrente do mesmo transporte', async () => {
+test('send stats measure per-packet queue and only concurrent load on the same transport', async () => {
   const ctx = { setTimeout: f => f(), document: { visibilityState: 'visible' },
     resumoTransporte: () => null, resumoEnvio: () => ({}) }
   runInNewContext(lerPublico('quadros-tela.js'), ctx)
@@ -83,7 +83,7 @@ test('envio mede fila por pacote e apenas a carga concorrente do mesmo transport
   assert.equal(incompleto.filaEnvioMsPorPacote, undefined)
 })
 
-test('intervaloMinMs limita readbacks de GPU mantendo todos os quadros fechados', async () => {
+test('intervaloMinMs limits GPU readbacks while closing every frame', async () => {
   const imagens = [1, 2, 3, 4, 5, 6]
   let pixel, fechados = 0, leituras = 0, relogio = 0
   const tempos = [0, 20, 40, 110, 130, 220]
