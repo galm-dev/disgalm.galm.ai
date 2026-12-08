@@ -1,13 +1,13 @@
-// macOS: áudio do sistema por Core Audio process tap (macOS 14.2+), sem os
-// processos que o JS manda excluir (o próprio Disgalm e o Discord). Ao
-// contrário do WASAPI, o tap aceita uma LISTA de processos excluídos, e a lista
-// pode ser trocada com a captura rodando (kAudioTapPropertyDescription).
+// macOS: system audio via Core Audio process tap (macOS 14.2+), excluding
+// processes specified by JS (Disgalm itself and Discord). Unlike WASAPI, the
+// tap accepts a LIST of exclusions that can change during capture
+// (kAudioTapPropertyDescription).
 //
-// Caminho: CATapDescription (global, estéreo, exceto a lista) → tap → aggregate
-// device privado com o tap → IOProc → float32 estéreo intercalado → JS por uma
-// ThreadSafeFunction, junto com a taxa do tap (o JS reamostra para 48 kHz).
+// Path: CATapDescription (global, stereo, excluding list) → tap → private
+// aggregate device with tap → IOProc → interleaved stereo float32 → JS via
+// ThreadSafeFunction, with the tap rate (JS resamples to 48 kHz).
 //
-// A primeira captura pede a permissão "Áudio do sistema" (Info.plist:
+// First capture requests "Áudio do sistema" permission (Info.plist:
 // NSAudioCaptureUsageDescription).
 #import <Foundation/Foundation.h>
 #import <CoreAudio/CoreAudio.h>
@@ -47,8 +47,8 @@ bool ler(AudioObjectID obj, AudioObjectPropertySelector sel, T& out) {
   return AudioObjectGetPropertyData(obj, &a, 0, nullptr, &n, &out) == noErr;
 }
 
-// [{ pid, objeto, tocando }] dos processos que o Core Audio conhece (os que já
-// abriram áudio). O JS decide quais excluir.
+// [{ pid, objeto, tocando }] for processes Core Audio knows (those that opened
+// audio). JS decides which to exclude.
 Napi::Value ProcessosDeAudio(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   auto lista = Napi::Array::New(env);
@@ -67,7 +67,7 @@ Napi::Value ProcessosDeAudio(const Napi::CallbackInfo& info) {
   return lista;
 }
 
-// [{ pid, ppid, nome }] de todos os processos (sysctl + proc_name).
+// [{ pid, ppid, nome }] for all processes (sysctl + proc_name).
 Napi::Value ListarProcessos(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   auto lista = Napi::Array::New(env);
@@ -219,7 +219,7 @@ class CapturaMac : public Napi::ObjectWrap<CapturaMac> {
     Enviar(new Mensagem{Mensagem::Inicio, {}, 0, b});
   }
 
-  // Troca a lista de processos excluídos sem parar a captura.
+  // Replace the excluded-process list without stopping capture.
   Napi::Value Excluir(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
     if (@available(macOS 14.2, *)) {
