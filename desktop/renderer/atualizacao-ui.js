@@ -1,12 +1,12 @@
-// Badge de atualização no topo da janela, como no T3 Code: aparece quando há
-// versão nova baixando ("Baixando 0.5.1… 40%") ou pronta ("Atualizar e
-// reiniciar"), e some quando está em dia. Clicar no pronto instala e reabre.
-// Só carrega no app (o preload injeta); Shadow DOM isola o estilo.
+// Update badge at the top of the window, as in T3 Code: shown while a new
+// version downloads ("Baixando 0.5.1… 40%") or is ready ("Atualizar e
+// reiniciar"), hidden when current. Clicking a ready update installs and
+// reopens the app. Loaded only in the app by preload; Shadow DOM isolates styles.
 const d = window.disgalmDesktop
 
 const host = document.createElement('div')
 const raiz = host.attachShadow({ mode: 'closed' })
-const direita = d?.plataforma === 'darwin' ? 16 : 150   // Windows/Linux: botões da janela à direita
+const direita = d?.plataforma === 'darwin' ? 16 : 150   // Windows/Linux: window buttons on the right
 raiz.innerHTML = `<style>
   :host { all: initial }
   .badge { position: fixed; top: 7px; right: ${direita}px; z-index: 2147482000; display: none; align-items: center;
@@ -21,7 +21,7 @@ raiz.innerHTML = `<style>
 const badge = raiz.querySelector('.badge')
 const texto = raiz.querySelector('.texto')
 
-// "Atualizado para…" fica alguns segundos depois de reabrir numa versão nova.
+// "Atualizado para…" remains for a few seconds after reopening on a new version.
 let mostrouAtualizado = false
 function desenhar(a) {
   const atualizado = a?.recemAtualizado && !mostrouAtualizado

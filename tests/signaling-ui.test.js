@@ -22,20 +22,20 @@ function fixture(storage = new Map()) {
   return { get, state, execute: code => runInNewContext(code, state) }
 }
 
-test('nome salvo volta disponível em uma nova carga', () => {
+test('a saved name is available after a new load', () => {
   const storage = new Map()
   fixture(storage).execute("salvarNome('Marcus')")
   assert.equal(fixture(storage).execute('nomeSalvo()'), 'Marcus')
 })
 
-test('armazenamento bloqueado não impede a entrada', () => {
+test('blocked storage does not prevent joining', () => {
   const {state,execute} = fixture()
   state.localStorage.getItem = state.localStorage.setItem = () => { throw Error('bloqueado') }
   assert.equal(execute('nomeSalvo()'), '')
   assert.doesNotThrow(() => execute("salvarNome('Marcus')"))
 })
 
-test('fechamento anormal marca desconexão e registra o que o navegador informou', () => {
+test('abnormal closure marks disconnection and records browser details', () => {
   const {get,state} = fixture()
   state.sinalizacaoFechada({code:1006,reason:'',wasClean:false})
   assert.equal(get('connection-alert').hidden, false)
@@ -45,7 +45,7 @@ test('fechamento anormal marca desconexão e registra o que o navegador informou
   assert.match(get('log').textContent, /código=1006; motivo=\(não informado\); fechamento completo=false/)
 })
 
-test('fechamento normal também desconecta; mensagem comum não remove o alerta', () => {
+test('normal closure also disconnects; an ordinary message does not remove the warning', () => {
   const {get,state} = fixture()
   state.sinalizacaoFechada({code:1000,reason:'servidor fechou',wasClean:true})
   get('ui-notice').textContent = 'Link copiado'
@@ -53,7 +53,7 @@ test('fechamento normal também desconecta; mensagem comum não remove o alerta'
   assert.match(get('log').textContent, /código=1000; motivo=servidor fechou/)
 })
 
-test('novo welcome limpa o estado de desconexão', () => {
+test('a new welcome clears disconnection state', () => {
   const {get,state} = fixture()
   state.atualizarSinalizacao(false)
   state.atualizarSinalizacao(true)
@@ -62,7 +62,7 @@ test('novo welcome limpa o estado de desconexão', () => {
   assert.equal(get('my-status').textContent, 'Na sala')
 })
 
-test('perda da sinalização não encerra mídia que ainda possa estar funcionando', () => {
+test('losing signaling does not stop media that may still be working', () => {
   const {get,state} = fixture()
   state.peer = {nome:'Teste',pc:{connectionState:'connected',iceConnectionState:'connected',close(){throw Error('mídia encerrada')}}}
   runInNewContext("pares.set('p', peer); pessoas.set('p', peer)",state)

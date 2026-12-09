@@ -1,5 +1,5 @@
-# Ensaio local do SFU (tests/e2e/sfu.mjs). Os secrets do app vão num .dev.vars
-# ao lado deste arquivo, gerado na hora e apagado ao fim; nunca commitar.
+# Local SFU trial (tests/e2e/sfu.mjs). App secrets go in a .dev.vars beside
+# this file, generated on demand and removed afterward; never commit it.
 name = "disgalm-e2e-sfu"
 main = "sala.js"
 compatibility_date = "2025-06-01"

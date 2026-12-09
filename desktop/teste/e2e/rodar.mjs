@@ -1,15 +1,15 @@
-// Teste ponta a ponta numa sala de verdade, só que local:
-//   wrangler dev (Sala de produção, login trocado por membro fixo)
-//   + app Electron compartilhando a tela (quem transmite)
-//   + Edge pelo CDP, assistindo e gravando o áudio da tela que recebe.
-// Um tom de 1000 Hz toca num processo comum; o Discord, se estiver aberto e
-// tocando, deve sumir no modo "sem o Discord" e aparecer no controle (áudio
-// do sistema inteiro, o mesmo da web).
+// End-to-end test in a real, local room:
+//   wrangler dev (production Sala, login replaced by fixed member)
+//   + Electron app sharing screen (sender)
+//   + Edge via CDP, viewing and recording received screen audio.
+// A 1000 Hz tone plays in an ordinary process; Discord, if open and playing,
+// should disappear in "sem o Discord" mode and appear in the control (full
+// system audio, as on the web).
 //
 //   node teste\e2e\rodar.mjs [--segundos=10] [--soak=0]
 //
-// --soak=N deixa o compartilhamento nativo ligado N minutos e conta engasgos e
-// CPU. Rode na sessão de desktop (precisa de áudio). Saída em
+// --soak=N keeps native sharing active N minutes and counts underruns and CPU.
+// Run in a desktop session (audio required). Output in
 // teste\saida\e2e.
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
@@ -23,7 +23,7 @@ const DESKTOP = resolve(import.meta.dirname, '..', '..')
 const REPO = resolve(DESKTOP, '..')
 const SAIDA = join(DESKTOP, 'teste', 'saida', 'e2e')
 const ORIGEM = 'http://127.0.0.1:8787'
-// Sala nova a cada rodada: quem ficou de uma rodada anterior seria fantasma.
+// New room each round: anyone left from a previous round would be a ghost.
 const SALA = `e2e-${Date.now().toString(36)}`
 const esperar = ms => new Promise(r => setTimeout(r, ms))
 const filhos = []
@@ -41,7 +41,7 @@ async function ate(cond, ms, oque) {
   const fim = Date.now() + ms
   for (;;) {
     try { const v = await cond(); if (v) return v } catch {}
-    if (Date.now() > fim) throw new Error(`tempo esgotado: ${oque}`)
+    if (Date.now() > fim) throw new Error(`timed out: ${oque}`)
     await esperar(500)
   }
 }
@@ -51,7 +51,7 @@ async function ate(cond, ms, oque) {
 async function pagina(porta) {
   const alvos = await (await fetch(`http://127.0.0.1:${porta}/json`)).json()
   const alvo = alvos.find(a => a.type === 'page' && a.url.startsWith(ORIGEM))
-  if (!alvo) throw new Error('página ainda não abriu')
+  if (!alvo) throw new Error('page has not opened yet')
   const ws = new WebSocket(alvo.webSocketDebuggerUrl)
   await new Promise((ok, erro) => { ws.onopen = ok; ws.onerror = erro })
   let n = 0
@@ -66,12 +66,12 @@ async function pagina(porta) {
     ws.send(JSON.stringify({ id, method: 'Runtime.evaluate',
       params: { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true } }))
     const m = await new Promise(r => pendentes.set(id, r))
-    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description || 'erro na página')
+    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description || 'page error')
     return m.result?.result?.value
   }
 }
 
-// ---------- áudio ----------
+// ---------- audio ----------
 
 function wav(pcm16, taxa, canais) {
   const h = Buffer.alloc(44)
@@ -88,13 +88,13 @@ function tom(hz, arquivo) {
   writeFileSync(arquivo, wav(b, taxa, 1))
 }
 
-// Grava, no Edge, o áudio da tela que chega de quem transmite.
+// Record the sender's received screen audio in Edge.
 const GRAVAR = segundos => `(async () => {
   const p = [...pessoas.values()].find(p => p.telas?.size)
-  if (!p) return { erro: 'ninguém compartilhando' }
+  if (!p) return { erro: 'nobody sharing' }
   const ids = idsTelas(p.estado || {})
   const a = [...p.audios.entries()].find(([sid]) => ids.includes(sid))?.[1]
-  if (!a) return { erro: 'tela sem áudio', ids, audios: [...p.audios.keys()] }
+  if (!a) return { erro: 'screen has no audio', ids, audios: [...p.audios.keys()] }
   const ctx = new AudioContext({ sampleRate: 48000 })
   const url = URL.createObjectURL(new Blob(["registerProcessor('g', class extends AudioWorkletProcessor {" +
     " process([e]) { if (e.length) this.port.postMessage(e.map(c => c.slice())); return true } })"],
@@ -147,7 +147,7 @@ function cpuSegundos(pid) {
   return Number(execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).CPU`]).toString().trim())
 }
 
-// ---------- roteiro ----------
+// ---------- procedure ----------
 
 async function principal() {
   mkdirSync(SAIDA, { recursive: true })
@@ -163,48 +163,48 @@ async function principal() {
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } })
   await ate(async () => (await fetch(ORIGEM + '/')).ok, 60000, 'wrangler dev')
 
-  log('tom de 1000 Hz')
+  log('1000 Hz tone')
   iniciar('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
     `(New-Object Media.SoundPlayer '${t1000}').PlayLooping(); Start-Sleep 3600`])
 
-  log('Electron (transmite)')
+  log('Electron (sender)')
   const electron = iniciar(join(DESKTOP, 'node_modules', 'electron', 'dist', 'electron.exe'),
     [DESKTOP, `${ORIGEM}/?sala=${SALA}&nome=Electron`, '--remote-debugging-port=9222'],
     { env: { ...process.env, DISGALM_URL: ORIGEM, DISGALM_UI_LOCAL: '0', DISGALM_TELA_AUTO: '1' } })
 
-  log('Edge (assiste)')
+  log('Edge (viewer)')
   const edgeExe = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(existsSync)
   iniciar(edgeExe, [`--user-data-dir=${join(tmp, 'edge-e2e')}`, '--remote-debugging-port=9223',
     '--no-first-run', '--no-default-browser-check', '--use-fake-ui-for-media-stream',
     '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
-    // O Edge não toca nada nas caixas: senão o loopback do app pegaria o som de
-    // volta (o Disgalm não se exclui quando o Discord está aberto).
+    // Edge must not play through speakers: otherwise app loopback would capture
+    // it again (Disgalm does not exclude itself when Discord is open).
     '--mute-audio', `${ORIGEM}/?sala=${SALA}&nome=Assiste`])
 
-  const app = await ate(() => pagina(9222), 60000, 'página do Electron')
-  const edge = await ate(() => pagina(9223), 60000, 'página do Edge')
+  const app = await ate(() => pagina(9222), 60000, 'Electron page')
+  const edge = await ate(() => pagina(9223), 60000, 'Edge page')
   const conectado = 'typeof pares !== "undefined" && [...pares.values()].some(p => p.pc.connectionState === "connected")'
   await ate(() => app(conectado), 60000, 'Electron conectado')
   await ate(() => edge(conectado), 60000, 'Edge conectado')
-  // O microfone falso do Edge apita; sem ele, a única fonte é a tela.
+  // Edge's fake mic beeps; without it the only source is screen.
   await edge('micStream?.getAudioTracks().forEach(t => t.enabled = false); true')
   resumo.desktop = await app('JSON.stringify(window.disgalmDesktop?.audioSemDiscord)')
-  log('pareados; desktop:', resumo.desktop)
+  log('paired; desktop:', resumo.desktop)
 
   resumo.compartilhaNativo = await app(COMPARTILHAR(true))
-  log('nativo:', JSON.stringify(resumo.compartilhaNativo))
+  log('native:', JSON.stringify(resumo.compartilhaNativo))
   await gravar(edge, 'nativo')
 
   resumo.compartilhaSistema = await app(COMPARTILHAR(false))
-  log('sistema inteiro:', JSON.stringify(resumo.compartilhaSistema))
+  log('full system:', JSON.stringify(resumo.compartilhaSistema))
   await gravar(edge, 'controle')
 
   if (SOAK > 0) {
     await app(COMPARTILHAR(true))
     const cpu0 = cpuSegundos(electron.pid), t0 = Date.now()
     const ocult0 = await edge(`(async () => { const p = [...pares.values()][0]; return [...(await p.pc.getStats()).values()].filter(s => s.type === 'inbound-rtp' && s.kind === 'audio').reduce((n, s) => n + s.concealedSamples, 0) })()`)
-    log(`soak de ${SOAK} min`)
+    log(`soak for ${SOAK} min`)
     await esperar(SOAK * 60000)
     const cpu1 = cpuSegundos(electron.pid)
     const ocult1 = await edge(`(async () => { const p = [...pares.values()][0]; return [...(await p.pc.getStats()).values()].filter(s => s.type === 'inbound-rtp' && s.kind === 'audio').reduce((n, s) => n + s.concealedSamples, 0) })()`)
@@ -222,9 +222,9 @@ async function principal() {
 try {
   await principal()
   writeFileSync(join(SAIDA, 'resumo.json'), JSON.stringify(resumo, null, 2))
-  log('ok; saída em', SAIDA)
+  log('ok; output in', SAIDA)
 } catch (e) {
-  console.error('FALHOU', e.stack || e)
+  console.error('FAILED', e.stack || e)
   writeFileSync(join(SAIDA, 'resumo.json'), JSON.stringify({ ...resumo, erro: String(e.stack || e) }, null, 2))
   process.exitCode = 1
 } finally {

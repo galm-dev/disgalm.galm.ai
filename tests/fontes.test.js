@@ -11,7 +11,7 @@ function registro() {
   return { ctx, r: runInNewContext('disgalmFontes.criarRegistro()', ctx) }
 }
 
-test('fonte tem id lógico, tipo, dono e geração; trocar a track mantém o id', () => {
+test('a source has logical id, type, owner and generation; replacing the track keeps its id', () => {
   const { ctx, r } = registro()
   assert.deepEqual(simples(ctx.disgalmFontes.TIPOS), ['mic', 'camera', 'tela-video', 'tela-audio'])
   const voz = { id: 'voz' }, t1 = { id: 't1' }, t2 = { id: 't2' }
@@ -30,14 +30,14 @@ test('fonte tem id lógico, tipo, dono e geração; trocar a track mantém o id'
   assert.equal(r.porTrack(t2), mic)
   assert.equal(r.porTrack(t1), null)
 
-  // Fechada, a fonte não volta: abrir de novo é outra fonte.
+  // A closed source does not return: reopening creates another source.
   assert.equal(r.fechar(mic), true)
   assert.equal(r.fechar(mic), false)
   assert.equal(r.substituir(mic, t1), null)
   assert.notEqual(r.abrir('mic', t1, voz).id, 'mic-1')
 })
 
-test('vídeo e áudio da mesma tela ficam associados pelo id da tela', () => {
+test('video and audio from the same screen are associated by screen id', () => {
   const { r } = registro()
   const s1 = { id: 's1' }, s2 = { id: 's2' }
   const tela1 = r.novaTela(), tela2 = r.novaTela()
@@ -49,13 +49,13 @@ test('vídeo e áudio da mesma tela ficam associados pelo id da tela', () => {
   assert.equal(a1.tela, tela1)
   assert.equal(r.associada(v1), a1)
   assert.equal(r.associada(a1), v1)
-  assert.equal(r.associada(v2), null)              // tela sem áudio
+  assert.equal(r.associada(v2), null)              // screen without audio
   assert.deepEqual(simples(r.daTela(tela1)), simples({ video: v1, audio: a1 }))
   assert.deepEqual(simples(r.doStream(s1).map(f => f.id)), [v1.id, a1.id])
   assert.equal(r.associada(r.abrir('mic', { id: 'm' }, { id: 'ms' })), null)
 })
 
-test('lista põe voz, telas e câmera nessa ordem; catálogo não leva track nem dono', () => {
+test('list orders voice, screens and camera; catalog carries neither track nor owner', () => {
   const { r } = registro()
   r.definirDono('eu')
   const tela = r.novaTela()
@@ -72,7 +72,7 @@ test('lista põe voz, telas e câmera nessa ordem; catálogo não leva track nem
   ])
 })
 
-test('registro recusa tipo desconhecido, fonte sem track e tela sem id', () => {
+test('registry rejects an unknown type, a source without track and a screen without id', () => {
   const { r } = registro()
   assert.throws(() => r.abrir('tela', { id: 't' }, {}), /tipo de fonte desconhecido: tela/)
   assert.throws(() => r.abrir('mic', null, {}), /fonte mic sem track/)
@@ -82,7 +82,7 @@ test('registro recusa tipo desconhecido, fonte sem track e tela sem id', () => {
   assert.throws(() => r.abrir('tela-video', { id: 'u' }, {}, { tela: 'tela-9' }), /fonte repetida: tela-9\/video/)
 })
 
-// ---------- na página: captura → registro → transporte → anúncio ----------
+// ---------- in the page: capture → registry → transport → announcement ----------
 
 let n = 0
 const faixa = kind => ({ id: `${kind}-${++n}`, kind, stop() { this.parada = true },
@@ -134,7 +134,7 @@ function pagina() {
   return { state, run, anuncios, pc: () => run("pares.get('bbbb0002').pc"), capturar: f => { captura = f } }
 }
 
-test('tela compartilhada vira fontes de vídeo e áudio da mesma tela, anunciadas com os campos antigos', async () => {
+test('a shared screen becomes video and audio sources announced with existing fields', async () => {
   const p = pagina()
   const v = faixa('video'), a = faixa('audio')
   p.capturar(() => new Stream([v, a]))
@@ -155,7 +155,7 @@ test('tela compartilhada vira fontes de vídeo e áudio da mesma tela, anunciada
     [[fv.id, 'tela-video', 1, tela.id, fv.tela], [fa.id, 'tela-audio', 1, tela.id, fv.tela]])
 })
 
-test('recapturar troca as tracks sem mudar o id da fonte e sobe a geração', async () => {
+test('recapture replaces tracks without changing source id and increments generation', async () => {
   const p = pagina()
   const v = faixa('video'), a = faixa('audio')
   p.capturar(() => new Stream([v, a]))
@@ -174,7 +174,7 @@ test('recapturar troca as tracks sem mudar o id da fonte e sobe a geração', as
   assert.deepEqual(p.anuncios().at(-1).fontes.map(f => f.geracao), [2, 2])
 })
 
-test('parar a tela tira as duas fontes do transporte e do anúncio', async () => {
+test('stopping the screen removes both sources from transport and announcement', async () => {
   const p = pagina()
   p.capturar(() => new Stream([faixa('video'), faixa('audio')]))
   await p.run('adicionarTela()')
@@ -190,7 +190,7 @@ test('parar a tela tira as duas fontes do transporte e do anúncio', async () =>
   assert.deepEqual(est.idsTelas, [p.run('telas[0].id')])
 })
 
-// ---------- do lado de quem recebe: track contra anúncio ----------
+// ---------- receiver side: track against announcement ----------
 
 function receptor() {
   const state = {
@@ -204,7 +204,7 @@ function receptor() {
   const run = code => runInNewContext(code, state)
   run("novaPessoa('bbbb0002', 'B')")
   const pessoa = () => run("pessoas.get('bbbb0002')")
-  // stop() é sem volta, como no navegador, e fica contado.
+  // stop() is irreversible, as in the browser, and is counted.
   const nova = () => {
     const t = { ...faixa('video'), readyState: 'live', paradas: 0, ouvintes: [] }
     t.stop = () => { t.paradas++; t.readyState = 'ended' }
@@ -216,20 +216,20 @@ function receptor() {
   return { pessoa, video, anuncio, novaPessoa: () => run("novaPessoa('bbbb0002', 'B')") }
 }
 
-test('câmera que chega antes do anúncio espera por ele, e só some quando sai do anúncio', async () => {
+test('a camera arriving before its announcement waits and disappears only when removed from it', async () => {
   const r = receptor()
   await r.anuncio({ compartilhando: true, idsTelas: ['tela'] })
   r.video('tela')
   assert.deepEqual([...r.pessoa().telas.keys()], ['tela'])
 
-  // alternarCam publica antes de anunciar: a track pode chegar primeiro.
+  // alternarCam publishes before announcing: the track may arrive first.
   const cam = r.video('cam')
   assert.equal(r.pessoa().cam.getVideoTracks().length, 0)
   assert.deepEqual([...r.pessoa().telas.keys()], ['tela'])
   await r.anuncio({ compartilhando: true, idsTelas: ['tela'], idCam: 'cam' })
   assert.deepEqual(r.pessoa().cam.getVideoTracks(), [cam])
 
-  // Parar não encerra a track no receptor: quem manda é o anúncio.
+  // Stopping does not end the receiver's track: the announcement controls it.
   await r.anuncio({ compartilhando: true, idsTelas: ['tela'] })
   assert.equal(r.pessoa().cam.getVideoTracks().length, 0)
   assert.equal(r.pessoa().videos.has('cam'), false)
@@ -238,7 +238,7 @@ test('câmera que chega antes do anúncio espera por ele, e só some quando sai 
   assert.equal(r.pessoa().videos.has('tela'), false)
 })
 
-test('antes do primeiro anúncio todo vídeo aparece como tela; o anúncio separa a câmera', async () => {
+test('before the first announcement all video appears as screen; announcement separates camera', async () => {
   const r = receptor()
   const cam = r.video('cam')
   assert.deepEqual([...r.pessoa().telas.keys()], ['cam'])
@@ -247,56 +247,56 @@ test('antes do primeiro anúncio todo vídeo aparece como tela; o anúncio separ
   assert.equal(r.pessoa().telas.size, 0)
 })
 
-test('vídeo retirado do anúncio é descartado mesmo se a track chega depois; o mesmo stream pode voltar', async () => {
+test('video removed from an announcement is discarded even if its track arrives later; the stream can return', async () => {
   const r = receptor()
-  // Anunciada e retirada antes de a track chegar.
+  // Announced and removed before the track arrives.
   await r.anuncio({ compartilhando: true, idsTelas: ['tarde'] })
   await r.anuncio({ compartilhando: false })
   r.video('tarde')
   assert.equal(r.pessoa().videos.has('tarde'), false)
   assert.equal(r.pessoa().telas.size, 0)
 
-  // Anunciada, recebida, retirada; outra track do mesmo stream chega atrasada.
+  // Announced, received, removed; another track from the same stream arrives late.
   await r.anuncio({ compartilhando: true, idsTelas: ['tela'] })
   r.video('tela')
   await r.anuncio({ compartilhando: false })
   r.video('tela')
   assert.equal(r.pessoa().videos.has('tela'), false)
 
-  // Readmissão: o anúncio atual manda, mesmo com o id no histórico.
+  // Readmission: the current announcement wins, even with the id in history.
   await r.anuncio({ compartilhando: true, idsTelas: ['tela'] })
   const volta = r.video('tela')
   assert.deepEqual(r.pessoa().telas.get('tela').getVideoTracks(), [volta])
 
-  // Vídeo nunca anunciado espera e vira tela quando anunciado.
+  // Video never announced waits and becomes a screen when announced.
   r.video('nova')
   assert.equal(r.pessoa().telas.has('nova'), false)
   await r.anuncio({ compartilhando: true, idsTelas: ['tela', 'nova'] })
   assert.ok(r.pessoa().telas.has('nova'))
 })
 
-test('pessoa nova começa sem o histórico de vídeo da conexão anterior', async () => {
+test('a new person starts without the previous connection’s video history', async () => {
   const r = receptor()
   await r.anuncio({ compartilhando: true, idsTelas: ['tela'] })
   await r.anuncio({ compartilhando: false })
   assert.ok(r.pessoa().videosAnunciados.has('tela'))
   r.novaPessoa()
   assert.equal(r.pessoa().videosAnunciados, undefined)
-  // Sem anúncio da conexão nova ainda vale o anterior, guardado na sala; o
-  // vídeo espera em vez de cair pelo histórico velho.
+  // Without an announcement from the new connection, the prior one saved by
+  // the room still applies; video waits instead of falling through old history.
   r.video('tela')
   assert.equal(r.pessoa().videos.has('tela'), true)
 })
 
-// Mesma conexão, mesmo stream: o navegador pode reentregar o mesmo
-// receiver.track, e a track da readmissão pode chegar antes do anúncio.
+// Same connection, same stream: the browser can redeliver the same
+// receiver.track, and the readmitted track can arrive before the announcement.
 for (const [fonte, anunciar] of [['tela', on => ({ compartilhando: on, idsTelas: on ? ['S'] : [] })],
                                  ['câmera', on => ({ idCam: on ? 'S' : null })]]) {
   const exibida = (r, t) => fonte === 'tela' ? r.pessoa().telas.get('S')?.getVideoTracks()[0] === t
                                              : r.pessoa().cam.getVideoTracks()[0] === t
   const semTile = r => fonte === 'tela' ? r.pessoa().telas.size === 0 : r.pessoa().cam.getVideoTracks().length === 0
 
-  test(`${fonte} readmitida com o mesmo id: track antes do anúncio volta a aparecer, sem stop()`, async () => {
+  test(`${fonte} readmitted with the same id: track before announcement reappears without stop()`, async () => {
     const r = receptor()
     await r.anuncio(anunciar(true))
     const t = r.video('S')
@@ -304,7 +304,7 @@ for (const [fonte, anunciar] of [['tela', on => ({ compartilhando: on, idsTelas:
     await r.anuncio(anunciar(false))
     assert.ok(semTile(r))
     assert.equal(r.pessoa().videos.has('S'), false)
-    // Readmissão: a mesma track chega de novo antes do anúncio.
+    // Readmission: the same track arrives again before the announcement.
     r.video('S', t)
     assert.ok(semTile(r))
     assert.equal(r.pessoa().videos.has('S'), false)
@@ -314,13 +314,13 @@ for (const [fonte, anunciar] of [['tela', on => ({ compartilhando: on, idsTelas:
     assert.equal(t.readyState, 'live')
   })
 
-  test(`${fonte} readmitida com o mesmo id: anúncio antes da track, e a retirada não para a track`, async () => {
+  test(`${fonte} readmitted with the same id: announcement before track, removal does not stop it`, async () => {
     const r = receptor()
     await r.anuncio(anunciar(true))
     const t = r.video('S')
     await r.anuncio(anunciar(false))
     assert.ok(semTile(r))
-    // Sem novo evento de track: o anúncio sozinho promove a guardada.
+    // Without a new track event, the announcement alone promotes the saved track.
     await r.anuncio(anunciar(true))
     assert.ok(exibida(r, t))
     await r.anuncio(anunciar(false))
@@ -331,13 +331,13 @@ for (const [fonte, anunciar] of [['tela', on => ({ compartilhando: on, idsTelas:
   })
 }
 
-test('guardada some quando termina, e quando a mesma track volta com outro stream', async () => {
+test('a saved track disappears when ended and when the same track returns with another stream', async () => {
   const r = receptor()
   await r.anuncio({ compartilhando: true, idsTelas: ['A'] })
   const t = r.video('A')
   await r.anuncio({ compartilhando: false })
   assert.equal(r.pessoa().videos.has('A'), false)
-  // O transceiver reaproveitado entrega a mesma track com o stream de outra tela.
+  // The reused transceiver delivers the same track with another screen's stream.
   await r.anuncio({ compartilhando: true, idsTelas: ['B'] })
   r.video('B', t)
   await r.anuncio({ compartilhando: true, idsTelas: ['A', 'B'] })
@@ -352,19 +352,19 @@ test('guardada some quando termina, e quando a mesma track volta com outro strea
   assert.equal(r.pessoa().telas.has('C'), false)
 })
 
-// Uma associação por track: o transceiver reaproveitado pode trazer a mesma
-// track com outro stream antes do anúncio que retira o anterior.
-test('track que chega com outro stream antes da retirada não deixa o stream antigo como apelido', async () => {
+// One association per track: a reused transceiver can deliver the same track
+// with another stream before the announcement removes the previous one.
+test('a track arriving with another stream before removal does not leave the old stream as an alias', async () => {
   for (const [antigo, ehCam] of [['S1', false], ['C1', true]]) {
     const r = receptor()
     const outra = { compartilhando: true, idsTelas: ['S3'] }
     await r.anuncio(ehCam ? { ...outra, idCam: antigo } : { compartilhando: true, idsTelas: [antigo, 'S3'] })
     const t = r.video(antigo), u = r.video('S3')
-    r.video('S2', t)                                     // antes de o anúncio tirar o antigo
+    r.video('S2', t)                                     // before announcement removes the old one
     assert.deepEqual([...r.pessoa().videos.keys()].sort(), ['S2', 'S3'], antigo)
     await r.anuncio({ compartilhando: true, idsTelas: ['S2', 'S3'] })
     assert.equal(r.pessoa().videosRetirados.has(antigo), false, antigo)
-    // Readmitir o antigo não ressuscita a mesma track em dois lugares.
+    // Readmitting the old stream does not resurrect the same track in two places.
     await r.anuncio(ehCam ? { compartilhando: true, idsTelas: ['S2', 'S3'], idCam: antigo }
                           : { compartilhando: true, idsTelas: [antigo, 'S2', 'S3'] })
     assert.equal(r.pessoa().telas.has(antigo), false, antigo)
@@ -374,7 +374,7 @@ test('track que chega com outro stream antes da retirada não deixa o stream ant
   }
 })
 
-test('a mesma track entregue muitas vezes: um ouvinte de ended e uma associação', async () => {
+test('the same track delivered repeatedly has one ended listener and one association', async () => {
   const r = receptor()
   const t = r.video('S0')
   for (let i = 1; i <= 100; i++) {
@@ -388,7 +388,7 @@ test('a mesma track entregue muitas vezes: um ouvinte de ended e uma associaçã
   assert.equal(r.pessoa().videos.size + r.pessoa().videosRetirados.size, 0)
 })
 
-test('ended tardio da track substituída não apaga a que ocupa o stream agora', async () => {
+test('late ended from a replaced track does not remove the current stream occupant', async () => {
   const r = receptor()
   await r.anuncio({ compartilhando: true, idsTelas: ['X'] })
   const a = r.video('X'), b = r.video('X')

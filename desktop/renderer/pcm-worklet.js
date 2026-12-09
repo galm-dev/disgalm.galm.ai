@@ -1,23 +1,23 @@
-// Fila entre o loopback nativo (pacotes de ~10 ms, relógio do WASAPI) e o
-// AudioContext (blocos de 128 quadros, relógio dele).
+// Queue between native loopback (~10 ms packets, WASAPI clock) and the
+// AudioContext (128-frame blocks, its own clock).
 //
-// Os dois relógios divergem um pouco: com leitura a 1:1, a fila secava ~1 vez
-// por minuto no soak, mesmo com pacotes nunca mais de 64 ms atrasados. Por
-// isso a leitura anda num passo ajustável (até ±0,3%, com interpolação
-// linear) que puxa a fila média de volta ao ALVO. Atrasos de entrega maiores
-// que a folga ainda secam a fila; cada vez que seca, o alvo sobe PASSO, até
-// TETO. Rajada acima de ALVO + FOLGA é descartada de uma vez.
-// Na VM, partindo de 40 ms, a fila ainda secou 3 vezes nos primeiros 5 min e
-// assentou em 100 ms; por isso parte de 80.
+// The clocks drift slightly: with 1:1 reading, the queue ran dry roughly once
+// per minute in the soak test, even though packets were never over 64 ms late.
+// Reading therefore uses an adjustable step (up to ±0.3%, linearly interpolated)
+// to pull the average queue back to ALVO. Delays beyond the slack still empty
+// the queue; each underrun raises the target by PASSO, up to TETO. A burst
+// beyond ALVO + FOLGA is discarded at once. In the VM, starting at 40 ms, the
+// queue ran dry three times in the first 5 min and settled at 100 ms, so start
+// at 80 ms.
 const ALVO_MS = 80
 const PASSO_MS = 20
 const TETO_MS = 160
 const FOLGA_MS = 160
 const AJUSTE_MAX = 0.003
-// Ajuste por erro relativo da fila: com 0,1% de deriva, a fila assenta a 10%
-// abaixo do alvo (com ganho 0,003 assentava a 33%).
+// Adjust for relative queue error: with 0.1% drift the queue settles 10%
+// below target (with gain 0.003 it settled 33% below).
 const GANHO = 0.01
-// Média móvel da fila por bloco de 128 (~0,7 s de constante de tempo).
+// Queue moving average per 128-frame block (~0.7 s time constant).
 const SUAVE = 0.004
 
 class Pcm extends AudioWorkletProcessor {
@@ -69,7 +69,7 @@ class Pcm extends AudioWorkletProcessor {
       const erro = (this.media - this.alvo) / this.alvo
       this.passo = 1 + Math.max(-AJUSTE_MAX, Math.min(AJUSTE_MAX, erro * GANHO))
       for (let i = 0; i < quadros; i++) {
-        // A interpolação lê a amostra atual e a seguinte.
+        // Interpolation reads the current sample and the next one.
         if (this.n < 2) {
           this.tocando = false
           this.engasgos++
@@ -91,7 +91,7 @@ class Pcm extends AudioWorkletProcessor {
         }
       }
     }
-    // Resumo a cada ~10 s, só se houve engasgo.
+    // Summarize roughly every 10 s, only if an underrun occurred.
     if (++this.blocos % Math.round(this.taxa * 10 / quadros) === 0 && this.engasgos) {
       this.port.postMessage({ engasgos: this.engasgos, filaMs: Math.round(this.n * 1000 / this.taxa) })
       this.engasgos = 0

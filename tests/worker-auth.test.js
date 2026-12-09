@@ -20,7 +20,7 @@ async function token(overrides = {}) {
   return `${head}.${body}.${b64(signature)}`
 }
 
-test('TURN e WebSocket exigem token correto e origem da própria página', async () => {
+test('TURN and WebSocket require a valid token and the page origin', async () => {
   const originalFetch = globalThis.fetch
   globalThis.fetch = async () => Response.json({ keys: [jwk] })
   try {
@@ -37,9 +37,9 @@ test('TURN e WebSocket exigem token correto e origem da própria página', async
     assert.equal((await ice({ authorization: `Bearer ${await token({ aud: 'other' })}` })).status, 401)
     assert.equal((await ice({ authorization: `Bearer ${await token({ amr: ['google'] })}` })).status, 401)
     assert.equal((await ice({ authorization: `Bearer ${await token({ exp: now() - 1 })}` })).status, 401)
-    // Adultera um caractere do meio da assinatura. Trocar os dois últimos por
-    // "aa" falhava ~1 vez em 256: em base64url o último caractere carrega só
-    // 2 bits, e às vezes a assinatura "adulterada" era a mesma.
+    // Tamper with a character in the middle of the signature. Replacing the
+    // last two with "aa" failed roughly once in 256: base64url's last character
+    // carries only 2 bits, so the "tampered" signature was sometimes unchanged.
     const i = valid.length - 20
     const adulterado = valid.slice(0, i) + (valid[i] === 'A' ? 'B' : 'A') + valid.slice(i + 1)
     assert.equal((await ice({ authorization: `Bearer ${adulterado}` })).status, 401)
@@ -53,13 +53,13 @@ test('TURN e WebSocket exigem token correto e origem da própria página', async
     assert.equal((await ws('https://disgalm.galm.ai', null)).status, 401)
     assert.equal((await ws('https://disgalm.galm.ai', `disgalm, auth.${valid}`)).status, 200)
     assert.equal(delegated.length, 1)
-    // O exp do próprio token: now() + 600 aqui erra 1 s se o segundo virou no meio.
+    // Use the token's own exp: now() + 600 can be off by 1 s at a second boundary.
     const expValido = JSON.parse(Buffer.from(valid.split('.')[1], 'base64url')).exp
     assert.equal(delegated[0].headers.get('x-disgalm-exp'), String(expValido))
   } finally { globalThis.fetch = originalFetch }
 })
 
-test('convite fica limitado à sala, exige membro GALM para emissão e dá acesso sem login', async () => {
+test('invitations are room-scoped, require a GALM member to issue and allow access without login', async () => {
   const originalFetch = globalThis.fetch
   globalThis.fetch = async () => Response.json({ keys: [jwk] })
   try {
@@ -109,7 +109,7 @@ test('convite fica limitado à sala, exige membro GALM para emissão e dá acess
   } finally { globalThis.fetch = originalFetch }
 })
 
-test('sessão persistente guarda o refresh só em cookie HttpOnly e o logout revoga', async () => {
+test('persistent session keeps refresh only in an HttpOnly cookie and logout revokes it', async () => {
   const originalFetch = globalThis.fetch
   const calls = []
   let refreshes = 0
@@ -163,31 +163,31 @@ test('sessão persistente guarda o refresh só em cookie HttpOnly e o logout rev
   }
 })
 
-test('os consumidores JSON normalizam o media type e preservam as recusas e seus efeitos', async t => {
+test('JSON consumers normalize media type and preserve denials and their effects', async t => {
   const root = 'https://disgalm.galm.ai'
   const originalFetch = globalThis.fetch
   const cases = [
-    { name: 'canônico' },
-    { name: 'parâmetro', mime: 'application/json; charset=utf-8' },
-    { name: 'caixa mista', mime: 'Application/JSON' },
-    { name: 'maiúsculas', mime: 'APPLICATION/JSON' },
-    { name: 'espaço antes do parâmetro', mime: 'application/json ; charset=utf-8' },
-    { name: 'tab e parâmetros', mime: 'Application/Json\t; charset=UTF-8; profile="fixture"' },
+    { name: 'canonical' },
+    { name: 'parameter', mime: 'application/json; charset=utf-8' },
+    { name: 'mixed case', mime: 'Application/JSON' },
+    { name: 'uppercase', mime: 'APPLICATION/JSON' },
+    { name: 'space before parameter', mime: 'application/json ; charset=utf-8' },
+    { name: 'tab and parameters', mime: 'Application/Json\t; charset=UTF-8; profile="fixture"' },
     ...[null, '', 'text/plain', 'application/problem+json', 'application/jsonp',
-      'application/json, text/plain', 'application/ json'].map(mime => ({ name: `tipo recusado ${mime}`, mime, status: 415 })),
-    { name: 'JSON truncado', body: '{', status: 400, guestStatus: 401 },
+      'application/json, text/plain', 'application/ json'].map(mime => ({ name: `rejected type ${mime}`, mime, status: 415 })),
+    { name: 'truncated JSON', body: '{', status: 400, guestStatus: 401 },
     { name: 'JSON null', body: 'null', status: 400, guestStatus: 401 },
-    { name: 'campos ausentes', body: '{}', status: 400, guestStatus: 401 },
-    { name: 'campos de tipo errado', body: '{"code":1,"code_verifier":2,"token":true}', status: 400, guestStatus: 401 },
-    { name: 'origem diferente', origin: 'https://evil.example', status: 403 },
-    { name: 'sem origem', origin: null, status: 403 },
-    { name: 'método diferente', method: 'PUT', status: 405 },
-    { name: 'recusa remota', remoteStatus: 400, status: 401, calls: 1 },
-    { name: 'rate limit remoto', remoteStatus: 429, status: 401, calls: 1 },
-    { name: 'erro remoto', remoteStatus: 500, status: 502, guestStatus: 401, calls: 1 },
-    { name: 'sala diferente', room: 'other', status: 200, guestStatus: 401, calls: 1 },
-    { name: 'sala inválida', room: '', status: 200, guestStatus: 400, calls: 1, guestCalls: 0 },
-    { name: 'sem escopo', scope: '', status: 403, guestStatus: 200, calls: 2, guestCalls: 1 },
+    { name: 'missing fields', body: '{}', status: 400, guestStatus: 401 },
+    { name: 'wrong field types', body: '{"code":1,"code_verifier":2,"token":true}', status: 400, guestStatus: 401 },
+    { name: 'different origin', origin: 'https://evil.example', status: 403 },
+    { name: 'no origin', origin: null, status: 403 },
+    { name: 'different method', method: 'PUT', status: 405 },
+    { name: 'remote rejection', remoteStatus: 400, status: 401, calls: 1 },
+    { name: 'remote rate limit', remoteStatus: 429, status: 401, calls: 1 },
+    { name: 'remote error', remoteStatus: 500, status: 502, guestStatus: 401, calls: 1 },
+    { name: 'different room', room: 'other', status: 200, guestStatus: 401, calls: 1 },
+    { name: 'invalid room', room: '', status: 200, guestStatus: 400, calls: 1, guestCalls: 0 },
+    { name: 'missing scope', scope: '', status: 403, guestStatus: 200, calls: 2, guestCalls: 1 },
   ]
   try {
     for (const path of ['/auth/code', '/guest/redeem']) {
@@ -235,7 +235,7 @@ test('os consumidores JSON normalizam o media type e preservam as recusas e seus
   } finally { globalThis.fetch = originalFetch }
 })
 
-test('telemetria exige membro e origem, limpa o lote e repassa ao Better Stack com a sala e o sub', async () => {
+test('telemetry requires member and origin, cleans the batch and forwards room and sub to Better Stack', async () => {
   const originalFetch = globalThis.fetch
   const enviados = [], pendentes = []
   globalThis.fetch = async (url, init) => {
@@ -283,7 +283,7 @@ test('telemetria exige membro e origem, limpa o lote e repassa ao Better Stack c
 })
 
 
-test('refresh preserva cookie em limitação transitória e mantém contrato do code', async t => {
+test('refresh preserves the cookie during transient rate limiting and maintains the code contract', async t => {
   const originalFetch = globalThis.fetch
   const origin = 'https://disgalm.galm.ai'
   const cookie = '__Host-disgalm_refresh=refresh-sintetico-xxxx'
@@ -295,13 +295,13 @@ test('refresh preserva cookie em limitação transitória e mantém contrato do 
     { name: '503', upstream: 503, refreshStatus: 502, codeStatus: 502 },
     { name: '400', upstream: 400, refreshStatus: 401, codeStatus: 401, clear: true },
     { name: '401', upstream: 401, refreshStatus: 401, codeStatus: 401, clear: true },
-    { name: 'rede', refreshStatus: 502, codeStatus: 502, network: true },
-    { name: 'JSON inválido', upstream: 200, refreshStatus: 502, codeStatus: 502, invalidJson: true },
-    { name: '429 JSON inválido', upstream: 429, refreshStatus: 502, codeStatus: 502, invalidJson: true },
-    { name: 'sucesso', upstream: 200, refreshStatus: 200, codeStatus: 200, body: success },
-    { name: 'sem scope', upstream: 200, refreshStatus: 403, codeStatus: 403,
+    { name: 'network', refreshStatus: 502, codeStatus: 502, network: true },
+    { name: 'invalid JSON', upstream: 200, refreshStatus: 502, codeStatus: 502, invalidJson: true },
+    { name: '429 invalid JSON', upstream: 429, refreshStatus: 502, codeStatus: 502, invalidJson: true },
+    { name: 'success', upstream: 200, refreshStatus: 200, codeStatus: 200, body: success },
+    { name: 'missing scope', upstream: 200, refreshStatus: 403, codeStatus: 403,
       body: { ...success, scope: 'other:use' }, clear: true, revoke: true },
-    { name: 'token inválido', upstream: 200, refreshStatus: 502, codeStatus: 502,
+    { name: 'invalid token', upstream: 200, refreshStatus: 502, codeStatus: 502,
       body: { ...success, refresh_token: 'curto' } },
   ]
   try {

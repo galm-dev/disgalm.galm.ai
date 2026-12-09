@@ -1,9 +1,9 @@
-// Qual processo excluir do loopback. Puro, para testar sem Windows:
-// procs = [{ pid, ppid, nome }], criadoEm(pid) = ms da criação ou null.
-// O loopback exclui a árvore de UM processo. O Discord roda em vários
-// (principal, GPU, renderer, utilitários), todos filhos do Discord.exe
-// principal; então o alvo é a raiz: o Discord.exe cujo pai não é Discord.exe.
-// Um PID reusado conta como "não pai" quando o pai nasceu depois do filho.
+// Which process to exclude from loopback. Pure, for testing without Windows:
+// procs = [{ pid, ppid, nome }], criadoEm(pid) = creation time in ms or null.
+// Loopback excludes ONE process tree. Discord runs several processes (main,
+// GPU, renderer, utilities), all children of the main Discord.exe; the target
+// is therefore the root Discord.exe whose parent is not Discord.exe. A reused
+// PID does not count as a parent when the parent was created after the child.
 function raizesDe(procs, nomes, criadoEm) {
   const nomesMin = new Set(nomes.map(n => n.toLowerCase()))
   const alvo = procs.filter(p => nomesMin.has(p.nome.toLowerCase()))
@@ -13,15 +13,15 @@ function raizesDe(procs, nomes, criadoEm) {
     if (!criado.has(pid)) criado.set(pid, criadoEm(pid))
     return criado.get(pid)
   }
-  // Pai que nasceu depois do filho é outro processo no PID antigo.
+  // A parent created after its child is a different process using an old PID.
   const paiReusado = p => {
     const pai = nasceu(p.ppid), filho = nasceu(p.pid)
     return pai != null && filho != null && pai > filho
   }
   const raizes = alvo.filter(p => !pids.has(p.ppid) || paiReusado(p))
-  // Mais de uma raiz (Discord reiniciando, ou um órfão cujo pai morreu): fica
-  // com a que tem mais descendentes, que é a que toca a voz.
-  // PID reusado pode fechar um ciclo de ppid; cada processo conta uma vez.
+  // With multiple roots (Discord restarting or an orphan), choose the one
+  // with most descendants, which plays voice. Reused PIDs can create a ppid
+  // cycle; count each process once.
   const contar = (pid, vistos = new Set([pid])) => procs.reduce((n, p) => {
     if (p.ppid !== pid || vistos.has(p.pid) || paiReusado(p)) return n
     vistos.add(p.pid)
@@ -31,11 +31,10 @@ function raizesDe(procs, nomes, criadoEm) {
     .sort((a, b) => b.descendentes - a.descendentes)
 }
 
-// Windows só exclui UMA árvore por captura. Para deixar de fora o Disgalm e o
-// Discord juntos, inverte: uma captura INCLUDE por programa que tem sessão de
-// áudio, menos os excluídos. Devolve os PIDs a incluir, sem repetir árvore:
-// se um processo incluído é ancestral de outro, a captura do ancestral já
-// pega o descendente.
+// Windows excludes only ONE tree per capture. To omit both Disgalm and Discord,
+// invert the selection: one INCLUDE capture per program with an audio session,
+// excluding those programs. Return PIDs without repeating trees: capturing an
+// included ancestor already captures its descendants.
 function planejarInclusoes(procs, sessoes, { pidApp, nomes }) {
   const porPid = new Map(procs.map(p => [p.pid, p]))
   const nomesMin = new Set(nomes.map(n => n.toLowerCase()))
@@ -55,10 +54,10 @@ function planejarInclusoes(procs, sessoes, { pidApp, nomes }) {
   return candidatos.filter(pid => !ancestrais(pid).slice(1).some(a => conjunto.has(a))).sort((a, b) => a - b)
 }
 
-// macOS: o tap exclui uma lista de objetos de processo do Core Audio. Fora
-// fica todo processo com áudio que é o próprio app (ou descendente dele, como
-// o serviço de áudio do Chromium) ou que descende de um processo cujo nome
-// casa com `padrao` (Discord, Discord Helper, DiscordPTB…).
+// macOS: the tap excludes a list of Core Audio process objects. Exclude audio
+// processes belonging to the app (or descendants such as Chromium's audio
+// service) or descending from a process whose name matches `padrao` (Discord,
+// Discord Helper, DiscordPTB…).
 function objetosParaExcluir(procs, audio, { pidApp, padrao = /^discord/i }) {
   const porPid = new Map(procs.map(p => [p.pid, p]))
   const fora = pid => {

@@ -282,8 +282,8 @@
   <script src="/transporte-cloudflare.js"></script>
   <script>
     const $ = id => document.getElementById(id)
-    // Cada linha leva a hora: sem ela, o relatório não diz se a queda veio antes
-    // ou depois da troca de caminho. O buffer vai inteiro para o relatório.
+    // Each line has a timestamp: otherwise the report cannot show whether the
+    // outage preceded or followed a path change. The whole buffer goes to the report.
     const eventos = []
     const log = (...a) => {
       const linha = `${new Date().toISOString().slice(11, 23)} ${a.join(' ')}`
@@ -293,10 +293,10 @@
       $('log').scrollTop = 1e9
     }
 
-    // ---------- telemetria remota ----------
-    // O log acima só existe na aba de quem está com o problema. Estes eventos vão
-    // ao Worker (/telemetria), que repassa ao Better Stack. Sem nome, email, IP,
-    // SDP nem credencial: pares aparecem pelo id de conexão da sala.
+    // ---------- remote telemetry ----------
+    // The log above exists only in the affected tab. These events go to the
+    // Worker (/telemetria), which forwards to Better Stack. No name, email, IP,
+    // SDP or credential: peers appear by room connection id.
     const NAVEGADOR = (() => {
       const nav = globalThis.navigator, ua = nav?.userAgent || ''
       const nome = nav?.brave ? 'Brave' : /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera'
@@ -314,7 +314,7 @@
       if (filaTelemetria.length > 300) filaTelemetria.splice(0, filaTelemetria.length - 300)
       if (filaTelemetria.length >= 50) enviarTelemetria()
     }
-    // saindo: a página está fechando e não dá tempo de renovar o token.
+    // saindo: the page is closing and there is no time to renew the token.
     async function enviarTelemetria(saindo) {
       if (!filaTelemetria.length || !sala || typeof fetch !== 'function') return
       const cod = sala.cod
@@ -348,21 +348,20 @@
       enviarTelemetria(true)
     })
 
-    // Presets de qualidade da própria tela. O bitrate ANDA JUNTO com resolução e
-    // fps de propósito: 4K60 num teto de 2,5 Mbps fica pior que 1080p30, porque o
-    // encoder gasta os bits espalhando-os por 4x mais pixels e 2x mais quadros.
-    // 'detail' preserva resolução sacrificando quadros (ler código); 'motion' faz
-    // o contrário (jogo) — foi o 'detail' que deixou tela de jogo parecendo travada.
-    // O que cai primeiro sob falta de banda NÃO vem da dica: aplicarQualidade fixa
-    // degradationPreference na tela, porque 'motion' sozinho manda o Chrome manter
-    // os quadros e encolher a imagem até 320x180.
+    // Screen quality presets. Bitrate deliberately GOES WITH resolution and fps:
+    // 4K60 at a 2.5 Mbps ceiling looks worse than 1080p30 because the encoder
+    // spreads bits across 4x the pixels and 2x the frames. 'detail' preserves
+    // resolution at the expense of frames (reading code); 'motion' does the
+    // opposite (games). 'detail' made game sharing appear frozen. What falls
+    // first under bandwidth pressure does NOT follow the hint: aplicarQualidade
+    // sets screen degradationPreference because 'motion' alone makes Chrome
+    // keep frames and shrink the image to 320x180.
     //
-    // Cada preset tem duas partes: o que a captura pede (resolução, fps, dica)
-    // e o teto de envio de uma cópia da tela. Como esse teto se divide entre
-    // cópias e telas é conta do transporte (planejarEnvio).
-    // Teto automático generoso por resolução e fps: o controle de congestionamento
-    // do WebRTC (GCC) já adapta o bitrate em tempo real por espectador; o teto só
-    // impede sondas exageradas sem estrangular redes boas.
+    // Each preset has capture requirements (resolution, fps, hint) and a send
+    // ceiling for one screen copy. Transport divides that ceiling among copies
+    // and screens (planejarEnvio). A generous automatic ceiling per resolution
+    // and fps lets WebRTC congestion control (GCC) adapt bitrate in real time
+    // per viewer, preventing excessive probes without throttling good networks.
     function bitrateAutomatico(w, h, fps) {
       const pixels = w * h
       const base = pixels >= 3840 * 2160 ? 22000 : pixels >= 2560 * 1440 ? 14000 : pixels >= 1920 * 1080 ? 8000 : 5000
@@ -387,7 +386,7 @@
     const ordemCodecs = () => CODECS_OPCOES[$('codec')?.value] ?? CODECS_OPCOES.auto
     const copiarPreset = p => ({ captura: { ...p.captura }, envio: { ...p.envio } })
     let qualidade = copiarPreset(PRESETS.equil)
-    // Rosto se move: quadros valem mais que nitidez, e não precisa do bitrate de tela.
+    // Faces move: frames matter more than sharpness and do not need screen bitrate.
     const CAMERA = { captura: { w: 1280, h: 720, fps: 30, hint: 'motion' }, envio: { kbps: 800 } }
     const AUDIO_ENVIO = {
       mic: { audio: true, maxBitrate: 48_000, networkPriority: 'high' },
@@ -395,20 +394,20 @@
     }
 
     let ws, meuId, ice, micStream, camStream
-    // Cada tela é um MediaStream próprio, na ordem em que foi aberta. Só uma leva
-    // o áudio do sistema: em mais de uma ele tocaria em dobro.
+    // Each screen is its own MediaStream in opening order. Only one carries
+    // system audio; otherwise it would play twice.
     const telas = []
-    // mic = captura com o filtro de ruído (ruido.js); micStream é o que vai aos pares.
+    // mic = capture with noise filter (ruido.js); micStream goes to peers.
     let mic = null
     let foco = null, surdo = false
-    // conta = nome vindo do GALM; nome = o que aparece na sala (apelido ou conta).
+    // conta = name from GALM; nome = room display name (nickname or account).
     const perfil = { nome: '', foto: null, conta: '', email: '' }
 
-    // Sem mic é o mesmo que mudo do ponto de vista de quem olha o tile.
+    // No mic is equivalent to muted from a tile viewer's perspective.
     const estouMudo = () => !micStream || !micStream.getAudioTracks()[0]?.enabled
 
-    // O que esta aba publica, como fontes lógicas (fontes.js). micStream,
-    // camStream e telas continuam sendo a captura; o transporte só vê fontes.
+    // What this tab publishes as logical sources (fontes.js). micStream,
+    // camStream and telas remain capture; the transport sees only sources.
     const fontes = disgalmFontes.criarRegistro()
     let fonteMic = null
 
@@ -425,13 +424,13 @@
       for (const f of fontes.lista()) cicloTela(f, 'fim', motivo)
     }
 
-    // Quem está na sala, como a interface mostra: nome, foto, estado anunciado e
-    // a mídia recebida. Não guarda conexão: isso é do transporte.
+    // Room occupants as shown by the interface: name, photo, announced state
+    // and received media. Connections belong to the transport, not this map.
     const pessoas = new Map()
     const nomeDe = id => pessoas.get(id)?.nome ?? nomes.get(id)
 
-    // Ganchos da sala, os mesmos para a malha e para o SFU. O welcome diz qual
-    // transporte vale na sala; fora das salas de ensaio do SFU, sempre a malha.
+    // Room hooks shared by mesh and SFU. Welcome selects the transport; outside
+    // SFU trial rooms, always use mesh.
     const ganchos = {
       meuId: () => meuId,
       nome: nomeDe,
@@ -445,7 +444,7 @@
       telemetria: (evento, campos) => telemetria(evento, campos),
       pessoaConectando: (id, nome) => novaPessoa(id, nome),
       pessoaDesconectando: (id, p) => {
-        // Quem sai leva as amostras junto; o relatório ainda precisa delas.
+        // Departing peers take samples with them; the report still needs them.
         saidos.push({ ...estadoPar([id, p]), saiuEm: new Date().toISOString() })
         if (saidos.length > 8) saidos.shift()
         informarRelay(id, p)
@@ -459,35 +458,35 @@
       aviso: codigo => avisar(codigo),
     }
     let transporte = criarTransporteMesh(ganchos)
-    // Mapa id → conexão da malha, para o diagnóstico e o relatório. Vazio no
-    // SFU, que não tem conexão por pessoa; acompanha a troca de transporte.
+    // id → mesh connection map for diagnostics and reporting. Empty in SFU,
+    // which has no per-person connection; follows transport changes.
     let pares = transporte.pares
 
-    // ---------- estado anunciado ----------
-    // O receptor não tem como saber, olhando a track, se um áudio é voz ou tela.
-    // Quem compartilha anuncia o streamId da tela; isso também alimenta o badge
-    // AO VIVO e o aviso de "compartilhando sem áudio".
+    // ---------- announced state ----------
+    // A receiver cannot tell from a track whether audio is voice or screen.
+    // The sharer announces the screen streamId; this also drives the AO VIVO
+    // badge and "compartilhando sem áudio" warning.
     function anunciar(para) {
       const est = {
         compartilhando: telas.length > 0,
-        // Todas as telas, na ordem. streamId e idTela2 ficam para clientes de
-        // versões anteriores, que conhecem só uma ou duas.
+        // All screens in order. Keep streamId and idTela2 for older clients
+        // that know only one or two.
         idsTelas: telas.map(t => t.id),
         streamId: telas[0]?.id || null,
         idTela2: telas[1]?.id || null,
         temAudio: telas.some(t => t.getAudioTracks().length),
-        // O receptor não distingue tela de câmera olhando a track: as duas são
-        // vídeo. Quem transmite anuncia o streamId de cada uma.
+        // Receivers cannot distinguish screen from camera by track: both are
+        // video. The sender announces each streamId.
         camera: !!camStream,
         idCam: camStream?.id || null,
         mudo: estouMudo(),
         surdo,
-        // O Worker só conhece o nome da entrada; quem renomeia no meio da
-        // chamada avisa por aqui, junto com a foto da conta.
+        // The Worker knows only the join name; mid-call renames are announced
+        // here along with the account photo.
         nome: perfil.nome,
         foto: perfil.foto,
-        // Fontes com id lógico, tipo, geração e tela. Clientes anteriores
-        // ignoram o campo e continuam pelos streamIds acima.
+        // Sources with logical id, type, generation and screen. Older clients
+        // ignore this field and continue using the streamIds above.
         fontes: fontes.catalogo(),
       }
       const alvos = para ? [para] : [...pessoas.keys()]
@@ -495,7 +494,7 @@
       avisarBandeja()
     }
 
-    // ---------- mídia local ----------
+    // ---------- local media ----------
 
     async function listarLoopback() {
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput')
@@ -505,8 +504,8 @@
       if (loop) $('loopdev').value = loop.deviceId
     }
 
-    // Os ids "default" e "communications" do Chromium repetem um aparelho real,
-    // e o padrão do sistema já é a primeira opção.
+    // Chromium ids "default" and "communications" duplicate real devices, and
+    // the system default is already the first option.
     async function listarMics() {
       const devs = (await navigator.mediaDevices.enumerateDevices())
         .filter(d => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId))
@@ -530,7 +529,7 @@
       micStream = null
     }
 
-    // O log só mostra o nome do erro; quem está na chamada precisa saber o que fazer.
+    // The log shows only the error name; call participants need actionable guidance.
     function motivoMic(e) {
       if (e?.name === 'NotAllowedError')
         return 'O navegador bloqueou o microfone. Libere no ícone à esquerda do endereço (ou em Ajustes do Sistema → Privacidade e Segurança → Microfone) e recarregue a página.'
@@ -557,7 +556,7 @@
       }
     }
 
-    // Troca o filtro ou o microfone no meio da chamada sem renegociar, como recapturar.
+    // Change filter or microphone during a call without renegotiating, like recapture.
     async function trocarFiltroMic(modo) {
       disgalmRuido.definirModo(modo)
       await reabrirMic()
@@ -587,10 +586,10 @@
       $('ruido').value = novo.modo
     }
 
-    // ---------- teste de microfone ----------
-    // Grava sem limite e só toca depois: ouvindo em tempo real a própria voz
-    // cobre o ruído, e de volta, parado, ele fica evidente. Com filtro neural grava
-    // o mesmo trecho antes e depois do filtro. Fica só na memória da aba.
+    // ---------- microphone test ----------
+    // Record without a limit and play afterward: live voice masks noise, which
+    // becomes apparent on playback at rest. With a neural filter, record the
+    // same segment before and after filtering. It stays in tab memory only.
     let teste = null
     const urlsTeste = []
 
@@ -600,7 +599,7 @@
     }
 
     async function iniciarTesteMic() {
-      // Fora da sala não há microfone aberto; abre um só para o teste.
+      // Outside a room no mic is open; open one only for the test.
       const proprio = mic ? null : await abrirMic()
       const fonte = mic || proprio
       const tap = fonte.tapar()
@@ -648,14 +647,14 @@
         const audio = document.createElement('audio')
         audio.controls = true
         audio.src = url
-        // WebM do MediaRecorder sai sem duração no cabeçalho, e o player fica
-        // em 0:00 sem barra. Pular para o fim força o navegador a medir.
+        // MediaRecorder WebM lacks duration in its header, leaving the player
+        // at 0:00 without a seek bar. Seeking to the end forces measurement.
         audio.onloadedmetadata = () => {
           if (audio.duration !== Infinity) return
           audio.currentTime = 1e101
           audio.ondurationchange = () => { audio.ondurationchange = null; audio.currentTime = 0 }
         }
-        // Tocar uma faixa pausa a outra: comparar exige ouvir uma de cada vez.
+        // Playing one track pauses the other: comparison needs one at a time.
         audio.onplay = () => { for (const a of $('mic-test-result').querySelectorAll('audio')) if (a !== audio) a.pause() }
         linha.append(rotulo, audio)
         return linha
@@ -669,16 +668,16 @@
     async function listarCams() {
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput')
       $('camdev').innerHTML = devs.map(d => `<option value="${d.deviceId}">${d.label || 'câmera'}</option>`).join('')
-      $('camdev').hidden = devs.length < 2      // seletor só aparece se houver escolha
+      $('camdev').hidden = devs.length < 2      // show picker only when there is a choice
     }
 
-    // Câmera do celular: 'user' é a frontal e 'environment' a traseira. O botão de
-    // virar só aparece quando o navegador informa o lado, o que no desktop não ocorre.
+    // Phone camera: 'user' is front and 'environment' is rear. The flip button
+    // appears only when the browser reports facing, which desktop does not.
     let ladoCam = 'user'
 
     async function alternarCam(lado) {
       if (camStream) return pararCam()
-      // Virar escolhe pelo lado; sem isso vale o dispositivo escolhido nos ajustes.
+      // Flip selects by facing; otherwise use the device selected in settings.
       const dev = lado ? '' : $('camdev').value
       const c = CAMERA.captura
       camStream = await navigator.mediaDevices.getUserMedia({
@@ -693,8 +692,8 @@
       transporte.publicar(fontes.abrir('camera', t, camStream))
       $('b-cam').classList.replace('cortado', 'on')
       controle('b-cam', 'Desligar câmera')
-      // Os rótulos só existem depois da permissão. Se a listagem falhar, a câmera
-      // já está publicada e ainda precisa aparecer e ser anunciada.
+      // Labels exist only after permission. If enumeration fails, the camera is
+      // already published and still needs to appear and be announced.
       await listarCams().catch(() => {})
       const cfg = t.getSettings()
       if (cfg.deviceId) $('camdev').value = cfg.deviceId
@@ -702,7 +701,7 @@
       $('b-virar').hidden = !cfg.facingMode || $('camdev').options.length < 2
       telemetria('camera', { ligada: true, lado: cfg.facingMode ?? null, res: `${cfg.width}x${cfg.height}`, pares: pessoas.size })
       desenharTile('local')
-      if (foco === 'local') focar('local')      // com tela no palco, a câmera entra na miniatura
+      if (foco === 'local') focar('local')      // with screen on stage, camera enters the thumbnail
       anunciar()
       aplicarQualidade()
     }
@@ -717,15 +716,15 @@
       controle('b-cam', 'Ligar câmera')
       $('b-virar').hidden = true
       desenharTile('local')
-      // Com tela, o palco continua local, mas sem a câmera parada no centro ou na
-      // miniatura. A troca acaba junto: religar põe a câmera de volta no canto.
+      // With screen, the stage stays local but without the stopped camera in
+      // the center or thumbnail. The swap ends too: re-enabling puts it in the corner.
       if (foco === 'local') { camNoCentro = false; focar(telas.length ? 'local' : proximoComVideo()) }
       anunciar()
       atualizarDiag()
     }
 
-    // App desktop (desktop/): o áudio do sistema pode vir do loopback nativo,
-    // que exclui o Discord. Na web disgalmDesktop não existe e nada muda.
+    // Desktop app (desktop/): system audio may come from native loopback, which
+    // excludes Discord. On the web disgalmDesktop is absent and nothing changes.
     const desktop = globalThis.disgalmDesktop
     const usarSemDiscord = () => !!desktop?.audioSemDiscord?.disponivel && $('semdiscord').checked
     async function audioSemDiscord() {
@@ -739,7 +738,7 @@
 
     async function adicionarTela() {
       const q = qualidade.captura
-      // Só pede áudio se nenhuma tela aberta já leva o do sistema.
+      // Request audio only if no open screen already carries system audio.
       const comAudio = !telas.some(t => t.getAudioTracks().length)
       const nativo = comAudio && usarSemDiscord() ? await audioSemDiscord() : null
       let tela
@@ -774,7 +773,7 @@
         t.onended = () => pararTelaPeloNavegador(tela)
       }
       telas.push(tela)
-      // Vídeo e áudio da mesma tela levam o mesmo id lógico de tela.
+      // Video and audio from the same screen share its logical screen id.
       const idTela = fontes.novaTela()
       for (const t of tela.getTracks()) {
         const f = fontes.abrir(t.kind === 'video' ? 'tela-video' : 'tela-audio', t, tela, { tela: idTela })
@@ -789,13 +788,13 @@
       aplicarQualidade()
     }
 
-    // Recria a captura da primeira tela na qualidade atual e troca a track das
-    // fontes dela: mesmo id lógico, geração seguinte, sem renegociar.
+    // Recreate first-screen capture at current quality and replace its source
+    // tracks: same logical id, next generation, without renegotiation.
     async function recapturar() {
       const tela = telas[0]
       if (!tela) return
       const q = qualidade.captura
-      // O áudio nativo não depende da captura de vídeo: fica como está.
+      // Native audio does not depend on video capture: leave it unchanged.
       const nativo = tela.getAudioTracks().some(t => t.disgalmNativo)
       const novo = await navigator.mediaDevices.getDisplayMedia({
         video: { width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps } },
@@ -848,14 +847,14 @@
     }
 
     const pararTelas = () => { for (const t of [...telas]) pararTela(t) }
-    // "Parar de compartilhar" na barra do navegador encerra a track sem passar
-    // pelo menu; o som vem daqui. Vídeo e áudio terminam juntos, mas só o
-    // primeiro acha a tela, então toca uma vez.
+    // "Parar de compartilhar" in the browser bar ends the track without the
+    // menu; sound comes from here. Video and audio end together, but only the
+    // first finds the screen, so sound plays once.
     const pararTelaPeloNavegador = tela => mexerNasTelas(() => pararTela(tela, 'track_encerrada'))
 
-    // Sem dizer o que é, "Tela 2" não diz qual parar. displaySurface diz o tipo;
-    // o rótulo da track só ajuda quando é um nome (título da janela), não um id
-    // como "screen:1:0".
+    // Without its type, "Tela 2" does not identify what to stop. displaySurface
+    // gives the type; the track label helps only when it is a name (window
+    // title), not an id like "screen:1:0".
     function rotuloTela(t) {
       const v = t.getVideoTracks()[0]
       const tipo = { monitor: 'Monitor inteiro', window: 'Janela', browser: 'Aba' }[v?.getSettings?.().displaySurface] || ''
@@ -883,13 +882,13 @@
       $('b-tela').setAttribute('aria-expanded', String(!$('menu-telas').hidden))
     }
 
-    // O transporte diz quantas cópias saem e quanto cabe em cada tela.
+    // Transport determines copy count and budget per screen.
     const planoEnvio = () => transporte.planejarEnvio({
       kbpsTela: qualidade.envio.kbps, orcamentoKbps: +($('orc')?.value || 0), telas: telas.length })
 
-    // Aplica resolução/fps na captura e bitrate/fps no encoder de cada fonte.
-    // Depois relata PEDIDO vs OBTIDO: a captura não entrega 4K se o monitor não
-    // for 4K, e nesse caso o número escolhido é ficção.
+    // Apply resolution/fps to capture and bitrate/fps to each source encoder.
+    // Then report REQUESTED vs ACTUAL: capture cannot deliver 4K on a non-4K
+    // monitor, so the selected number would be fiction.
     async function aplicarQualidade() {
       const q = qualidade.captura
       const vt = telas[0]?.getVideoTracks()[0]
@@ -908,11 +907,12 @@
       const { kbpsPorTela } = planoEnvio()
       await transporte.aplicarEnvio(fonte =>
         AUDIO_ENVIO[fonte.tipo]
-        // Câmera e tela dividem o mesmo uplink mas não o mesmo teto: rosto em
-        // 800 kbps é bom, e o resto fica para a tela.
+        // Camera and screen share an uplink but not a ceiling: 800 kbps is
+        // good for a face, leaving the rest for screen.
         ?? (fonte.tipo === 'camera' ? { maxBitrate: CAMERA.envio.kbps * 1000, maxFramerate: CAMERA.captura.fps, networkPriority: 'medium' }
-        // Tela ilegível é pior que tela lenta: sem banda, o encoder descarta
-        // quadros e mantém a resolução. Em >=30 fps pede L1T2 para suavizar quedas.
+        // An unreadable screen is worse than a slow one: under bandwidth pressure
+        // the encoder drops frames and preserves resolution. At >=30 fps request
+        // L1T2 to smooth drops.
         : fonte.tipo === 'tela-video' ? { maxBitrate: kbpsPorTela * 1000, maxFramerate: q.fps,
             degradacao: 'maintain-resolution', networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode: 'L1T2' }) }
         : null))
@@ -922,9 +922,9 @@
         const obtido = `${s.width}x${s.height}@${Math.round(s.frameRate)}`
         log(`qualidade: pedido ${q.w}x${q.h}@${q.fps} · obtido ${obtido}`)
 
-        // A sessão de captura nasce com a taxa pedida no getDisplayMedia e não
-        // sobe depois: no Wayland é uma sessão do portal PipeWire já criada.
-        // Baixar funciona; subir exige capturar de novo.
+        // Capture starts at the getDisplayMedia-requested rate and cannot rise
+        // later: on Wayland it is an existing PipeWire portal session. Lowering
+        // works; raising requires recapture.
         const preciseRecap = Math.round(s.frameRate) < q.fps * 0.9
         $('b-recap').hidden = !preciseRecap
         $('b-recap').textContent = `↻ Recapturar p/ ${q.fps}fps`
@@ -935,8 +935,8 @@
       atualizarDiag()
     }
 
-    // Malha: você envia sua tela para cada par separadamente. É a conta que decide
-    // se 4K60 é viável no seu link, e ela cresce com o número de pessoas.
+    // Mesh sends the screen separately to every peer. This determines whether
+    // 4K60 fits the link and grows with participant count.
     function custoUpload() {
       if (!telas.length && !camStream) return ''
       const { copias: n, kbpsPorCopia } = planoEnvio()
@@ -948,11 +948,11 @@
       return ` · teto de vídeo ${tot} Mbps = ${por / 1000} × ${n}${cortado}`
     }
 
-    // ---------- tiles e palco ----------
+    // ---------- tiles and stage ----------
 
     const inicial = n => ((n || '').trim()[0] || '?').toUpperCase()
 
-    // Mic cortado e fone cortado, desenhados à mão para ficarem legíveis a 15px.
+    // Muted mic and headphones, hand-drawn to remain legible at 15px.
     const ICONES = {
       mudo: `<svg class="icone" viewBox="0 0 24 24" aria-label="microfone mudo"><title>microfone mudo</title>
         <rect x="9" y="2.5" width="6" height="11" rx="3" fill="currentColor"/>
@@ -993,15 +993,15 @@
         }
         el.onclick = ev => {
           if (ev.target.closest('.tile-maximize')) { focar(id); definirMaximizada(true); return }
-          if (ev.target.closest('.vols')) return          // mexer no volume não troca o foco
+          if (ev.target.closest('.vols')) return          // volume changes do not switch focus
           if (ev.target.closest('.nome')) el.classList.toggle('aberto')
           else focar(id)
         }
         $('tira').append(el)
       }
 
-      // Como no Discord: a tela ocupa o tile e a câmera vira miniatura no canto.
-      // Sem tela, a câmera ocupa o tile; sem nenhuma das duas, a inicial.
+      // As in Discord: screen fills the tile and camera becomes a corner thumbnail.
+      // Without screen, camera fills the tile; without either, show the initial.
       const tela = telaEscolhida(id, d)
       const temTela = !!tela
       const temCam = !!d.cam?.getVideoTracks().length
@@ -1042,12 +1042,12 @@
       }
     }
 
-    // Com tela e câmera, uma ocupa o palco e a outra fica em miniatura no canto.
-    // Clicar na miniatura troca as duas; mudar de pessoa volta a tela para o centro.
+    // With screen and camera, one fills the stage and the other is a corner
+    // thumbnail. Clicking swaps them; changing person returns screen to center.
     let camNoCentro = false
 
-    // Quem compartilha várias telas manda todas; quem assiste escolhe qual ver,
-    // por pessoa (pessoa → streamId). Se a escolhida para, volta para a primeira.
+    // Multiple-screen sharers send all screens; viewers choose one per person
+    // (pessoa → streamId). If the chosen screen stops, return to the first.
     const telaVista = new Map()
     const temImagem = s => !!s?.getVideoTracks().length
     const telasComImagem = d => (d?.telas || []).filter(temImagem)
@@ -1084,7 +1084,7 @@
       $('v-palco').srcObject = fonte
       $('v-palco').style.display = temVideo ? '' : 'none'
       $('vazio').style.display = temVideo ? 'none' : ''
-      $('v-palco').muted = true   // o áudio sai pelos elementos <audio>, não pelo palco
+      $('v-palco').muted = true   // audio comes from <audio> elements, not the stage
       $('palco-nome').textContent = d?.nome || ''
       $('palco-stats').textContent = ''
       $('palco-live').hidden = !d?.estado?.compartilhando
@@ -1121,47 +1121,46 @@
       [...pessoas.keys()].find(id => pessoas.get(id).cam.getVideoTracks().length) ||
       (telas.length || camStream ? 'local' : null)
 
-    // ---------- áudio recebido ----------
+    // ---------- received audio ----------
 
-    // Surdo cala só a voz: o som das telas segue no volume de cada pessoa.
+    // Deafen silences only voice: screen audio keeps each person's volume.
     function aplicarVolumes(id) {
       const p = pessoas.get(id)
       if (!p) return
       for (const [, a] of p.audios) a.el.volume = surdo && a.tipo === 'voz' ? 0 : (p.volumes[a.tipo] ?? 1)
     }
 
-    // Classifica a track pelo streamId anunciado por quem compartilha: o stream da
-    // tela é o único que ele anuncia. Sem isso, voz e tela são indistinguíveis aqui.
-    // Um <video> renderiza só a PRIMEIRA track de vídeo do stream. Manter no
-    // máximo uma por destino, e a mais nova, senão track morta congela o quadro.
+    // Classify by the sharer's announced streamId: screen is the only stream
+    // announced. Without it, voice and screen are indistinguishable here.
+    // A <video> renders only the FIRST video track in a stream. Keep at most one
+    // per destination, the newest, or a dead track freezes the frame.
     function sincroniza(stream, tracks) {
       for (const t of stream.getVideoTracks()) if (!tracks.includes(t)) stream.removeTrack(t)
       for (const t of tracks) if (!stream.getVideoTracks().includes(t)) stream.addTrack(t)
       for (const extra of stream.getVideoTracks().slice(0, -1)) stream.removeTrack(extra)
     }
 
-    // Sem o streamId anunciado, tela e câmera seriam indistinguíveis aqui: as duas
-    // são vídeo.
+    // Without announced streamId, screen and camera are indistinguishable here:
+    // both are video.
     //
-    // E há um detalhe que não é óbvio: removeTrack no emissor NÃO encerra a track
-    // no receptor — ela apenas fica muda, o evento 'ended' nunca dispara, e o
-    // <video> segue exibindo o último quadro para sempre. Então quem manda é o
-    // anúncio: track cujo streamId foi anunciado e saiu do anúncio está morta,
-    // inclusive a que só chega depois da retirada. A que chega antes de ser
-    // anunciada espera: quem liga a câmera publica e só anuncia depois, e a
-    // track apagada aqui não volta quando o anúncio chega. O histórico vale
-    // enquanto a pessoa durar (conexão nova é pessoa nova) e não esquece o
-    // retirado; o anúncio atual vem antes dele, para o mesmo stream voltar.
-    // A track retirada não é parada: o navegador pode reentregar o mesmo
-    // receiver.track, e o anúncio que readmite o stream pode vir depois dela.
-    // Fica guardada fora de p.videos, sem tile, uma por stream, até voltar ao
-    // anúncio, terminar ou chegar com outro stream.
+    // A subtle detail: sender removeTrack does NOT end the receiver track: it
+    // merely becomes silent, 'ended' never fires, and <video> shows the last
+    // frame indefinitely. The announcement therefore controls removal: a track
+    // whose announced streamId was removed is dead, even if it arrives later.
+    // A track arriving before announcement waits: enabling camera publishes
+    // before announcing, and a track deleted here cannot return afterward.
+    // History lasts for the person (a new connection is a new person) and keeps
+    // removals; current announcement takes precedence so a stream can return.
+    // Do not stop removed tracks: the browser can redeliver the same
+    // receiver.track before the announcement readmits its stream. Store it
+    // outside p.videos without a tile, one per stream, until readmitted, ended
+    // or delivered with a different stream.
     function classificarVideo(id) {
       const p = pessoas.get(id)
       if (!p) return
       const e = p.estado || {}
-      const sabemos = 'compartilhando' in e     // já recebemos anúncio deste par?
-      // Antes do 1º anúncio, mostrar tudo como tela.
+      const sabemos = 'compartilhando' in e     // have we received this peer's announcement?
+      // Before the first announcement, show everything as screen.
       const ids = sabemos ? idsTelas(e) : [...p.videos.keys()]
       const cam = [], porTela = new Map(ids.map(sid => [sid, []]))
       const vistos = p.videosAnunciados ??= new Set()
@@ -1173,10 +1172,10 @@
       for (const [sid, t] of p.videos) {
         if (sabemos && sid === e.idCam) cam.push(t)
         else if (porTela.has(sid)) porTela.get(sid).push(t)
-        else if (vistos.has(sid)) { p.videos.delete(sid); retirados.set(sid, t) }   // saiu do anúncio
+        else if (vistos.has(sid)) { p.videos.delete(sid); retirados.set(sid, t) }   // removed from announcement
       }
       sincroniza(p.cam, cam)
-      // Reaproveita o MediaStream de cada tela: trocar o srcObject pisca o vídeo.
+      // Reuse each screen's MediaStream: changing srcObject flickers video.
       const telasNovas = new Map()
       for (const [sid, ts] of porTela) {
         const s = p.telas.get(sid) || new MediaStream()
@@ -1184,7 +1183,7 @@
         if (s.getVideoTracks().length) telasNovas.set(sid, s)
       }
       p.telas = telasNovas
-      // Só mudanças: o que chegou (streamIds) contra o que o par anunciou.
+      // Changes only: what arrived (streamIds) against what the peer announced.
       const resumo = { par: id, anunciou: sabemos, camAnunciada: !!e.idCam, telasAnunciadas: ids.length,
         videosRecebidos: p.videos.size, cam: cam.length > 0, telas: telasNovas.size }
       const chave = JSON.stringify(resumo)
@@ -1193,15 +1192,15 @@
       if (foco === id) focar(id)
     }
 
-    // Anúncio de versão anterior traz só streamId e, talvez, idTela2.
+    // Older announcements contain only streamId and possibly idTela2.
     const idsTelas = e => e.idsTelas || [e.streamId, e.idTela2].filter(Boolean)
 
-    // Como no vídeo, removeTrack no emissor só silencia o áudio aqui, sem
-    // 'ended'. Stream que já foi anunciado como tela nesta conexão e saiu do
-    // anúncio está retirado: o áudio dele para de tocar, mesmo chegando depois,
-    // mas a track fica guardada, sem stop(). Se o stream volta ao anúncio, a
-    // mesma track volta a tocar como tela. O resto vira voz: sem anúncio, não
-    // dá para apagar nada só por não ser tela.
+    // As with video, sender removeTrack only silences audio here, without
+    // 'ended'. A stream previously announced as screen on this connection and
+    // removed from the announcement is withdrawn: stop its audio even if it
+    // arrives later, but retain the track without stop(). If the stream is
+    // readmitted, the same track plays as screen again. Everything else becomes
+    // voice: without an announcement, non-screen alone is not grounds to delete.
     function classificar(id) {
       const p = pessoas.get(id)
       if (!p) return
@@ -1218,8 +1217,8 @@
       aplicarVolumes(id)
     }
 
-    // Os <audio> recebidos nunca entram no DOM: remove() sozinho não faz nada
-    // e o elemento seguiria tocando a track.
+    // Received <audio> elements never enter the DOM: remove() alone does nothing
+    // and the element would keep playing the track.
     function desligarAudio(el) {
       el.pause()
       el.srcObject = null
@@ -1229,23 +1228,23 @@
     function tocarAudio(id, p, streamId, track, tipo) {
       const el = document.createElement('audio')
       el.autoplay = true
-      el.srcObject = new MediaStream([track])   // um elemento de mídia toca só a 1ª track de cada tipo
+      el.srcObject = new MediaStream([track])   // a media element plays only the first track of each type
       el.play?.().catch(e => { log(`autoplay bloqueado (${e.name}) — clique na página`); telemetria('autoplay_bloqueado', { par: id }) })
       const velho = p.audios.get(streamId)      // track nova no mesmo stream substitui a velha
       if (velho) desligarAudio(velho.el)
       p.audios.set(streamId, { el, tipo, track })
     }
 
-    // Cada track tem no máximo uma associação vigente, tocando ou retirada: a
-    // mesma track entregue com outro stream deixa de valer no stream antigo,
-    // senão a readmissão dele a tocaria duas vezes. Nunca stop(): a track é do
-    // receiver, e a associação nova a usa.
+    // Each track has at most one active association, playing or withdrawn. The
+    // same track delivered with another stream no longer belongs to the old one,
+    // or readmitting it would play twice. Never stop(): it belongs to the receiver
+    // and the new association uses it.
     function soltarTrack(p, track) {
       for (const [sid, t] of p.retirados) if (t === track) p.retirados.delete(sid)
       for (const [sid, a] of p.audios) if (a.track === track) { desligarAudio(a.el); p.audios.delete(sid) }
     }
 
-    const ouvindoFim = new WeakSet()            // tracks que já têm o listener de 'ended'
+    const ouvindoFim = new WeakSet()            // tracks that already have an 'ended' listener
 
     function receberAudio(id, track, streamId) {
       const p = pessoas.get(id)
@@ -1262,14 +1261,14 @@
       soltarTrack(p, track)
       p.retirados.delete(streamId)               // track nova no stream substitui a retirada
       if (p.jaTelas.has(streamId) && !idsTelas(p.estado || {}).includes(streamId))
-        p.retirados.set(streamId, track)         // tela já retirada: guarda sem tocar
+        p.retirados.set(streamId, track)         // screen already withdrawn: retain without playing
       else
         tocarAudio(id, p, streamId, track, 'voz')
       classificar(id)
     }
 
-    // O anel verde segue a voz: a primeira entrada classificada como voz. Se a
-    // tela chegou antes, o medidor passa para a voz quando ela for reconhecida.
+    // The green ring follows voice: the first input classified as voice. If screen
+    // arrived first, move the meter to voice when recognized.
     function medirVoz(id, p) {
       const el = [...p.audios.values()].find(a => a.tipo === 'voz')?.el
       if (p.medidor?.el === el) return
@@ -1277,13 +1276,12 @@
       p.medidor = el ? { el, parar: medirFala(id, el.srcObject, () => pessoas.get(id) === p) } : null
     }
 
-    // Anel verde de quem está falando, reaproveitando o medidor dos PoCs.
-    // Devolve como parar; para sozinho quando as tracks acabam ou `vale` nega.
-    // O anel acende na hora e só apaga depois de SEGURA_MS abaixo do limiar.
-    // Sem essa folga, o nível da voz oscilando em volta do limiar acendia e
-    // apagava o anel várias vezes por segundo, e cada troca anima a borda do
-    // tile: a página redesenhava sem parar, e esse pisca era metade da CPU de
-    // uma chamada só de voz, quase toda no processo de GPU.
+    // Speaking person's green ring, reusing the PoC meter. Return a stop function;
+    // stop automatically when tracks end or `vale` rejects. Light immediately
+    // and clear only after SEGURA_MS below threshold. Without this hold, voice
+    // fluctuating around the threshold toggled the ring several times per second;
+    // each change animates the tile border, causing constant redraw and half the
+    // CPU of a voice-only call, almost all in the GPU process.
     const MEDIDOR_MS = 100
     const SEGURA_MS = 400
     function medirFala(id, stream, vale = () => true) {
@@ -1319,21 +1317,21 @@
       return parar
     }
 
-    // ---------- pessoas ----------
-    // A mídia com a pessoa começou do zero (conexão nova ou refeita): o que
-    // chegou antes não vale mais. O estado anunciado é da pessoa e fica: a
-    // instância nova manda o anúncio antes da oferta que recria a conexão, e
-    // apagá-lo aqui a mostraria de microfone aberto até o próximo anúncio.
+    // ---------- people ----------
+    // Media with this person started from scratch (new or rebuilt connection):
+    // earlier arrivals no longer apply. Announced state belongs to the person
+    // and stays: the new instance announces before the offer recreating the
+    // connection; clearing it here would show an open mic until the next announcement.
     function novaPessoa(id, nome) {
       const estado = anunciados.get(id) ?? {}
       nomes.set(id, nome)
       pessoas.set(id, { nome, foto: fotoValida(estado.foto),
-                        // tela e câmera são as duas vídeo: só o streamId anunciado separa.
+                        // screen and camera are both video: only announced streamId separates them.
                         videos: new Map(), telas: new Map(), cam: new MediaStream(),
                         audios: new Map(), volumes: volumesDe.get(chaveVolume(id)) ?? { voz: 1, tela: 1 }, estado,
-                        // streams já anunciados como tela nesta conexão
+                        // streams already announced as screen on this connection
                         jaTelas: new Set(idsTelas(estado)), medidor: null,
-                        // áudio de tela retirada, sem tocar, à espera de voltar ao anúncio
+                        // withdrawn screen audio, silent, awaiting readmission
                         retirados: new Map() })
       volumesDe.set(chaveVolume(id), pessoas.get(id).volumes)
       desenharTile(id)
@@ -1365,12 +1363,12 @@
         eCam: sid === p.estado?.idCam, mudo: track.muted })
       if (track.kind === 'audio') return receberAudio(id, track, sid)
 
-      // Uma associação por track, contando as retiradas: o transceiver
-      // reaproveitado traz a mesma track com outro stream, às vezes antes do
-      // anúncio que retira o anterior. Outra track em outro stream fica.
+      // One association per track, including withdrawn ones: a reused transceiver
+      // brings the same track with another stream, sometimes before the old one
+      // is removed from announcement. A different track in another stream stays.
       esquecerVideo(p, track)
       p.videos.set(sid, track)
-      // Um ouvinte por track: ela pode chegar muitas vezes, com streams diferentes.
+      // One listener per track: it may arrive repeatedly with different streams.
       const ouvidas = p.videosOuvidos ??= new WeakSet()
       if (!ouvidas.has(track)) {
         ouvidas.add(track)
@@ -1380,10 +1378,10 @@
       if (!foco || foco === 'local' && !telas.length) focar(id)
     }
 
-    // ---------- telemetria ----------
-    // Uma amostra por par a cada 2 s, com os dois lados: o que eu envio, o que
-    // recebo, o transporte, a configuração do encoder e o relato do emissor. As
-    // últimas 150 (5 min) vão para o relatório baixado nos ajustes.
+    // ---------- telemetry ----------
+    // One sample per peer every 2 s: what I send and receive, transport,
+    // encoder configuration and sender report. The last 150 (5 min) enter the
+    // report downloaded from settings.
 
     const MAX_AMOSTRAS = 150
     const saidos = []
@@ -1433,8 +1431,8 @@
       }
     }
 
-    // Classifica só a família do candidato local sem nunca expor IP cru: ajuda
-    // a perceber se o ICE preferiu VPN/Tailscale (100.64/10, fd7a:115c:) ou IPv6.
+    // Classify only the local candidate family without exposing raw IP: helps
+    // detect whether ICE preferred VPN/Tailscale (100.64/10, fd7a:115c:) or IPv6.
     function tipoIp(endereco) {
       if (typeof endereco !== 'string' || !endereco) return undefined
       if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(endereco) || /^fd7a:115c:/i.test(endereco)) return 'vpn'
@@ -1443,8 +1441,8 @@
       return undefined
     }
 
-    // TURN sobre TCP/TLS é o suspeito clássico de banda baixa com congelamento,
-    // por isso o caminho mostra o protocolo até o relay, não o do relay ao par.
+    // TURN over TCP/TLS is a classic suspect for low bandwidth and freezes, so
+    // show protocol to the relay, not relay-to-peer protocol.
     function resumoTransporte(st, cp) {
       if (!cp) return null
       const l = st.get(cp.localCandidateId), r = st.get(cp.remoteCandidateId)
@@ -1459,8 +1457,8 @@
       }
     }
 
-    // O que o encoder recebeu de fato, lido de volta do sender: prova se o teto
-    // e a preferência de degradação pedidos foram aplicados.
+    // What the encoder actually received, read back from the sender: shows
+    // whether the requested ceiling and degradation preference were applied.
     function configEnvio(pc, track) {
       const par = track && pc.getSenders?.().find(s => s.track === track)?.getParameters()
       if (!par) return null
@@ -1472,18 +1470,18 @@
       }
     }
 
-    // Causa provável da imagem ruim, na ordem em que uma esconde a outra. Sem o
-    // relato do emissor, só dá para falar do trecho até aqui.
+    // Likely cause of poor image, ordered by which masks another. Without the
+    // sender report, only the path up to here can be described.
     function diagnosticar(recebe, relato, nome) {
       if (!recebe) return ''
       const env = relato?.envio, tr = relato?.transporte, cfg = relato?.config
       const perda = Math.max(recebe.perda ?? 0, env?.perda ?? 0)
       if (env?.limite === 'cpu') return `CPU de ${nome} (encoder ${env.encoder ?? '?'})`
       if (perda > 0.05) return `perda de ${Math.round(perda * 100)}% entre ${nome} e você`
-      // A taxa da fonte também conta imagens repetidas.
+      // Source rate also counts repeated frames.
       const semQuadros = env?.fps < env?.fpsCaptura * 0.5
-      // Picos de latência/jitter com perda baixa indicam fila na rede (Wi-Fi
-      // 2.4 GHz congestionado ou bufferbloat), derrubando o BWE sem perda.
+      // Latency/jitter spikes with low loss indicate network queueing (congested
+      // 2.4 GHz Wi-Fi or bufferbloat), reducing BWE without loss.
       const rttAlto = Math.max(tr?.rttMs ?? 0, env?.rttMs ?? 0)
       const filaRede = perda <= 0.05 && ((recebe.jitterMs ?? 0) >= 80 || rttAlto >= 120)
       if (env?.limite === 'bandwidth') {
@@ -1505,7 +1503,7 @@
       return ''
     }
 
-    // Só transições entram no log; o resto fica nas amostras.
+    // Only transitions enter the log; the rest stays in samples.
     function registrarMudancas(id, p, a) {
       const caminho = a.transporte?.caminho
       if (caminho && caminho !== p.caminho) log(`caminho com ${nomeDe(id)}: ${caminho}`)
@@ -1524,10 +1522,10 @@
       p.causa = a.causa
     }
 
-    // Bytes que passaram pela nossa alocação no TURN, para medir a cota da
-    // Cloudflare. Os contadores do candidate-pair são acumulados, então basta o
-    // último valor de cada par de candidatos; uma reinicialização de ICE abre
-    // outro. Só conta o relay local: o relay do outro lado aparece no evento dele.
+    // Bytes through our TURN allocation for Cloudflare quota measurement.
+    // candidate-pair counters are cumulative, so the last value per pair
+    // suffices; ICE restart opens another. Count only local relay: the other
+    // side's relay appears in its event.
     function registrarRelay(p, st, cp) {
       const l = cp && st.get(cp.localCandidateId)
       if (l?.candidateType !== 'relay') return
@@ -1537,9 +1535,9 @@
         protocolo: l.relayProtocol ?? l.protocol, relay: l.url ?? null })
     }
 
-    // Manda o que passou pelo relay desde o último envio, quando o par sai e
-    // quando a página fecha. O tráfego depois da última amostra (até 2 s) fica de
-    // fora, assim como cabeçalhos e checagens de ICE, que o contador não inclui.
+    // Send relay usage since the last report when a peer leaves or page closes.
+    // Traffic since the last sample (up to 2 s) is excluded, as are headers and
+    // ICE checks absent from the counter.
     function informarRelay(id, p) {
       let enviados = 0, recebidos = 0, ultimo
       for (const c of p.relay?.values() ?? []) {
@@ -1568,7 +1566,7 @@
       })
       st.forEach(r => { if (r.type === 'remote-inbound-rtp' && r.localId === enviado?.id) retorno = r })
 
-      // Cada direção e track tem seu contador. A câmera não pode substituir a tela.
+      // Each direction and track has its own counter. Camera must not replace screen.
       const taxa = (r, campo) => {
         const antes = anteriores.get(r.id)
         const dt = antes && (r.timestamp - antes.timestamp) / 1000
@@ -1633,7 +1631,7 @@
       negociacao: p.pc.signalingState, canal: p.canal?.readyState, estado: pessoas.get(id)?.estado, amostras: p.amostras,
     })
 
-    // Tudo o que é preciso para achar a causa sem ter estado na chamada.
+    // Everything needed to find the cause without having attended the call.
     function relatorio() {
       return JSON.stringify({
         gerado: new Date().toISOString(),
@@ -1656,8 +1654,8 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     }
 
-    // Estado é da pessoa, não da conexão: vale venha de qual instância vier. O
-    // resto (descrição e candidatos) é do transporte.
+    // State belongs to the person, not connection: it applies from any instance.
+    // The rest (description and candidates) belongs to transport.
     async function receberSinal(id, data) {
       if (!data.estado) return transporte.receberSinal(id, data)
       const p = pessoas.get(id)
@@ -1674,39 +1672,39 @@
       if (mudou) { desenharTile(id); atualizarParticipantes() }
     }
 
-    // ---------- sinalização ----------
+    // ---------- signaling ----------
 
-    // A mídia vai direto entre os pares; o WebSocket só carrega negociação. Em
-    // chamada longa ele cai (o Durable Object reinicia, o PC dorme, a rede
-    // troca) e a voz continua, então a queda só aparece quando alguém tenta
-    // compartilhar a tela e a oferta some. Daí o batimento, a reconexão
-    // automática e a retomada do mesmo id, que preserva as conexões dos outros.
+    // Media goes directly between peers; WebSocket carries negotiation only. In
+    // a long call it may drop (Durable Object restart, PC sleep, network change)
+    // while voice continues, so the outage appears when a screen-share offer
+    // disappears. Heartbeat, automatic reconnect and same-id resumption preserve
+    // other connections.
     const BATIDA_MS = 20_000, SEM_RESPOSTA_MS = 45_000
-    let sala = null                 // { cod, nome } enquanto está numa sala
+    let sala = null                 // { cod, nome } while in a room
     let ultimoSinal = 0, tentativas = 0, religar = null
-    // Para separar as causas de uma queda 1006: aba oculta com timers estrangulados
-    // (batida atrasada), rede fora, ou corte no meio com tudo em dia.
+    // Distinguish causes of a 1006 outage: hidden tab with throttled timers (late
+    // heartbeat), network down, or interruption while everything was current.
     let abertaEm = 0, ultimaBatida = 0
     const naSala = new Set()        // quem o servidor diz estar na sala agora
 
-    const nomes = new Map()         // id → nome, para recriar par sem o aviso de entrada
-    const anunciados = new Map()    // id → último estado anunciado, que sobrevive à conexão refeita
-    // Volumes de voz e tela que escolhi para a pessoa. São preferência minha,
-    // não mídia: a conexão refeita (F5, instância nova) traz a mesma pessoa.
-    // O F5 troca o id; a aba dela não muda, e o servidor manda o hash da aba
-    // junto do id. Sem o hash (servidor antigo), a chave é o próprio id.
-    const volumesDe = new Map()     // hash da aba ou id → volumes
-    const abaDe = new Map()         // id → hash da aba
+    const nomes = new Map()         // id → name, to recreate a peer without a join notice
+    const anunciados = new Map()    // id → last announced state, surviving connection recreation
+    // My chosen voice and screen volumes for this person are preferences, not
+    // media: a rebuilt connection (F5, new instance) brings the same person.
+    // F5 changes id but not tab; the server sends tab hash with id. Without a
+    // hash (old server), use the id itself as key.
+    const volumesDe = new Map()     // tab hash or id → volumes
+    const abaDe = new Map()         // id → tab hash
     const chaveVolume = id => abaDe.get(id) ?? id
     const lembrarAba = par => { if (typeof par.abaHash === 'string') abaDe.set(par.id, par.abaHash) }
-    // O transporte acrescenta o id da conexão dele ao que é dele; o anúncio de
-    // estado é da pessoa e vai sem.
+    // Transport adds its connection id to its messages; person state
+    // announcements belong to the person and go without it.
     const sinalizar = (to, data) => ws?.readyState === 1 &&
       ws.send(JSON.stringify({ t: 'signal', to, data }))
 
-    // ---------- SFU (ensaio) ----------
-    // O Worker só liga o SFU em salas da lista de ensaio. A chave vem no
-    // welcome e liga cada pedido a esta conexão; muda a cada welcome.
+    // ---------- SFU (trial) ----------
+    // The Worker enables SFU only in trial-listed rooms. The key in welcome
+    // binds each request to this connection and changes with each welcome.
     const SFU = typeof globalThis.criarTransporteCloudflare === 'function'
     let chaveSfu = null
     async function apiSfu(op, corpo) {
@@ -1723,7 +1721,7 @@
       return j
     }
 
-    // Troca de transporte só acontece no welcome, antes de qualquer conexão.
+    // Transport changes only on welcome, before any connection.
     function escolherTransporte(m) {
       const modo = SFU && m.modo === 'sfu' && m.sfu ? 'sfu' : 'mesh'
       chaveSfu = m.sfu?.chave ?? null
@@ -1736,8 +1734,8 @@
       return true
     }
 
-    // Identifica a aba, não a carga da página: sobrevive ao F5. É assim que o
-    // servidor reconhece o id antigo desta aba como fantasma e avisa a saída.
+    // Identifies the tab, not page load: survives F5. This lets the server
+    // recognize this tab's old id as a ghost and announce departure.
     function idDaAba() {
       try {
         let aba = sessionStorage.getItem('disgalm.aba')
@@ -1765,9 +1763,9 @@
       atualizarSinalizacao(false)
     }
 
-    // Sala e nome vão na URL porque o Worker precisa deles ANTES do upgrade,
-    // para escolher o Durable Object. A mensagem 'join' ao abrir vem do servidor
-    // local antigo, que já saiu; o Worker a ignora.
+    // Room and name go in the URL because the Worker needs them BEFORE upgrade
+    // to select a Durable Object. The 'join' message on open comes from the old
+    // local server, now removed; the Worker ignores it.
     function conectar() {
       clearTimeout(religar)
       if (!sala) return
@@ -1786,9 +1784,9 @@
         guest ? ['disgalm'] : ['disgalm', `auth.${token}`])
       ultimoSinal = Date.now()
       s.onopen = () => { abertaEm = Date.now(); s.send(JSON.stringify({ t: 'join', room: sala.cod, name: sala.nome })) }
-      // Socket substituído não fala mais: só o atual reage. Se o atual foi
-      // substituído, outra aba com o mesmo sessionStorage (aba duplicada) tomou
-      // o lugar; religar faria as duas se expulsarem em ciclo.
+      // A replaced socket no longer speaks: only the current one reacts. If the
+      // current one was replaced, another tab with the same sessionStorage
+      // (duplicated tab) took its place; reconnecting causes mutual eviction.
       s.onclose = ev => {
         if (ws !== s) return
         sinalizacaoFechada(ev)
@@ -1805,8 +1803,8 @@
       religar = setTimeout(conectar, espera)
     }
 
-    // Conexão meio aberta não dispara onclose: o navegador só desiste quando o
-    // TCP desiste, minutos depois. Sem nenhuma mensagem em 45 s, descarta e religa.
+    // A half-open connection does not fire onclose: the browser gives up only
+    // when TCP does, minutes later. After 45 s without messages, discard and reconnect.
     function bater() {
       if (!sala || ws?.readyState !== 1) return
       const mudo = Date.now() - ultimoSinal
@@ -1822,8 +1820,7 @@
       limparAusentes()
     }
 
-    // Quem o servidor não lista e está com a mídia morta é fantasma (ver
-    // transporte.limparAusentes).
+    // An unlisted peer with dead media is a ghost (see transporte.limparAusentes).
     const limparAusentes = () => transporte.limparAusentes(naSala)
 
     function bemVindo(m) {
@@ -1840,8 +1837,8 @@
       if (m.aviso) avisar(m.aviso)
       transporte.entrar(m.peers.map(par => ({ id: par.id, nome: par.name })), { retomada: retomada && !trocou })
       if (m.sfu) transporte.atualizarCatalogo(m.sfu)
-      // Quem já estava na sala anuncia ao receber o peer-join; o lado que entra
-      // anuncia aqui, senão os outros o veriam de microfone aberto.
+      // Existing members announce on peer-join; the joiner announces here or
+      // others would see its microphone as open.
       anunciar()
       aplicarQualidade()
       atualizarDiag()
@@ -1875,8 +1872,8 @@
         redividir()
       }
       if (m.t === 'signal') receberSinal(m.from, m.data)
-      // Queda de sinalização (volta=true) não derruba mídia viva: a pessoa deve
-      // retomar o id em segundos. limparAusentes remove se a mídia morrer.
+      // Signaling outage (volta=true) does not drop live media: the person should
+      // resume its id in seconds. limparAusentes removes it if media dies.
       if (m.t === 'peer-left') {
         naSala.delete(m.id)
         if (!transporte.pessoaSaiu(m.id, { volta: m.volta }))
@@ -1885,11 +1882,11 @@
       }
     }
 
-    // ---------- credencial TURN ----------
-    // A credencial TURN da Cloudflare vale 5 min (orçamento: bloqueio que vale
-    // em minutos). Um minuto antes de vencer, busca outra e o transporte troca
-    // a configuração; quem está no relay refaz o ICE. O Worker diz a validade e,
-    // se negou o relay, o motivo, em cabeçalhos: o corpo é a lista de sempre.
+    // ---------- TURN credential ----------
+    // Cloudflare TURN credentials last 5 min (budget blocking takes effect in
+    // minutes). One minute before expiry, fetch another and update transport;
+    // relay peers restart ICE. The Worker sends validity and any relay denial
+    // reason in headers; the body stays the usual list.
     let renovacaoIce = null, falhasIce = 0
     async function buscarIce(cod) {
       const guest = disgalmAuth.isGuest(cod)
@@ -1919,13 +1916,13 @@
         if (r.negado) avisar(r.negado === 'limite' ? 'relay_cota' : 'relay_medicao')
         agendarIce(r.validade)
       } catch (e) {
-        // Rede fora por um instante: tenta de novo algumas vezes, sem aviso.
+        // Brief network outage: retry a few times without warning.
         telemetria('ice_renovacao_falhou', { erro: String(e.message).slice(0, 200), tentativa: ++falhasIce })
         if (sala?.cod === cod && falhasIce < 10) renovacaoIce = setTimeout(renovarIce, 20_000)
       }
     }
 
-    // Avisos do orçamento: uma vez por sala, sem religar nada.
+    // Budget warnings: once per room, without reconnecting anything.
     const AVISOS = {
       sfu_cota: 'SFU indisponível: limite gratuito próximo; compartilhamento continua direto.',
       sfu_cota_fonte: 'SFU indisponível: limite gratuito próximo; esta fonte não foi enviada.',
@@ -1972,8 +1969,8 @@
       conectar()
     }
 
-    // Sair da sala não sai do app: como no Discord, a lista de salas continua e
-    // o microfone é liberado até a próxima entrada.
+    // Leaving the room does not exit the app: as in Discord, the room list stays
+    // and the microphone is released until the next join.
     function sairDaSala() {
       if (!sala) return
       encerrarCiclosTela('saida_da_sala')
@@ -2028,7 +2025,7 @@
       } finally { trocando = false }
     }
 
-    // ---------- salas e perfil ----------
+    // ---------- rooms and profile ----------
 
     const SALA_PADRAO = 'galm'
     const nomeDeSala = v => String(v || '').trim().toLowerCase().replace(/\s+/g, '-').slice(0, 40)
@@ -2044,8 +2041,8 @@
       if (!lista.includes(cod)) gravarLocal('disgalm.salas', JSON.stringify([...lista, cod]))
       gravarLocal('disgalm.ultima', cod)
     }
-    // A sala não existe no servidor: cada nome vira uma sala quando alguém entra.
-    // Remover só tira o nome desta lista; quem tiver o nome ainda consegue entrar.
+    // Rooms do not exist on the server until someone joins a name. Removing one
+    // only removes it from this list; anyone with its name can still join.
     function esquecerSala(cod) {
       gravarLocal('disgalm.salas', JSON.stringify(salasConhecidas().filter(x => x !== cod)))
       if (lerLocal('disgalm.ultima') === cod) gravarLocal('disgalm.ultima', '')
@@ -2077,8 +2074,8 @@
       $('profile-account').textContent = perfil.email ? `Conta GALM · ${perfil.email}` : 'Convidado'
     }
 
-    // Apelido só existe se a pessoa escolheu um diferente do nome da conta;
-    // trocar o nome no GALM continua valendo para quem nunca personalizou.
+    // A nickname exists only when chosen differently from the account name;
+    // GALM name changes still apply to people who never customized it.
     function salvarPerfil(nome) {
       nome = nome.trim().slice(0, 24).trim()
       if (disgalmAuth.member()) {
@@ -2132,11 +2129,11 @@
       atualizarParticipantes()
     }
 
-    // Entrou ou saiu gente: o orçamento total se redivide por um número diferente
-    // de pares. Fica fora de atualizarDiag para não recursar com aplicarQualidade.
+    // People joined or left: redistribute total budget among a different peer
+    // count. Keep outside atualizarDiag to avoid recursion with aplicarQualidade.
     const redividir = () => { atualizarDiag(); if (telas.length) aplicarQualidade() }
 
-    // ---------- controles ----------
+    // ---------- controls ----------
 
     addEventListener('unhandledrejection', e => {
       log('ERRO não tratado:', e.reason?.message || e.reason)
@@ -2152,8 +2149,8 @@
       try { valor ? localStorage.setItem(chave, valor) : localStorage.removeItem(chave) }
       catch {}
     }
-    // Resolução, bitrate e limitação por participante são para depurar, não para
-    // quem só está na chamada: ficam escondidos até alguém ligar nos ajustes.
+    // Per-participant resolution, bitrate and limitation are diagnostics; hide
+    // them until enabled in settings.
     $('verstats').checked = lerLocal('disgalm.stats') === '1'
     $('sala').classList.toggle('stats', $('verstats').checked)
     $('verstats').onchange = () => {
@@ -2164,7 +2161,7 @@
     const nomeSalvo = () => lerLocal('disgalm.nome')
     const salvarNome = nome => gravarLocal('disgalm.nome', nome)
 
-    // Conta GALM entra sozinha; o formulário só aparece para convidado.
+    // GALM accounts join automatically; only guests see the form.
     $('entry-form').onsubmit = async ev => {
       ev.preventDefault()
       const convite = disgalmAuth.guestInvite()
@@ -2187,19 +2184,19 @@
       } finally { $('entrar').disabled = false; $('entrar').textContent = 'Entrar como convidado →' }
     }
 
-    // Som só quando o número de telas muda: cancelar o seletor não toca nada.
+    // Play sound only when screen count changes: cancelling the picker is silent.
     async function mexerNasTelas(acao) {
       const antes = telas.length
       await acao()
       if (telas.length !== antes) bip(telas.length > antes ? SONS.telaLigada : SONS.telaParada)
     }
     const novaTela = () => mexerNasTelas(() => adicionarTela().catch(e => log(`tela — ${e.name}: ${e.message}`)))
-    // Sem tela, o botão compartilha direto; com alguma, abre o menu para
-    // adicionar outra ou escolher qual parar.
+    // Without a screen, the button shares directly; otherwise open a menu to
+    // add another or choose which to stop.
     $('b-tela').onclick = () => telas.length ? alternarMenuTelas() : novaTela()
 
-    // App desktop: a bandeja mostra se o microfone e a tela estão abertos, e o
-    // menu dela chama estes comandos (com a janela fechada, inclusive).
+    // Desktop app: the tray shows mic and screen state, and its menu calls these
+    // commands even with the window closed.
     const avisarBandeja = () => desktop?.estado?.({ sala: sala?.cod || null, mic: !!sala && !estouMudo(), telas: telas.length })
     if (desktop) globalThis.disgalmComando = async c => {
       if (!sala) return 'fora da sala'
@@ -2223,7 +2220,7 @@
     addEventListener('keydown', ev => { if (ev.key === 'Escape') alternarMenuTelas(false) })
     $('palco-telas').onclick = ev => { const b = ev.target.closest?.('[data-tela]'); if (b) verTela(b.dataset.tela) }
 
-    // O celular só abre uma câmera por vez: fecha a atual antes de abrir a outra.
+    // A phone opens only one camera at a time: close the current one first.
     $('b-virar').onclick = async () => {
       if (!camStream) return
       const lado = ladoCam === 'environment' ? 'user' : 'environment'
@@ -2237,17 +2234,16 @@
       if (!!camStream !== ligada) bip(camStream ? SONS.camLigada : SONS.camDesligada, 'triangle')
     }
 
-    // Trocar de câmera com ela ligada: derruba e reabre no dispositivo novo.
+    // Switching an active camera closes and reopens it on the new device.
     $('camdev').onchange = async () => {
       if (!camStream) return
       pararCam()
       await alternarCam().catch(e => { log(`câmera — ${e.name}: ${e.message}`); telemetria('camera_erro', { erro: e.name }) })
     }
 
-    // Barulhinhos de mute/surdo sintetizados na hora: dois tons curtos, descendo
-    // ao cortar e subindo ao abrir. Surdo fica mais grave para se distinguir;
-    // câmera fica mais aguda e em onda triangular, um pouco mais brilhante;
-    // tela é um arpejo de três notas.
+    // Mute/deafen sounds synthesized on demand: two short tones, descending on
+    // disable and ascending on enable. Deafen is lower to distinguish it;
+    // camera is higher and triangular, a little brighter; screen is a three-note arpeggio.
     let ctxSom = null
     function bip(notas, tipo = 'sine') {
       ctxSom ??= new AudioContext()
@@ -2273,8 +2269,8 @@
       telaParada: [784, 659, 523], telaLigada: [523, 659, 784],
     }
 
-    // Ensurdecer também muta: não ouvir ninguém e continuar falando não é um estado válido.
-    // O botão do mic guarda a intenção mesmo sem track (pegarMic lê a classe).
+    // Deafen also mutes: not hearing anyone while still speaking is invalid.
+    // The mic button retains intent even without a track (pegarMic reads its class).
     let mudoAntesDeSurdo = false
     function definirMudo(mudo) {
       const t = micStream?.getAudioTracks()[0]
@@ -2292,7 +2288,7 @@
     $('b-mic').onclick = () => {
       if (!micStream?.getAudioTracks()[0]) return
       const mudo = !estouMudo()
-      // Abrir o mic ensurdecido tira dos dois, como no Discord.
+      // Opening the mic while deafened clears both, as in Discord.
       if (!mudo && surdo) definirSurdo(false)
       definirMudo(mudo)
       bip(mudo ? SONS.mudo : SONS.aberto)
@@ -2323,11 +2319,11 @@
       desenharTile(foco)
     }
 
-    // Na tela cheia o botão diz que sai, e os controles aparecem por 3 s: sem
-    // isso, só o Esc tirava dela (os controles só surgem com o mouse em cima).
-    // A tela cheia pega a área da sala inteira: palco ocupando tudo e a barra
-    // da chamada (microfone, áudio, telas, sair) flutuando embaixo. Barra e
-    // controles do palco aparecem ao mexer o mouse e somem depois de 3 s.
+    // In fullscreen the button indicates exit and controls appear for 3 s;
+    // otherwise only Esc exited (controls appeared only on hover). Fullscreen
+    // covers the whole room: stage fills it and call bar (mic, audio, screens,
+    // exit) floats below. Bar and stage controls appear on mouse movement and
+    // disappear after 3 s.
     const areaSala = $('area-sala')
     let capaTimer = null
     function mostrarControles() {
@@ -2336,14 +2332,14 @@
       $('palco').classList.add('mostrar-capa')
       clearTimeout(capaTimer)
       capaTimer = setTimeout(() => {
-        // Com o menu de telas aberto, a barra fica.
+        // Keep the bar visible while the screens menu is open.
         if (!$('menu-telas').hidden) return mostrarControles()
         areaSala.classList.remove('mostrar-controles')
         $('palco').classList.remove('mostrar-capa')
       }, 3000)
     }
-    // O Chromium manda mousemove quando o layout muda sob o cursor parado (a
-    // própria entrada na tela cheia): só vale se a posição mudou de verdade.
+    // Chromium sends mousemove when layout changes under a stationary cursor
+    // (including entering fullscreen): count only an actual position change.
     let ultimoXY = ''
     areaSala.onmousemove = e => {
       const xy = `${e.screenX},${e.screenY}`
@@ -2419,11 +2415,11 @@
       }
     }
 
-    // Ícones e estados dos controles da chamada.
+    // Call control icons and states.
     const UI_ICONS = {
       mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/>',
       headphones: '<path d="M3 14v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/>',
-      // Versões riscadas, como no Discord: o traço diz "desligado" sem depender da cor.
+      // Slashed versions, as in Discord: the slash says "off" without relying on color.
       'mic-off': '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/><path d="M3 3l18 18" stroke-width="2.4"/>',
       'headphones-off': '<path d="M3 14v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/><path d="M3 3l18 18" stroke-width="2.4"/>',
       camera: '<rect x="2" y="5" width="13" height="14" rx="3"/><path d="m15 9 7-4v14l-7-4"/>',
@@ -2450,7 +2446,7 @@
     function controle(id, label) {
       const icons = {'b-mic':'mic','b-surdo':'headphones','b-cam':'camera','b-virar':'flip','b-tela':'screen','b-settings':'settings','b-sair':'phone','b-pip':'pip','b-full':'full','b-maximize':'maximize'}
       const el = $(id)
-      // Em tela cheia, o mesmo botão vira "sair", com setas para dentro.
+      // In fullscreen the same button becomes "exit", with inward arrows.
       const icone = id === 'b-full' && document.fullscreenElement ? 'full-sair'
         : el.classList.contains('cortado') ? `${icons[id]}-off` : icons[id]
       el.innerHTML = svgIcon(icone) + `<span class="sr">${textoHtml(label)}</span>`
@@ -2466,7 +2462,7 @@
       document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = svgIcon(el.dataset.icon))
       for (const id of ['b-mic','b-surdo','b-cam','b-virar','b-tela','b-settings','b-sair','b-pip','b-full']) controle(id, $(id).title)
       setInterval(bater, BATIDA_MS)
-      // Voltar da rede ou do sono não precisa esperar o próximo batimento.
+      // Returning from network outage or sleep need not wait for the next heartbeat.
       addEventListener('online', () => { if (sala && (!ws || ws.readyState > 1)) conectar() })
       addEventListener('disgalm-token-refreshed', () => { if (sala) conectar() })
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') bater() })
@@ -2523,7 +2519,7 @@
         .catch(e => { log(`microfone — ${e.name}: ${e.message}`); $('ui-notice').textContent = 'Não foi possível trocar o filtro do microfone.' })
       $('micdev').onchange = () => trocarMicrofone($('micdev').value)
         .catch(e => { log(`microfone — ${e.name}: ${e.message}`); $('ui-notice').textContent = motivoMic(e) || 'Não foi possível trocar o microfone.' })
-      // Fone conectado ou removido no meio da chamada aparece no seletor sem recarregar.
+      // Headphones connected or removed mid-call appear in the picker without reload.
       navigator.mediaDevices?.addEventListener('devicechange', () => listarMics().catch(() => {}))
       $('b-gravar').onclick = () => {
         $('b-gravar').disabled = true

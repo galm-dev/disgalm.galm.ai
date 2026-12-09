@@ -1,12 +1,12 @@
-// Captura o áudio do sistema por WASAPI process loopback, excluindo (ou
-// incluindo só) a árvore de processos de um PID. O navegador não sabe fazer
-// isso: o getDisplayMedia leva o sistema inteiro, inclusive a voz do Discord.
+// Capture system audio via WASAPI process loopback, excluding (or including
+// only) a PID's process tree. Browsers cannot do this: getDisplayMedia captures
+// the whole system, including Discord voice.
 //
-// Exige Windows 10 build 20348+ (na prática, Windows 11). Em build anterior o
-// ActivateAudioInterfaceAsync falha e o JS cai no áudio do getDisplayMedia.
+// Requires Windows 10 build 20348+ (effectively Windows 11). On earlier builds
+// ActivateAudioInterfaceAsync fails and JS falls back to getDisplayMedia audio.
 //
-// O áudio sai em float32 estéreo intercalado a 48 kHz, em pacotes de ~10 ms,
-// por uma ThreadSafeFunction: a thread de captura nunca bloqueia no JS.
+// Output interleaved stereo float32 at 48 kHz in ~10 ms packets through a
+// ThreadSafeFunction: the capture thread never blocks on JS.
 
 #include <windows.h>
 #include <audioclient.h>
@@ -51,8 +51,8 @@ std::string hex(HRESULT hr) {
   return b;
 }
 
-// O ActivateAudioInterfaceAsync exige um handler ágil (FtmBase dá o
-// IAgileObject); a resposta chega numa thread do sistema.
+// ActivateAudioInterfaceAsync requires an agile handler (FtmBase provides
+// IAgileObject); the response arrives on a system thread.
 class Ativador
     : public RuntimeClass<RuntimeClassFlags<ClassicCom>, FtmBase, IActivateAudioInterfaceCompletionHandler> {
  public:
@@ -185,7 +185,7 @@ class Captura : public Napi::ObjectWrap<Captura> {
 
   void Rodar() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    // MMCSS: o agendador trata esta thread como áudio (menos atraso a acordar).
+    // MMCSS: the scheduler treats this as an audio thread (less wake delay).
     DWORD tarefa = 0;
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &tarefa);
     Capturar();
@@ -196,9 +196,9 @@ class Captura : public Napi::ObjectWrap<Captura> {
   }
 
   void Capturar() {
-    // Pede float32 a 48 kHz e deixa o mixer converter. Se o motor recusar,
-    // tenta PCM 16 bits; um IAudioClient que falhou no Initialize não serve
-    // para outra tentativa, então reativa.
+    // Request float32 at 48 kHz and let the mixer convert. If the engine refuses,
+    // try 16-bit PCM; an IAudioClient that failed Initialize cannot be reused,
+    // so reactivate it.
     ComPtr<IAudioClient> cliente;
     bool flutuante = true;
     HRESULT hr = S_OK;
@@ -245,7 +245,7 @@ class Captura : public Napi::ObjectWrap<Captura> {
         }
         captura->ReleaseBuffer(quadros);
       }
-      // Dispositivo trocado ou removido: o JS reabre a captura.
+      // Device changed or removed: JS reopens capture.
       if (FAILED(hr)) { Erro("captura", hr); break; }
       if (!lote.empty()) {
         Enviar(new Mensagem{Mensagem::Dados, std::move(lote), {}});
@@ -257,7 +257,7 @@ class Captura : public Napi::ObjectWrap<Captura> {
   }
 };
 
-// [{ pid, ppid, nome }] de todos os processos, para achar a raiz do Discord.
+// [{ pid, ppid, nome }] for all processes, to find the Discord root.
 Napi::Value ListarProcessos(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   auto lista = Napi::Array::New(env);
@@ -276,8 +276,8 @@ Napi::Value ListarProcessos(const Napi::CallbackInfo& info) {
   return lista;
 }
 
-// Momento da criação, em ms desde 1601. O Windows reusa PID: um "pai" criado
-// depois do filho não é o pai de verdade, e sim um processo novo no PID antigo.
+// Creation time in ms since 1601. Windows reuses PIDs: a "parent" created
+// after its child is a new process using the old PID, not the real parent.
 Napi::Value CriadoEm(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   DWORD pid = info[0].As<Napi::Number>().Uint32Value();
@@ -293,9 +293,9 @@ Napi::Value CriadoEm(const Napi::CallbackInfo& info) {
   return Napi::Number::New(env, static_cast<double>(u.QuadPart / 10000));
 }
 
-// Sessões de áudio da saída padrão: [{ pid, ativa, sistema }]. Com elas o JS
-// sabe quem toca som e abre uma captura INCLUDE por árvore, para excluir mais
-// de um processo (o Disgalm e o Discord) ao mesmo tempo.
+// Default-output audio sessions: [{ pid, ativa, sistema }]. JS uses these to
+// find who plays audio and open one INCLUDE capture per tree, excluding more
+// than one process (Disgalm and Discord) at once.
 Napi::Value SessoesDeAudio(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   auto lista = Napi::Array::New(env);

@@ -1,334 +1,318 @@
 # Disgalm
 
-Sala de voz, vídeo e tela em https://disgalm.galm.ai. O Worker Cloudflare entrega
-os assets e as credenciais TURN temporárias; um Durable Object faz a sinalização
-WebSocket por sala. A mídia WebRTC passa entre os participantes ou pelo TURN.
+Voice, video and screen-sharing rooms at https://disgalm.galm.ai. A Cloudflare
+Worker serves assets and temporary TURN credentials; a Durable Object handles
+WebSocket signaling per room. WebRTC media travels between participants or via TURN.
 
-## Acesso
+## Access
 
-O navegador usa o client público `disgalm` do https://auth.galm.ai com OAuth
-authorization code + PKCE S256. O único redirect registrado é
-`https://disgalm.galm.ai/auth/callback`. Não há client secret. O access token
-fica só na memória da aba. A troca do code e os refreshes passam pelo Worker
-(`POST /auth/code`, `/auth/refresh`), que guarda o refresh rotativo no cookie
-`__Host-disgalm_refresh` (HttpOnly, Secure, SameSite=Strict, 30 dias) e nunca o
-entrega ao JavaScript. Ao recarregar, o app troca esse cookie por um access token
-novo e pula a tela de login. As abas serializam a troca com Web Locks, porque o
-auth derruba a família se um refresh já usado voltar. "Sair da conta", no perfil,
-chama `POST /auth/logout`: o Worker revoga a família no auth e apaga o cookie. A
-sessão do próprio auth.galm.ai (7 dias) continua, então entrar de novo pode não
-pedir login. O auth concede `disgalm:use` a toda conta cadastrada, inclusive novos
-cadastros.
+The browser uses the public `disgalm` client at https://auth.galm.ai with OAuth
+authorization code + PKCE S256. The only registered redirect is
+`https://disgalm.galm.ai/auth/callback`. There is no client secret. The access
+token stays in tab memory. Code exchange and refresh go through the Worker
+(`POST /auth/code`, `/auth/refresh`), which stores the rotating refresh token in
+the `__Host-disgalm_refresh` cookie (HttpOnly, Secure, SameSite=Strict, 30 days)
+and never exposes it to JavaScript. On reload, the app exchanges the cookie for
+a new access token and skips login. Tabs serialize the exchange with Web Locks:
+auth revokes the family if a used refresh token returns. "Sair da conta" in the
+profile calls `POST /auth/logout`; the Worker revokes the family and clears the
+cookie. The auth.galm.ai session itself (7 days) remains, so signing in again may
+not prompt for login. Auth grants `disgalm:use` to every registered account,
+including new registrations.
 
-Depois do login, o app entra direto na sala pedida em `?sala=`, na última sala
-usada neste navegador ou em `galm`. Nome e foto vêm do `/userinfo` do auth; sem
-nome, vale a parte do email antes do `@`. Clicar no perfil, no canto inferior da
-barra lateral, troca o nome exibido; o apelido fica salvo no navegador e vai aos
-outros participantes no anúncio de estado. A barra lateral lista as salas já
-usadas neste navegador e cria salas novas; trocar de sala ou clicar em **Sair**
-não recarrega a página nem pede login de novo.
+After login, the app joins the room in `?sala=`, the last room used in this
+browser, or `galm`. Name and photo come from auth's `/userinfo`; without a name,
+the part of the email before `@` is used. Clicking the profile at the bottom of
+the sidebar changes the displayed name; the nickname is saved in the browser
+and sent to other participants in the state announcement. The sidebar lists
+rooms used in this browser and creates rooms; switching rooms or clicking
+**Sair** does not reload the page or require another login.
 
-O Worker exige JWT ES256 válido com `iss` do auth, `aud=disgalm`,
-`scope=disgalm:use` e `amr` contendo `passkey` antes de responder `/ice` ou abrir
-`/ws`. O navegador envia o token de WebSocket em `Sec-WebSocket-Protocol`, não na
-URL; a origem também precisa ser a do próprio Disgalm. O Durable Object fecha
-o socket quando o access token vence. O cliente renova o token em memória e
-retoma a sinalização antes disso, sem interromper a mídia. Remover o grant ou
-desativar a conta no auth corta novas emissões; tokens já emitidos duram no
-máximo 10 minutos.
+Before responding to `/ice` or opening `/ws`, the Worker requires a valid ES256
+JWT with auth's `iss`, `aud=disgalm`, `scope=disgalm:use` and an `amr` containing
+`passkey`. The browser sends the WebSocket token in `Sec-WebSocket-Protocol`, not
+the URL; the origin must also be Disgalm's. The Durable Object closes the socket
+when the access token expires. The client renews its in-memory token and resumes
+signaling beforehand without interrupting media. Removing the grant or disabling
+the auth account stops new issuance; issued tokens last at most 10 minutes.
 
-Uma pessoa com conta GALM que já esteja conectada à sala pode clicar em
-**Convidar**. O Worker cria um link específico daquela sala, válido por 24 horas,
-que pode ser usado por várias pessoas. O convite fica no fragmento da URL e a
-página o remove ao abrir. O navegador do convidado recebe um cookie HttpOnly,
-Secure e SameSite=Lax, também válido até o fim do convite. O convidado não
-precisa de login e não pode criar outro convite nem entrar em outra sala. Ele
-precisa que pelo menos um membro GALM esteja conectado para ingressar ou
-reconectar. O limite da sala continua em quatro pessoas no total. Para encerrar
-um convite antes do prazo, ainda é necessário remover seu registro no Durable
-Object da sala; não há botão de revogação na interface.
+A GALM account holder already connected to a room can click **Convidar**. The
+Worker creates a room-specific link valid for 24 hours and usable by multiple
+people. The invitation is in the URL fragment, which the page removes on open.
+The guest browser gets an HttpOnly, Secure, SameSite=Lax cookie valid until the
+invitation expires. Guests need no login and cannot create invitations or enter
+another room. At least one GALM member must be connected for them to join or
+reconnect. The room limit remains four people total. Ending an invitation early
+still requires removing its record from the room's Durable Object; the interface
+has no revocation button.
 
-Os arquivos estáticos são públicos, mas não concedem acesso à sala nem ao
-TURN sem conta ou convite.
+Static files are public but do not grant room or TURN access without an account
+or invitation.
 
-## Microfone
+## Microphone
 
-Em **Ajustes**, a supressão de ruído do microfone tem quatro modos: RNNoise,
-que é o padrão, DeepFilterNet, filtro do navegador ou desligada. A escolha
-fica salva no navegador e vale na hora, inclusive no meio da chamada, porque a
-track enviada é trocada sem renegociar. Nos dois modos neurais, o navegador
-cuida só do eco e do ganho, e a voz passa por um AudioWorklet antes de ir aos
-pares. O RNNoise (`public/rnnoise-worklet.js`) é leve e acrescenta 10 ms. O
-DeepFilterNet3 (`public/deepfilter-worklet.js`) tira bem mais ruído, inclusive
-teclado e cliques, mas acrescenta 40 ms e baixa um WASM de 12 MB na primeira
-vez. Os binários estão em `public/vendor/`, com a origem e as licenças. Se o
-filtro escolhido não carregar, a chamada usa o filtro do navegador e registra o
-motivo no diagnóstico.
+Under **Ajustes**, microphone noise suppression has four modes: RNNoise (the
+default), DeepFilterNet, browser filtering or off. The choice is saved in the
+browser and applies immediately, even during a call, because the outgoing track
+is replaced without renegotiation. In both neural modes the browser handles only
+echo and gain, and voice passes through an AudioWorklet before reaching peers.
+RNNoise (`public/rnnoise-worklet.js`) is lightweight and adds 10 ms.
+DeepFilterNet3 (`public/deepfilter-worklet.js`) removes much more noise, including
+keyboard and clicks, but adds 40 ms and downloads a 12 MB WASM on first use.
+Binaries, sources and licenses are in `public/vendor/`. If the chosen filter
+fails to load, the call uses the browser filter and records why in diagnostics.
 
-**Testar microfone** grava sem limite de tempo e só toca depois que a pessoa
-para de falar. Com um filtro neural, grava duas faixas do mesmo trecho, antes e
-depois do filtro. As gravações ficam só na memória da aba e são descartadas na
-próxima gravação. Fora de uma sala, o teste abre o microfone só durante a
-gravação.
+**Testar microfone** records without a time limit and plays only after the person
+stops speaking. With a neural filter it records the same segment before and after
+filtering. Recordings stay in tab memory and are discarded on the next recording.
+Outside a room, the test opens the microphone only while recording.
 
-## Várias telas
+## Multiple screens
 
-Sem tela compartilhada, o botão **Tela** compartilha direto. Com alguma, ele
-mostra quantas e abre um menu: **Adicionar tela** abre o seletor de novo, e
-cada tela tem seu **Parar**, com o tipo (monitor, janela ou aba) para saber
-qual é. Só uma tela leva o áudio do sistema; nas outras ele tocaria em dobro.
-Quem assiste escolhe no palco qual tela ver, por pessoa. Todas as telas vão a
-todos os pares e dividem o teto de bitrate da tela. Recapturar refaz só a
-primeira. Um cliente de versão anterior vê só a primeira ou as duas primeiras.
+With no screen shared, **Tela** shares directly. Otherwise it shows the count
+and opens a menu: **Adicionar tela** opens the picker again, and each screen has
+its own **Parar** with its type (monitor, window or tab) for identification. Only
+one screen carries system audio; on others it would play twice. Viewers choose
+which screen to see on stage per person. All screens go to all peers and share
+the screen bitrate ceiling. Recapture replaces only the first. Older clients see
+only the first one or two.
 
-## Captura, pessoas e transporte
+## Capture, people and transport
 
-O cliente continua sem bundler: o `index.html` carrega scripts clássicos, na
-ordem. `public/fontes.js` guarda o que a aba publica como fontes lógicas (`mic`,
-`camera`, `tela-video`, `tela-audio`), com id, dono e geração. Vídeo e áudio
-da mesma tela levam o mesmo id de tela, e recapturar sobe a geração sem mudar o
-id. `public/transporte.js` descreve o contrato do transporte, e
-`public/transporte-mesh.js` o implementa com uma `RTCPeerConnection` por
-pessoa: criação, negociação perfeita, Opus estéreo, canal `telemetria` e
-remoção. O `index.html` fica com a captura, a sinalização, as pessoas (o mapa
-`pessoas`, separado do mapa de conexões `pares`) e o diagnóstico. O anúncio de
-estado leva o catálogo de fontes em `fontes`; clientes anteriores ignoram o
-campo. Roteiro de regressão em `tests/transporte.md`.
+The client still has no bundler: `index.html` loads classic scripts in order.
+`public/fontes.js` stores what the tab publishes as logical sources (`mic`,
+`camera`, `tela-video`, `tela-audio`) with id, owner and generation. A screen's
+video and audio share a screen id; recapture increments generation without
+changing the id. `public/transporte.js` describes the transport contract, and
+`public/transporte-mesh.js` implements it with one `RTCPeerConnection` per
+person: creation, perfect negotiation, stereo Opus, `telemetria` channel and
+removal. `index.html` handles capture, signaling, people (the `pessoas` map,
+separate from connection map `pares`) and diagnostics. State announcements carry
+the source catalog in `fontes`; older clients ignore it. See the regression
+guide in `tests/transporte.md`.
 
-## SFU da Cloudflare (ensaio, fase 1)
+## Cloudflare SFU (trial, phase 1)
 
-`public/transporte-cloudflare.js` implementa o mesmo contrato sobre o
-[Cloudflare Realtime SFU](https://developers.cloudflare.com/realtime/sfu/): uma
-conexão só por cliente, cada fonte publicada uma vez e assinatura em camada
-única do que está no catálogo da sala. O navegador nunca chama a API do SFU.
-Ele pede ao Worker (`POST /sfu?sala=…`) uma das operações `sessao`,
-`publicar`, `assinar`, `renegociar`, `fechar` e `encerrar`, e
-`worker/src/sfu.js` faz a chamada com o App Secret depois de conferir:
+`public/transporte-cloudflare.js` implements the same contract over
+[Cloudflare Realtime SFU](https://developers.cloudflare.com/realtime/sfu/): one
+connection per client, each source published once, and single-layer subscriptions
+to the room catalog. The browser never calls the SFU API. It requests one of
+`sessao`, `publicar`, `assinar`, `renegociar`, `fechar` or `encerrar` from the
+Worker (`POST /sfu?sala=…`); `worker/src/sfu.js` calls the API with the App
+Secret after checking:
 
-- membro GALM pelo bearer ou convidado pelo cookie, como no `/ice`;
-- a conexão viva com aquele id na sala, pela chave que o welcome entregou a
-  ela (o Durable Object guarda só o hash), com o mesmo `sub` ou um convite que
-  ainda vale, dentro do prazo do token e da conexão;
-- que a sessão é de quem pede, que os mids a fechar são dessa sessão e que o
-  alvo da assinatura está no catálogo, publicado por quem está na sala.
+- GALM member by bearer or guest by cookie, as with `/ice`;
+- a live room connection with that id and the key sent in its welcome (the
+  Durable Object keeps only the hash), with the same `sub` or a still-valid
+  invitation, within token and connection expiry;
+- session ownership, that mids being closed belong to that session, and that
+  the subscription target is in the catalog and published by someone present.
 
-O cliente não manda nem recebe `sessionId` de outra pessoa nem `trackName`.
-Catálogo, sessões e versão da sala ficam no storage do Durable Object e
-sobrevivem à hibernação. Não há timer novo no objeto, e o ping continua com
-resposta automática.
+The client neither sends nor receives another person's `sessionId` or `trackName`.
+The catalog, sessions and room version live in Durable Object storage and survive
+hibernation. The object has no new timer; ping still receives an automatic reply.
 
-O welcome diz o modo: `modo: 'sfu'` com `sfu: { chave, versao, fontes }`, ou
-`modo: 'mesh'`. Quem abre a sala vazia decide o modo da chamada. O SFU só liga
-se a sala estiver em `SFU_SALAS`, os secrets do app existirem, o cliente
-mandar `cap=sfu1` e o orçamento liberar. Cliente antigo fica na malha. Se a
-chamada já está em SFU, ele não entra: recebe um welcome com uma única
-"pessoa" chamada "Recarregue o Disgalm" e o fechamento com motivo
-`substituída`, que o faz parar de religar. Cliente anterior a 01/10, sem `aba`,
-recebe `cheia`. Se o cliente antigo abriu a sala, a chamada inteira fica na
-malha. O limite continua 4.
+The welcome states the mode: `modo: 'sfu'` with `sfu: { chave, versao, fontes }`,
+or `modo: 'mesh'`. Whoever opens an empty room chooses the call mode. SFU starts
+only if the room is in `SFU_SALAS`, app secrets exist, the client sends
+`cap=sfu1` and the budget permits it. Old clients stay in mesh. If a call is
+already using SFU, an old client cannot join: it receives a welcome with one
+fictional "person" named "Recarregue o Disgalm" and a close reason `substituída`,
+which stops retries. A client from before 01/10 without `aba` receives `cheia`.
+If an old client opened the room, the entire call stays in mesh. The limit remains 4.
 
-Telemetria do SFU, sem nome, email, token, chave nem IP: `sfu_sessao_criada`,
-`sfu_sessao_fechada`, `sfu_publicou`, `sfu_assinou`, `sfu_api_erro` e
-`sfu_recusado` do Worker; `sfu_conexao`, `sfu_erro` e `sfu_bytes` (bytes por
-fonte, envio e recebimento) do navegador.
+SFU telemetry contains no name, email, token, key or IP: `sfu_sessao_criada`,
+`sfu_sessao_fechada`, `sfu_publicou`, `sfu_assinou`, `sfu_api_erro` and
+`sfu_recusado` from the Worker; `sfu_conexao`, `sfu_erro` and `sfu_bytes` (bytes
+per source, sent and received) from the browser.
 
-### O que criar para o ensaio
+### Trial setup
 
-1. No painel da Cloudflare, **Realtime → Serverless SFU**
-   (<https://dash.cloudflare.com/?to=/:account/realtime/sfu>), crie um app só
-   para o Disgalm, por exemplo `disgalm-ensaio`. Guarde o **App ID** e o
-   **App Secret**.
-2. Em `worker/`, grave os dois como secrets (o valor é pedido no terminal e
-   não fica no histórico):
+1. In the Cloudflare dashboard, **Realtime → Serverless SFU**
+   (<https://dash.cloudflare.com/?to=/:account/realtime/sfu>), create an app
+   for Disgalm, for example `disgalm-ensaio`. Keep the **App ID** and **App Secret**.
+2. In `worker/`, store both as secrets (the terminal prompts for the value and
+   it does not enter shell history):
 
    ```sh
    npx wrangler secret put SFU_APP_ID
    npx wrangler secret put SFU_APP_SECRET
    ```
 
-   Com o valor no cofre (seção "Segredos", no fim), o comando passa a ser
+   With the value in the vault (see "Secrets" below), use
    `fleet secret publish segredos.json --var SFU_APP_SECRET`.
 
-   Também podem ir em `local/turn.env` e subir com `./secrets.sh`.
-3. Escolha uma sala só para o ensaio, por exemplo `ensaio-sfu`, e ponha o nome
-   em `SFU_SALAS` no `worker/wrangler.toml`. Use minúsculas, como na URL, e
-   separe várias salas por vírgula: `SFU_SALAS = "ensaio-sfu"`. Depois,
-   publique o Worker.
-4. Para desligar, deixe `SFU_SALAS = ""` e publique. Todas as salas voltam à
-   malha na próxima chamada. Apagar os secrets tem o mesmo efeito.
+   They can also go in `local/turn.env` and be published with `./secrets.sh`.
+3. Choose a room for the trial, for example `ensaio-sfu`, and put its name in
+   `SFU_SALAS` in `worker/wrangler.toml`. Use lowercase, as in the URL, and
+   separate multiple rooms with commas: `SFU_SALAS = "ensaio-sfu"`. Deploy the Worker.
+4. To turn it off, set `SFU_SALAS = ""` and deploy. All rooms return to mesh
+   on the next call. Removing the secrets has the same effect.
 
-Roteiro do ensaio real em `tests/sfu.md`.
+See `tests/sfu.md` for the real trial procedure.
 
-## Orçamento da franquia do Realtime
+## Realtime allowance budget
 
-SFU e TURN da Cloudflare dividem 1.000 GB de saída por mês, e a Cloudflare não
-tem teto de gasto. O bloqueio é nosso, em `worker/src/orcamento.js`: um Durable
-Object `Orcamento` para a conta toda guarda o último retrato do consumo e as
-reservas do que foi autorizado e ainda não aparece na medição.
+Cloudflare SFU and TURN share 1,000 GB of monthly egress, and Cloudflare has no
+spending cap. Our guard in `worker/src/orcamento.js` uses one account-wide
+`Orcamento` Durable Object to store the latest usage snapshot and reservations
+for authorized usage not yet reflected in measurements.
 
-- **Uso protegido** = TURN medido + reservas TURN depois da medição + SFU (o
-  maior entre o medido e o teto das assinaturas autorizadas no mês) + reservas
-  SFU até a próxima medição + 10 GB de margem.
-- **90%**: o gateway nega publicações e assinaturas novas no SFU, e uma sala de
-  ensaio que abre já vai para a malha, com o aviso "SFU indisponível: limite
+- **Protected usage** = measured TURN + TURN reservations since measurement +
+  SFU (the greater of measured usage and monthly authorized subscription
+  ceilings) + SFU reservations until the next measurement + 10 GB margin.
+- **90%**: the gateway denies new SFU publications and subscriptions; a trial
+  room opening then uses mesh with the warning "SFU indisponível: limite
   gratuito próximo; compartilhamento continua direto".
-- **98%**: o `/ice` para de emitir TURN da Cloudflare (fica STUN e o coturn de
-  casa, se houver), com o aviso "Relay indisponível: cota gratuita reservada".
-- **Sem medição válida** (retrato ausente, incompleto, de outro mês ou com
-  mais de 75 min): nega os dois. Antes de negar, o objeto tenta uma coleta
-  pontual, no máximo a cada 5 min.
-- **Credencial TURN de 5 min**, com `customIdentifier` `disgalm` ou
-  `disgalm-sfu` (o relay até o SFU não é cobrado de novo). O cliente busca o
-  `/ice` de novo um minuto antes de vencer, troca a configuração das conexões
-  e refaz o ICE de quem está no relay. Quando a credencial vence, a Cloudflare
-  para de cobrar e derruba a alocação.
+- **98%**: `/ice` stops issuing Cloudflare TURN (STUN and home coturn, if any,
+  remain), with the warning "Relay indisponível: cota gratuita reservada".
+- **No valid measurement** (snapshot missing, incomplete, from another month or
+  over 75 min old): deny both. Before denying, the object attempts an on-demand
+  collection at most once per 5 min.
+- **5 min TURN credential**, with `customIdentifier` `disgalm` or `disgalm-sfu`
+  (relay to SFU is not charged again). The client fetches `/ice` one minute
+  before expiry, updates connection configuration and restarts ICE for relay
+  peers. On expiry Cloudflare stops charging and drops the allocation.
 
-A medição vem do cron horário, pelo GraphQL Analytics: o TURN do dataset
-documentado `callsTurnUsageAdaptiveGroups`
-(<https://developers.cloudflare.com/realtime/turn/analytics/>); o SFU do
-`callsUsageAdaptiveGroups`, que está no schema do GraphQL mas não na
-documentação. Por isso a parte do SFU nunca fica abaixo do teto do que o
-gateway autorizou no mês, e vale só esse teto se a consulta falhar
-(`sfu_uso_falhou`).
+Hourly cron collects GraphQL Analytics measurements: TURN from the documented
+`callsTurnUsageAdaptiveGroups` dataset
+(<https://developers.cloudflare.com/realtime/turn/analytics/>); SFU from
+`callsUsageAdaptiveGroups`, present in the GraphQL schema but undocumented.
+SFU usage therefore never falls below the monthly gateway-authorized ceiling;
+if the query fails, that ceiling alone applies (`sfu_uso_falhou`).
 
-Eventos: `orcamento_snapshot`, `orcamento_snapshot_vencido`,
-`rota_cota_bloqueio` (negações iguais em sequência viram uma linha),
-`sfu_uso_falhou`, e do navegador `ice_renovado`, `ice_renovacao_falhou` e
-`aviso_cota`. Nenhum leva nome, email, token, credencial nem IP.
+Events: `orcamento_snapshot`, `orcamento_snapshot_vencido`,
+`rota_cota_bloqueio` (consecutive identical denials become one line),
+`sfu_uso_falhou`, and browser events `ice_renovado`, `ice_renovacao_falhou`
+and `aviso_cota`. None contains names, email, tokens, credentials or IPs.
 
-**Modo sem medição** (o atual, por decisão do Marcus: sem
-`CF_ANALYTICS_TOKEN`). Sem `CF_ACCOUNT_ID` ou `CF_ANALYTICS_TOKEN`, o cron não
-faz nada e o orçamento não consulta a analytics:
+**Unmeasured mode** (currently in use when `CF_ANALYTICS_TOKEN` is unset).
+Without `CF_ACCOUNT_ID` or `CF_ANALYTICS_TOKEN`, cron does nothing and the
+budget does not query analytics:
 
-- o TURN da Cloudflare não é bloqueado, como antes do orçamento, mas continua
-  com a credencial de 5 min e a renovação;
-- o SFU conta só o que o gateway autorizou no mês (teto de cada assinatura ×
-  tempo aberta), guardado no storage do objeto, que zera na virada do mês
-  (UTC). Em 90% desse total, nega publicar e assinar, como no modo medido.
-  Retrato vencido não bloqueia nada;
-- `orcamento_modo` vai ao Better Stack uma vez por dia (no primeiro pedido do
-  dia) e na troca de modo, com `sfu_estimado_gb_mes` e `uso_protegido_pct`.
+- Cloudflare TURN is not blocked, as before the budget, but still uses and
+  renews the 5 min credential;
+- SFU counts only monthly gateway authorizations (each subscription's ceiling
+  × time open), stored in the object and reset at UTC month rollover. At 90% it
+  denies publish and subscribe, as in measured mode. An expired snapshot blocks nothing;
+- `orcamento_modo` goes to Better Stack once daily (on the first request) and
+  on mode changes, with `sfu_estimado_gb_mes` and `uso_protegido_pct`.
 
-Com os dois secrets gravados, o mesmo código volta ao modo medido do começo
-desta seção, sem mudança nem migração.
+With both secrets stored, the same code returns to measured mode without a
+change or migration.
 
-## Diagnóstico
+## Diagnostics
 
-As estatísticas de vídeo por participante (resolução, bitrate, limitação) só
-aparecem com **Ajustes → Mostrar estatísticas de vídeo nos participantes**.
+Per-participant video statistics (resolution, bitrate, limitation) appear only
+with **Ajustes → Mostrar estatísticas de vídeo nos participantes** enabled.
 
-Cada navegador manda eventos das próprias conexões a `POST /telemetria`, a cada
-10 s e ao sair: servidores ICE, tipos de candidato, estados de ICE e conexão,
-caminho escolhido, pares de candidatos na falha, tracks recebidas e sua
-classificação, transições de qualidade, erros de câmera e de negociação. O
-Worker exige membro GALM ou convidado da sala e a origem própria. Ele limita o
-lote a 100 eventos e 64 KiB e acrescenta sala, papel e `sub`. Os logs do Worker
-(TURN da Cloudflare e entrada e saída na sala) seguem o mesmo caminho. Na
-entrada, cada par existente leva `mesmoIpPublico`: o Durable Object compara
-hashes com sal do `CF-Connecting-IP` e nunca loga o IP. Os eventos não levam
-nome, email, IP, SDP nem credencial; os pares aparecem pelo id de conexão.
+Every browser sends events about its own connections to `POST /telemetria` every
+10 s and on exit: ICE servers, candidate types, ICE and connection states,
+selected path, candidate pairs on failure, received tracks and classification,
+quality transitions, camera and negotiation errors. The Worker requires a GALM
+member or room guest and the app's origin. It limits each batch to 100 events and
+64 KiB and adds room, role and `sub`. Worker logs (Cloudflare TURN and room
+entry/exit) follow the same path. On entry, each existing peer carries
+`mesmoIpPublico`: the Durable Object compares salted `CF-Connecting-IP` hashes
+and never logs the IP. Events contain no name, email, IP, SDP or credential;
+peers appear by connection id.
 
-Tudo vai ao `console.log` do Worker. Com os secrets `BETTERSTACK_TOKEN` e
-`BETTERSTACK_HOST`, também vai ao Better Stack. O plano gratuito do Workers não
-tem Logpush, então o próprio Worker faz o envio.
+Everything goes to the Worker's `console.log`. With `BETTERSTACK_TOKEN` and
+`BETTERSTACK_HOST` secrets it also goes to Better Stack. The Workers free plan
+has no Logpush, so the Worker sends it itself.
 
-Para investigar uma tela que perde fluidez com o tempo, filtre a sala na fonte
-Disgalm e ordene por horário. `ciclo_tela` marca início, fim e recaptura.
-Cada novo compartilhamento ganha outro `stream`; recapturar preserva o stream
-e sobe a `geracao`. Esses dois campos ligam o emissor aos receptores. A
-`idadeMs` do emissor conta desde o início daquela geração.
+To investigate a screen that becomes less smooth over time, filter the room in
+the Disgalm source and order by time. `ciclo_tela` marks start, end and recapture.
+Each new share gets another `stream`; recapture preserves the stream and
+increments `geracao`. These fields connect sender to receivers. The sender's
+`idadeMs` counts from the start of that generation.
 
-A cada 10 s, `captura_tela` compara quadros consecutivos da track original
-por 1,5 s em uma imagem reduzida a 96 × 54. Só envia contagens. Divida
-`mudancas` pela duração em segundos para estimar mudanças visíveis por segundo.
-Detalhes pequenos podem desaparecer na redução. Confira `comparacoes` e
-`quadrosObservados` antes de interpretar zero mudanças. Um cliente sem acesso
-aos quadros registra `observacao=indisponivel`.
+Every 10 s, `captura_tela` compares consecutive frames from the original track
+for 1.5 s at a reduced 96 × 54 resolution. It sends only counts. Divide
+`mudancas` by duration in seconds to estimate visible changes per second. Small
+details may disappear at reduced resolution. Check `comparacoes` and
+`quadrosObservados` before interpreting zero changes. A client without frame
+access records `observacao=indisponivel`.
 
-`envio_tela` com a mesma `janela` do emissor inclui os contadores da fonte e
-do encoder, bitrate, limitação e estimativa de rede para cada destino.
-`cargaConcorrente` soma os kbps de payload RTP de áudio e dos outros vídeos
-no mesmo transporte. `filaEnvioMsPorPacote` é o atraso médio local de envio
-dos pacotes de tela enviados na janela. Se nenhum saiu, a média fica ausente.
-Compare essas medidas com o alvo do encoder e a estimativa de banda do par.
-`recepcao_tela` inclui decodificação, descartes, perda, jitter e congelamentos.
-O receptor amostra no próprio relógio. Cruze por stream, geração e horário.
-Os totais RTP permitem calcular deltas entre janelas do mesmo SSRC.
+`envio_tela` with the same sender `janela` includes source and encoder counters,
+bitrate, limitation and network estimate for each destination. `cargaConcorrente`
+sums RTP payload kbps for audio and other videos on the same transport.
+`filaEnvioMsPorPacote` is the local mean send delay for screen packets sent in
+the window; if none were sent, the mean is absent. Compare these measures with
+the encoder target and peer bandwidth estimate. `recepcao_tela` includes decode,
+drops, loss, jitter and freezes. The receiver samples on its own clock. Match by
+stream, generation and time. RTP totals allow deltas between windows of one SSRC.
 
-De hora em hora (cron `10 * * * *`), o Worker consulta o consumo do TURN da
-Cloudflare e manda o evento `turn_uso`: `egress_bytes_periodo` e
-`ingress_bytes_periodo` da hora cheia anterior, `egress_bytes_mes`,
-`ingress_bytes_mes`, `egress_gb_mes` e `cota_pct` do mês corrente em UTC. Só o
-egress é cobrado, e os 1.000 GB grátis por mês são divididos com o SFU. Falha
-na consulta vira `turn_uso_falhou`. O dado vem do dataset
-`callsTurnUsageAdaptiveGroups` da [GraphQL Analytics
-API](https://developers.cloudflare.com/realtime/turn/analytics/) e soma a conta
-inteira, não só a chave TURN do Disgalm. O mês da fatura pode não coincidir com
-o mês civil em UTC.
+Hourly (cron `10 * * * *`), the Worker queries Cloudflare TURN usage and sends
+`turn_uso`: `egress_bytes_periodo` and `ingress_bytes_periodo` for the previous
+full hour, and `egress_bytes_mes`, `ingress_bytes_mes`, `egress_gb_mes` and
+`cota_pct` for the current UTC month. Only egress is billed, and the free 1,000 GB
+per month is shared with SFU. Query failures produce `turn_uso_falhou`. Data comes
+from the [GraphQL Analytics API](https://developers.cloudflare.com/realtime/turn/analytics/)
+dataset `callsTurnUsageAdaptiveGroups` and covers the entire account, not only
+Disgalm's TURN key. The billing month may differ from the UTC calendar month.
 
-## Fluxo de trabalho
+## Workflow
 
-- **`master` é a produção.** Desenvolva numa branch (ou worktree em
-  `.worktrees/`), junte no `master` e publique do `master`. Nada vai ao ar a
-  partir de outra branch.
-- `npm test` roda todos os testes (web, Worker e desktop).
-- **Push no `master` publica.** O job `deploy` do CI roda `scripts/deploy.sh`
-  depois dos testes: publica o Worker e a UI e confere que a produção serve o
-  `index.html` do commit. Ele recusa se a produção serve algo que não está no
-  histórico do `master`, e pula se outro push já passou na frente. Não há
-  deploy da máquina de ninguém; `npm run deploy` só lembra disso.
-- **App desktop:** `cd desktop && npm ci && npm start` roda com a UI local de
-  `public/`. As releases saem do CI (`desktop/README.md`): o nightly sai
-  sozinho com commit novo no `master`, e a stable é manual.
+- **`master` is production.** Develop on a branch (or worktree in `.worktrees/`),
+  merge into `master` and deploy from `master`. No other branch publishes.
+- `npm test` runs all tests (web, Worker and desktop).
+- **A push to `master` deploys.** The CI `deploy` job runs `scripts/deploy.sh`
+  after tests: it deploys the Worker and UI and checks production serves the
+  commit's `index.html`. It refuses if production serves content outside
+  `master` history and skips if another push is ahead. No one deploys from their
+  own machine; `npm run deploy` only explains this.
+- **Desktop app:** `cd desktop && npm ci && npm start` runs with the local UI in
+  `public/`. Releases come from CI (`desktop/README.md`): nightly is automatic
+  with a new `master` commit; stable is manual.
 
-## Operação
+## Operation
 
 ```sh
 npm test
-(cd worker && npm run check)   # dry-run do Wrangler
-git push origin master         # o CI publica
+(cd worker && npm run check)   # Wrangler dry run
+git push origin master         # CI deploys
 ```
 
-O Worker usa os secrets existentes de TURN (`CF_TURN_KEY_ID` e
-`CF_TURN_API_TOKEN`, com coturn opcional). O SFU de ensaio usa `SFU_APP_ID` e
-`SFU_APP_SECRET`, e a lista `SFU_SALAS` do `wrangler.toml`.
-Para o evento `turn_uso` e para o orçamento medido, são necessários mais dois
-secrets. Sem eles o orçamento fica no modo sem medição (ver Orçamento).
+The Worker uses existing TURN secrets (`CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN`,
+with optional coturn). The SFU trial uses `SFU_APP_ID`, `SFU_APP_SECRET` and the
+`SFU_SALAS` list in `wrangler.toml`. The `turn_uso` event and measured budget
+require two more secrets. Without them the budget uses unmeasured mode (see Budget).
 
-- `CF_ACCOUNT_ID`: o Account ID da conta onde está a chave TURN (aparece na
-  página inicial da conta no painel da Cloudflare).
-- `CF_ANALYTICS_TOKEN`: um token de API da conta (My Profile → API Tokens →
-  Create Token → Custom token) com a permissão **Account → Account Analytics →
-  Read**, restrito a essa conta. O `CF_TURN_API_TOKEN` não serve: é o token da
-  chave TURN e só gera credenciais.
+- `CF_ACCOUNT_ID`: the Account ID of the account holding the TURN key (shown on
+  the account home page in the Cloudflare dashboard).
+- `CF_ANALYTICS_TOKEN`: an account API token (My Profile → API Tokens → Create
+  Token → Custom token) with **Account → Account Analytics → Read** permission,
+  restricted to that account. `CF_TURN_API_TOKEN` cannot be used: it is the TURN
+  key token and only generates credentials.
 
 ```sh
 cd worker
 ./wrangler.sh secret put CF_ACCOUNT_ID
 ./wrangler.sh secret put CF_ANALYTICS_TOKEN
-# o próximo push no master publica também o cron
+# the next push to master also deploys the cron
 ```
 
-O login GALM não adiciona nenhum
-secret no Disgalm. A configuração do client e dos grants fica no auth.
+GALM login adds no secret to Disgalm. Client and grant configuration lives in auth.
 
-## Segredos
+## Secrets
 
-`segredos.json` lista os segredos de produção deste repositório: a referência de cada um no
-Bitwarden Secrets Manager (projeto `galm-producao`) e o destino onde o valor tem de estar. O arquivo
-não guarda valor. Quem opera é o `fleet secret`, no sirius, com as dependências instaladas no
-checkout de `publicacao.worker.cwd`:
+`segredos.json` lists this repository's production secrets: each Bitwarden Secrets
+Manager reference (project `galm-producao`) and the destination for its value.
+The file contains no values. `fleet secret` operates on the operator host, with dependencies
+installed in the `publicacao.worker.cwd` checkout:
 
 ```sh
-fleet secret publish segredos.json --var NOME --dry-run   # mostra o destino; não lê valor nem grava
-fleet secret publish segredos.json --var NOME             # regrava o secret no Worker `disgalm`
-fleet secret materialize segredos.json                    # refaz as cópias locais em ~/.config (modo 600)
+fleet secret publish segredos.json --var NOME --dry-run   # show destination; do not read or write the value
+fleet secret publish segredos.json --var NOME             # write the secret to Worker `disgalm`
+fleet secret materialize segredos.json                    # recreate local copies in ~/.config (mode 600)
 ```
 
-`publish` num destino `worker:` cria uma versão nova do Worker em produção na hora: só rode com a
-publicação autorizada. Sem `--var`, o comando recusa enquanto houver variável sem ref.
+`publish` to a `worker:` destination immediately creates a new production Worker
+version: run it only with publication authorized. Without `--var`, the command
+refuses while any variable lacks a reference.
 
-- **Sem ref**, só entram no cofre na primeira rotação ou captura: `SFU_APP_ID`, `SFU_APP_SECRET`, `CF_TURN_KEY_ID`, `CF_TURN_API_TOKEN`, `TURN_USER`, `TURN_PASS`, `BETTERSTACK_TOKEN`.
-- **Fora do manifesto**: `CLOUDFLARE_API_TOKEN`, `CSC_LINK` e `CSC_KEY_PASSWORD` do GitHub Actions (deploy e assinatura do desktop) e os valores de configuração `TURN_HOST`, `TURN_PORT`, `TURN_REALM` e `BETTERSTACK_HOST`.
+- **Without references**, these enter the vault only on first rotation or capture: `SFU_APP_ID`, `SFU_APP_SECRET`, `CF_TURN_KEY_ID`, `CF_TURN_API_TOKEN`, `TURN_USER`, `TURN_PASS`, `BETTERSTACK_TOKEN`.
+- **Outside the manifest**: GitHub Actions' `CLOUDFLARE_API_TOKEN`, `CSC_LINK` and `CSC_KEY_PASSWORD` (deploy and desktop signing), and configuration values `TURN_HOST`, `TURN_PORT`, `TURN_REALM` and `BETTERSTACK_HOST`.
 
-Nenhum segredo do Disgalm tem cópia legível no sirius; as de `SFU_*` e do certificado estão no polaris. Para levar um valor ao cofre sem trocá-lo, declare-o sem ref e capture com `fleet secret wait <arquivo> --var NOME --host polaris --bw --vault-only --manifest segredos.json`. Até lá, `worker/secrets.sh` e `wrangler secret put` continuam valendo.
+No Disgalm secret has a readable copy on the operator host; the `SFU_*` and certificate copies are on the source host. To put a value in the vault without rotating it, declare it without a reference and capture it with `fleet secret wait <arquivo> --var NOME --host <source-host> --bw --vault-only --manifest segredos.json`. Until then, `worker/secrets.sh` and `wrangler secret put` remain available.

@@ -1,8 +1,8 @@
-// Sinalização do Disgalm na Cloudflare. Só repassa SDP/ICE — nunca toca mídia.
+// Disgalm signaling on Cloudflare. Only forwards SDP/ICE; never handles media.
 //
-// Uma Durable Object por sala. A DO existe porque Workers comuns rodam em
-// isolates independentes: os dois navegadores cairiam em instâncias diferentes
-// e o recado nunca passaria. idFromName(sala) é o que os faz cair no mesmo lugar.
+// One Durable Object per room. Ordinary Workers run in independent isolates:
+// browsers could reach different instances and messages would never pass.
+// idFromName(sala) brings them to the same place.
 import { DurableObject } from 'cloudflare:workers'
 import { bearer, session, sessionPaths, verifyAccess, websocketToken } from './auth.js'
 import { lerCorpo } from './corpo.js'
@@ -14,7 +14,7 @@ export { Orcamento } from './orcamento.js'
 import { CAPACIDADE, catalogo, chamarApi, encerrarChamada, limparPessoa, novoEstado, operar, rotaSfu,
   salaEmEnsaio } from './sfu.js'
 
-const MAX = 4  // em malha cada um sobe a tela para os outros 3; acima disso a subida não fecha
+const MAX = 4  // in mesh each person uploads to the other 3; beyond that upload cannot keep up
 const INVITE_SECONDS = 24 * 60 * 60
 const GUEST_COOKIE = '__Host-disgalm_guest'
 const noStore = { 'cache-control': 'no-store' }
@@ -29,10 +29,10 @@ const guestCookie = req => /^([0-9a-f]{64})$/.exec((req.headers.get('cookie') ||
 const roomObject = (env, room) => env.SALA.get(env.SALA.idFromName(room))
 const internal = (url, method, headers = {}, body) => new Request(url, { method, headers, body })
 
-// Eventos que o navegador manda sobre as próprias conexões. Limites para que um
-// cliente não encha a cota: lote pequeno, corpo pequeno, só campos simples.
+// Browser events about its own connections. Limit batch and body size and
+// accept only simple fields so one client cannot exhaust the quota.
 const MAX_EVENTOS = 100, MAX_CORPO = 64 * 1024
-// Resgate de convite: só {"token": 64 hex}.
+// Invitation redemption: only {"token": 64 hex}.
 const MAX_CONVITE = 1024
 const campoSimples = v => v === null || ['string', 'number', 'boolean'].includes(typeof v)
 function limparEvento(e) {
@@ -45,14 +45,14 @@ function limparEvento(e) {
   return out
 }
 
-// O TURN da Cloudflare não tem usuário e senha fixos: credenciais são geradas
-// por API, com validade. O par (key id, api token) fica em secrets e NUNCA
-// chega ao navegador — só o usuário/senha efêmeros descem para o cliente.
+// Cloudflare TURN has no fixed username or password: expiring credentials are
+// generated via API. The key id and API token are secrets and NEVER reach the
+// browser; only the ephemeral username/password go to the client.
 //
-// A validade é curta (TTL_TURN_S) para que o bloqueio do orçamento valha em
-// minutos: credencial vencida para de ser cobrada na hora e a alocação cai. A
-// etiqueta (customIdentifier) separa na analytics o TURN que leva ao SFU, que
-// não é cobrado de novo.
+// The short TTL_TURN_S makes the budget guard effective within minutes: an
+// expired credential stops being billed immediately and its allocation drops.
+// customIdentifier separates TURN-to-SFU traffic in analytics, which is not
+// charged again.
 // https://developers.cloudflare.com/realtime/turn/generate-credentials/
 const turnConfigurado = env => !!(env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN)
 async function turnCloudflare(env, etiqueta) {
@@ -73,14 +73,13 @@ async function turnCloudflare(env, etiqueta) {
   }
 }
 
-// coturn de casa, como segunda opção. Ter os dois é de graça e cobre o caso de
-// um deles estar inalcançável para algum par — que é exatamente o defeito que
-// nunca conseguimos descartar no coturn (só houve teste com hairpin).
+// Home coturn as a second option. Having both is free and covers either being
+// unreachable to a peer, a coturn failure mode never ruled out (only hairpin
+// was tested).
 const turnDeCasa = env => {
   if (!env.TURN_HOST || !env.TURN_USER || !env.TURN_PASS) return []
-  // Se TURN_HOST já é a Cloudflare, esta entrada duplicaria os endereços dela
-  // com uma senha estática que lá não existe — e o navegador gasta dezenas de
-  // tentativas com erro 701 antes de desistir.
+  // If TURN_HOST is already Cloudflare, this entry would duplicate its addresses
+  // with a nonexistent static password, causing dozens of 701 retries.
   if (/turn\.cloudflare\.com$/.test(env.TURN_HOST)) return []
   const host = `${env.TURN_HOST}:${env.TURN_PORT || '3478'}`
   return [{
@@ -89,15 +88,15 @@ const turnDeCasa = env => {
   }]
 }
 
-// TURN da Cloudflare só com o orçamento liberando. Negado, o cliente fica com
-// STUN (e o coturn de casa, que não é cobrado) e o motivo vai num cabeçalho:
-// o corpo continua a lista de sempre, que cliente antigo entende.
+// Cloudflare TURN only when the budget permits it. If denied, the client keeps
+// STUN (and free home coturn) and the reason goes in a header; the body remains
+// the usual list understood by old clients.
 async function env2ice(env, { sala, modo }) {
   let cf = [], negado = null
   if (turnConfigurado(env)) {
     const sfu = modo === 'sfu'
     const r = await autorizarCom(env, { recurso: 'turn', op: 'ice', sala,
-      // Relay até o SFU não é cobrado como TURN: a reserva fica com a assinatura.
+      // Relay to SFU is not billed as TURN: the reservation is on the subscription.
       reservas: sfu ? [] : [{ tipo: 'turn', bps: TAXA_TURN, duracao_ms: TTL_TURN_S * 1000 }] })
     if (r.ok) cf = await turnCloudflare(env, sfu ? TAG_SFU : TAG_MALHA)
     else negado = r.motivo
@@ -106,18 +105,17 @@ async function env2ice(env, { sala, modo }) {
   return { lista: lista.length ? lista : [{ urls: 'stun:stun.cloudflare.com:3478' }], negado, validade: cf.length ? TTL_TURN_S : null }
 }
 
-// Batimento do cliente. A resposta automática não acorda o objeto hibernado, e
-// o horário da última resposta, por socket, é o que separa vivo de fantasma.
+// Client heartbeat. Automatic response does not wake the hibernating object;
+// the last response time per socket distinguishes live peers from ghosts.
 const PING = '{"t":"ping"}', PONG = '{"t":"pong"}'
-// Nome que o cliente antigo mostra no lugar de uma pessoa (cabe nos 24 do tile).
+// Name an old client shows in place of a person (fits the tile's 24 characters).
 const AVISO_VERSAO = 'Recarregue o Disgalm'
 const FANTASMA_MS = 60_000   // cliente pinga a cada 20 s: três batidas perdidas
 
 export class Sala extends DurableObject {
-  // NÃO há estado em memória aqui, de propósito. Com hibernação o objeto é
-  // descarregado e qualquer Map viraria vazio ao acordar — a sala esqueceria
-  // quem está nela, e só numa call longa. Tudo é derivado de getWebSockets()
-  // e do que foi anexado a cada socket, que sobrevivem.
+  // Deliberately NO in-memory state. Hibernation unloads the object and any Map
+  // would be empty on wake, making the room forget participants in long calls.
+  // Everything derives from getWebSockets() and socket attachments, which survive.
   constructor(ctx, env) {
     super(ctx, env)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG))
@@ -130,13 +128,13 @@ export class Sala extends DurableObject {
       .filter(p => p.a)
   }
 
-  // O objeto não tem ctx de request: o envio segura o objeto vivo por waitUntil.
+  // The object has no request context: waitUntil keeps it alive for sending.
   #registrar(evento, campos) {
     const envio = enviarLogs(this.env, [linhaWorker(evento, campos)])
     if (this.ctx.waitUntil) this.ctx.waitUntil(envio)
   }
 
-  // SHA de IPv4 puro se reverte por força bruta; com sal aleatório da sala, não.
+  // An unsalted IPv4 SHA can be brute-forced; a random room salt prevents that.
   async #ipHash(req) {
     const ip = req.headers.get('cf-connecting-ip')
     if (!ip) return null
@@ -149,9 +147,9 @@ export class Sala extends DurableObject {
     try { ws.send(JSON.stringify(obj)) } catch {}
   }
 
-  // ---------- SFU (fase 1, ensaio) ----------
-  // O catálogo e as sessões ficam no storage (ver sfu.js), não em memória: a
-  // sala hiberna entre uma operação e outra.
+  // ---------- SFU (phase 1, trial) ----------
+  // Catalog and sessions live in storage (see sfu.js), not memory: the room
+  // hibernates between operations.
 
   async #estadoSfu() {
     const est = await this.ctx.storage.get('sfu')
@@ -178,8 +176,8 @@ export class Sala extends DurableObject {
     }
   }
 
-  // Pessoa que saiu de vez perde as fontes no catálogo. A API é chamada fora do
-  // caminho de quem disparou a saída.
+  // A person who leaves permanently loses catalog sources. Call the API outside
+  // the triggering exit's path.
   #saiuDoSfu(a, motivo) {
     if (a?.modo !== 'sfu') return
     const tarefa = limparPessoa(this.#contextoSfu({ id: a.id }, a.sala), a.id, motivo).catch(e => console.log('sfu:', e.message))
@@ -187,9 +185,9 @@ export class Sala extends DurableObject {
     return tarefa
   }
 
-  // Quem pede é a conexão viva com aquele id, nesta sala, com a mesma chave que
-  // recebeu no welcome, ainda dentro do prazo e com a mesma credencial: membro
-  // pelo sub, convidado pelo convite, que ainda precisa valer.
+  // The requester must be the live connection with that id in this room, using
+  // its welcome key before expiry and the same credential: member by sub, or
+  // guest by an invitation that must still be valid.
   async #autorSfu(req, id) {
     if (!/^[0-9a-f]{8}$/.test(id || '')) return null
     const chave = req.headers.get('x-disgalm-sfu') || ''
@@ -221,15 +219,15 @@ export class Sala extends DurableObject {
     return Response.json(r.corpo, { status: r.status, headers: noStore })
   }
 
-  // Tira o socket da sala sem passar por webSocketClose: sem anexo, ele some
-  // de #peers na hora, e o aviso de saída fica a critério de quem chamou.
+  // Remove the socket without webSocketClose: without an attachment it leaves
+  // #peers immediately, and the caller decides whether to announce departure.
   #descarta(p, motivo) {
     p.ws.serializeAttachment(null)
     try { p.ws.close(1000, motivo) } catch {}
   }
 
-  // volta=true: a pessoa caiu e deve retomar o id. Os outros mantêm a mídia
-  // viva em vez de desmontar a conexão, que é o que deixava a sala pela metade.
+  // volta=true: the person disconnected and should resume the id. Others keep
+  // media alive instead of tearing down the connection, which split the room.
   #avisaSaida(id, exceto, volta) {
     for (const p of this.#peers(exceto)) this.#envia(p.ws, { t: 'peer-left', id, volta })
   }
@@ -289,8 +287,8 @@ export class Sala extends DurableObject {
     if (path === '/invite' && req.method === 'POST') return this.#invite(req)
     if (path === '/guest/check' && req.method === 'POST') return this.#checkGuest(req)
     if (path === '/sfu' && req.method === 'POST') return this.#sfu(req)
-    // Modo da chamada em andamento, para a etiqueta da credencial TURN. Só
-    // conta quem está na sala: o estado de uma chamada que acabou não vale.
+    // Current call mode for the TURN credential label. Count only people in the
+    // room: state from an ended call does not apply.
     if (path === '/modo') return Response.json({ modo: this.#peers().some(p => p.a.modo === 'sfu') ? 'sfu' : 'mesh' })
     if (path !== '/ws') return new Response('não encontrado', { status: 404 })
     const role = req.headers.get('x-disgalm-role')
@@ -309,13 +307,13 @@ export class Sala extends DurableObject {
     const retomar = /^[0-9a-f]{8}$/.test(q.get('id') || '') ? q.get('id') : null
     const [cliente, servidor] = Object.values(new WebSocketPair())
 
-    // acceptWebSocket, não servidor.accept(): é o que permite hibernar.
-    // Medido em 2026-08-17: 0,02 GB-s contra 48,63 GB-s por minuto de conexão
-    // com servidor.accept().
+    // acceptWebSocket, not servidor.accept(): this enables hibernation.
+    // Measured 2026-08-17: 0.02 GB-s versus 48.63 GB-s per connection minute
+    // with servidor.accept().
     this.ctx.acceptWebSocket(servidor)
 
-    // Fantasmas: conexão meio aberta que o runtime ainda lista. Só vale para
-    // quem pinga (bate=true); cliente antigo sem batimento não é julgado.
+    // Ghosts: half-open connections still listed by the runtime. Apply only to
+    // clients that ping (bate=true); older clients without heartbeat are exempt.
     const agora = Date.now()
     for (const p of this.#peers(servidor)) {
       if (p.a.exp <= Math.floor(agora / 1000)) {
@@ -333,8 +331,8 @@ export class Sala extends DurableObject {
       }
     }
 
-    // Mesma aba de novo. Com o id antigo, é reconexão e o socket velho só é
-    // substituído. Sem ele, a página foi recarregada e a pessoa antiga saiu.
+    // Same tab again. With the old id, this is reconnection and the old socket
+    // is replaced. Without it, the page reloaded and the old person left.
     for (const p of this.#peers(servidor)) {
       if (!aba || p.a.aba !== aba) continue
       this.#descarta(p, 'substituída')
@@ -345,9 +343,9 @@ export class Sala extends DurableObject {
       }
     }
 
-    // Todo cliente pede o subprotocolo 'disgalm'. Sem ele na resposta, o
-    // navegador recusa o upgrade, inclusive o de sala cheia: o 'cheia' nunca
-    // chega e o cliente religa para sempre, vendo só um 1006.
+    // Every client requests the 'disgalm' subprotocol. Without it in the
+    // response the browser rejects the upgrade, including a full-room response:
+    // 'cheia' never arrives and the client reconnects forever seeing only 1006.
     const aceitar = () => new Response(null, { status: 101, webSocket: cliente,
       headers: { 'sec-websocket-protocol': 'disgalm' } })
 
@@ -359,30 +357,29 @@ export class Sala extends DurableObject {
       return aceitar()
     }
 
-    // Retomar o id mantém as RTCPeerConnection dos outros: a mídia nunca
-    // dependeu do WebSocket. Depois de um reinício do objeto ninguém mais tem
-    // o id, então ele também volta.
+    // Resuming the id preserves other peers' RTCPeerConnections: media never
+    // depended on WebSocket. After object restart nobody has the id, so restore
+    // it there too.
     const retomada = !!retomar && !jaEstavam.some(p => p.a.id === retomar)
     const id = retomada ? retomar : crypto.randomUUID().slice(0, 8)
 
-    // Modo da chamada: decide quem abre a sala vazia e vale até ela esvaziar.
-    // SFU só em sala da lista de ensaio e com cliente que sabe usar; o resto,
-    // inclusive cliente antigo, fica na malha. Retomada numa sala que parece
-    // vazia (o objeto reiniciou) continua a chamada que havia.
+    // Call mode is chosen by whoever opens an empty room and lasts until empty.
+    // SFU requires a trial-listed room and a capable client; others, including
+    // old clients, use mesh. Resumption in a seemingly empty room (object
+    // restarted) continues the previous call.
     const capaz = (q.get('cap') || '').split(',').includes(CAPACIDADE)
     let sfu = await this.#estadoSfu()
     let aviso = null
     if (!jaEstavam.length && !(retomada && sfu)) {
       const anterior = sfu
-      // Sala de ensaio com o orçamento negando: a chamada inteira fica na malha,
-      // e o compartilhamento continua direto.
+      // Trial room denied by budget: the whole call uses mesh and sharing stays direct.
       let querSfu = salaEmEnsaio(this.env, sala) && capaz
       if (querSfu) {
         const r = await autorizarCom(this.env, { recurso: 'sfu', op: 'chamada', sala })
         if (!r.ok) { querSfu = false; aviso = 'sfu_cota' }
       }
       sfu = novoEstado(querSfu ? 'sfu' : 'mesh', crypto.randomUUID().slice(0, 8))
-      // O motivo vale para a chamada inteira: quem entra depois também é avisado.
+      // The reason applies to the whole call: later joiners are notified too.
       if (aviso) sfu.aviso = aviso
       await this.ctx.storage.put('sfu', sfu)
       if (anterior?.modo === 'sfu') {
@@ -391,12 +388,11 @@ export class Sala extends DurableObject {
       }
     }
     const modo = sfu?.modo === 'sfu' ? 'sfu' : 'mesh'
-    // Cliente sem SFU numa chamada em SFU não veria ninguém. Sem mexer no
-    // protocolo, o aviso vai no que ele já mostra: um welcome com uma pessoa
-    // fictícia cujo nome é o recado, e o fechamento com o motivo 'substituída',
-    // que desde adff869 faz o cliente parar de religar. Quem ainda manda o
-    // 'join' mas não tem 'aba' é anterior a isso e recebe 'cheia', que também
-    // para o ciclo.
+    // A non-SFU client in an SFU call would see nobody. Without changing the
+    // protocol, send a welcome containing a fictional person named with the
+    // warning, then close with 'substituída', which stops retries since adff869.
+    // Clients sending 'join' without 'aba' predate that and receive 'cheia',
+    // which also stops the loop.
     if (modo === 'sfu' && !capaz) {
       this.#registrar('sfu_recusado', { sala, op: 'entrar', motivo: 'cliente sem SFU' })
       if (q.has('aba')) {
@@ -409,14 +405,14 @@ export class Sala extends DurableObject {
       }
       return aceitar()
     }
-    // A chave liga as chamadas HTTP do gateway a esta conexão; só o hash fica.
+    // The key binds gateway HTTP calls to this connection; only its hash stays.
     const chave = modo === 'sfu' ? randomToken() : null
-    // Só a comparação sai daqui: dois celulares atrás do mesmo NAT dependem de
-    // hairpin ou de relay para se falarem. O IP fica em hash e nunca é logado.
+    // Only the comparison leaves here: two phones behind the same NAT require
+    // hairpin or relay. The IP is hashed and never logged.
     const ipHash = await this.#ipHash(req)
     const sub = role === 'member' ? req.headers.get('x-disgalm-sub') : null
-    // A aba sobrevive ao F5; o id não. Os outros guardam o volume que escolheram
-    // para a pessoa por este hash, que não serve para se passar pela aba.
+    // The tab survives F5; the id does not. Others store their chosen volume
+    // for the person by this hash, which cannot impersonate the tab.
     const abaHash = aba ? (await tokenHash(`volume:${sala}:${aba}`)).slice(0, 16) : null
     servidor.serializeAttachment({ id, nome, aba, abaHash, desde: agora, bate: q.has('aba'), exp, role, sub, ipHash, sala,
       modo, ...(chave && { chaveSfu: await tokenHash(chave) }) })
@@ -427,7 +423,7 @@ export class Sala extends DurableObject {
     this.#envia(servidor, {
       t: 'welcome', id, retomada,
       peers: jaEstavam.map(p => ({ id: p.a.id, name: p.a.nome, ...(p.a.abaHash && { abaHash: p.a.abaHash }) })),
-      // Clientes antigos ignoram os campos abaixo e seguem na malha.
+      // Older clients ignore the fields below and stay in mesh.
       protocolo: 1, modo, ...(sfu?.aviso && { aviso: sfu.aviso }),
       ...(chave && { sfu: { chave, versao: sfu.versao, fontes: catalogo(sfu) } }),
     })
@@ -454,8 +450,8 @@ export class Sala extends DurableObject {
         return this.#envia(p.ws, { t: 'signal', from: eu.id, data: m.data })
   }
 
-  // 1000 e 1001 são saída de verdade: botão Sair, aba fechada, F5. O resto
-  // (1006 de rede caída, 4000 do batimento do cliente, erro) é queda.
+  // 1000 and 1001 mean real departure: Sair, closed tab, F5. The rest (1006
+  // network outage, 4000 client heartbeat, error) are disconnects.
   async webSocketClose(ws, code) { await this.#saiu(ws, code !== 1000 && code !== 1001, code) }
   async webSocketError(ws) { await this.#saiu(ws, true, 'erro') }
 
@@ -508,7 +504,7 @@ export default {
       return Response.json({ room, expiresAt: exp }, { headers })
     }
 
-    // Membro pelo bearer; convidado pelo cookie, válido para esta sala.
+    // Member by bearer; guest by cookie valid for this room.
     const quem = async () => {
       const claims = await verifyAccess(bearer(req))
       if (claims) return { papel: 'member', sub: claims.sub, exp: claims.exp }
@@ -529,13 +525,13 @@ export default {
 
     if (url.pathname === '/ice') {
       if (!await quem()) return new Response('acesso negado', { status: 401, headers: noStore })
-      // O modo da chamada em andamento decide a etiqueta da credencial.
+      // Current call mode determines the credential label.
       let modo = 'mesh'
       if (validRoom(room)) try {
         modo = (await (await roomObject(env, room).fetch(internal(`${url.origin}/modo`, 'GET'))).json()).modo
       } catch {}
       const { lista, negado, validade } = await env2ice(env, { sala: validRoom(room) ? room : null, modo })
-      // Validade: quando buscar de novo. Negado, uma nova tentativa bem mais tarde.
+      // Validity determines when to fetch again. If denied, retry much later.
       return Response.json(lista, { headers: { ...noStore, 'x-disgalm-ice-validade': String(validade ?? 600),
         ...(negado && { 'x-disgalm-relay': `negado;${negado}` }) } })
     }
@@ -596,8 +592,8 @@ export default {
     return env.ASSETS.fetch(req)
   },
 
-  // Cron do wrangler.toml: mede TURN e SFU, manda turn_uso ao Better Stack e
-  // grava o retrato no orçamento da conta.
+  // Cron from wrangler.toml: measure TURN and SFU, send turn_uso to Better Stack
+  // and store the snapshot in the account budget.
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       const r = await coletarUso(env, new Date(controller.scheduledTime))

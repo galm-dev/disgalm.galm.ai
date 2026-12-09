@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Empacota, assina com uma identidade ESTÁVEL e instala o Disgalm em
-# ~/Applications. O macOS prende a permissão de Gravação de Tela à assinatura:
-# com assinatura ad hoc ela muda a cada pacote e a permissão "ligada" passa a
-# valer para um app que não existe mais. Com a mesma identidade, a permissão
-# sobrevive às versões novas.
+# Package, sign with a STABLE identity and install Disgalm in ~/Applications.
+# macOS binds Screen Recording permission to the signature: an ad hoc signature
+# changes with each package, leaving the enabled permission attached to an app
+# that no longer exists. A stable identity preserves permission across versions.
 #
-# Identidade: DISGALM_ASSINATURA, ou a primeira "Apple Development" do
-# Keychain, ou um certificado local "Disgalm Local Signing" criado na primeira
-# vez (o macOS pede a senha para confiar nele).
+# Identity: DISGALM_ASSINATURA, the first "Apple Development" in the Keychain,
+# or a local "Disgalm Local Signing" certificate created on first use (macOS
+# asks for a password to trust it).
 set -euo pipefail
 cd "$(dirname "$0")"
 APP_ID=ai.galm.disgalm
@@ -44,9 +43,9 @@ env -u ELECTRON_RUN_AS_NODE DISGALM_ASSINATURA="$ID" node empacotar.mjs >/dev/nu
 NOVO=dist/Disgalm-mac-arm64/Disgalm.app
 [ "$(uname -m)" = arm64 ] || NOVO=dist/Disgalm-mac-x64/Disgalm.app
 
-# Requisito designado: é o que o macOS compara para reconhecer o app. Se
-# mudou (primeira instalação estável, troca de identidade), a permissão antiga
-# é de outro "Disgalm" e só atrapalha.
+# The designated requirement is what macOS compares to identify the app. If
+# it changed (first stable installation or new identity), the old permission
+# belongs to a different "Disgalm" and only gets in the way.
 requisito() { codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p'; }
 ANTES=""; [ -d "$DESTINO" ] && ANTES=$(requisito "$DESTINO")
 DEPOIS=$(requisito "$NOVO")
@@ -62,6 +61,6 @@ if [ "$ANTES" != "$DEPOIS" ]; then
   tccutil reset ScreenCapture "$APP_ID" >/dev/null
   echo "assinatura nova: a permissão de Gravação de Tela será pedida uma vez."
 fi
-# open herda o ambiente; ELECTRON_RUN_AS_NODE faria o Electron sair na hora.
+# open inherits the environment; ELECTRON_RUN_AS_NODE would make Electron exit.
 env -u ELECTRON_RUN_AS_NODE open "$DESTINO"
 echo "instalado em $DESTINO"

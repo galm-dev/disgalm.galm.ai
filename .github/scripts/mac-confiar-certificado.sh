@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# O certificado de assinatura do Disgalm é próprio (não é da Apple): o codesign
-# só aceita a identidade se o sistema confiar nele. No runner do GitHub há sudo
-# sem senha, então a confiança vai no keychain do sistema, sem janela.
-# O electron-builder importa o .p12 (CSC_LINK) sozinho depois.
+# Disgalm uses its own signing certificate (not Apple's): codesign accepts the
+# identity only if the system trusts it. GitHub runners have passwordless sudo,
+# so trust goes into the system keychain without a prompt.
+# electron-builder later imports the .p12 (CSC_LINK) itself.
 set -euo pipefail
 p12="$RUNNER_TEMP/disgalm-assinatura.p12"
 pem="$RUNNER_TEMP/disgalm-assinatura.pem"

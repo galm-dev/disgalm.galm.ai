@@ -1,17 +1,17 @@
-// Mede a CPU de uma chamada sintética numa sala local, por processo e por
-// thread, variando uma coisa por vez. Só Linux (lê /proc).
+// Measure CPU of a synthetic call in a local room by process and thread,
+// varying one thing at a time. Linux only (reads /proc).
 //
-//   wrangler dev (Sala de produção, login trocado por membro fixo: sala.js)
-//   + dois navegadores headless com mídia falsa (mic, câmera e tela),
-//     cada um com perfil próprio e sem som (--mute-audio)
+//   wrangler dev (production Sala, login replaced by fixed member: sala.js)
+//   + two headless browsers with fake media (mic, camera and screen), each
+//     with its own profile and no sound (--mute-audio)
 //
 //   node desktop/teste/e2e/cpu.mjs [--segundos=60] [--aquecer=15]
 //        [--cenarios=base,sem-filtro,...] [--navegador=/usr/bin/google-chrome-stable]
 //        [--saida=arquivo.json]
 //
-// WRANGLER aponta o bin do wrangler (padrão: worker/node_modules/.bin/wrangler).
-// Nada toca a tela, o áudio ou o clipboard de quem está na máquina: headless,
-// sem som e com dispositivos falsos.
+// WRANGLER points to the wrangler binary (default: worker/node_modules/.bin/wrangler).
+// Nothing touches the machine user's screen, audio or clipboard: headless,
+// muted and using fake devices.
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -22,8 +22,8 @@ const SEGUNDOS = Number(opt('segundos', 60))
 const AQUECER = Number(opt('aquecer', 15))
 const NAVEGADOR = opt('navegador', '/usr/bin/google-chrome-stable')
 const SAIDA = opt('saida', '')
-// Com um compositor (WAYLAND_DISPLAY), a janela é de verdade: a composição e a
-// GPU entram na conta como numa chamada. Sem ele, headless.
+// With a compositor (WAYLAND_DISPLAY), the window is real: composition and GPU
+// count as in a call. Without one, run headless.
 const JANELA = opt('janela', process.env.WAYLAND_DISPLAY ? '1' : '0') === '1'
 const REPO = resolve(import.meta.dirname, '..', '..', '..')
 const WRANGLER = process.env.WRANGLER || join(REPO, 'worker', 'node_modules', '.bin', 'wrangler')
@@ -37,8 +37,8 @@ const tmp = mkdtempSync(join(tmpdir(), 'disgalm-cpu-'))
 
 function log(...a) { console.error(new Date().toISOString().slice(11, 19), ...a) }
 
-// Cada cenário parte do mesmo estado: filtro RNNoise, sem tela, sem câmera.
-// `a` roda em quem transmite (A); B só assiste.
+// Each scenario starts from the same state: RNNoise filter, no screen or camera.
+// `a` runs on sender A; B only watches.
 const CENARIOS = {
   'base':            { ruido: 'rnnoise' },
   'sem-filtro':      { ruido: 'desligado' },
@@ -49,11 +49,11 @@ const CENARIOS = {
   'tela-fluido':     { ruido: 'rnnoise', tela: 'fluido' },
   'tela-jogo':       { ruido: 'rnnoise', tela: 'jogo' },
   'camera':          { ruido: 'rnnoise', camera: true },
-  // Experimentos: `js` roda nas duas páginas e não se desfaz, então vão por último.
+  // Experiments: `js` runs on both pages and is not undone, so run them last.
   'sem-stats':       { ruido: 'rnnoise', js: 'for (const p of pares.values()) clearInterval(p.timer)' },
   'sem-raf':         { ruido: 'rnnoise', js: 'window.requestAnimationFrame = () => 0' },
   'sem-transicao':   { ruido: 'rnnoise', js: "document.head.insertAdjacentHTML('beforeend', '<style>*{transition:none!important}</style>')" },
-  // Silêncio nos dois lados: o anel de ninguém acende.
+  // Silence on both sides: neither speaking ring lights up.
   'mudo':            { ruido: 'rnnoise', js: 'micStream.getAudioTracks().forEach(t => t.enabled = false)' },
 }
 const NOMES = opt('cenarios', Object.keys(CENARIOS).join(',')).split(',')
@@ -69,7 +69,7 @@ async function ate(cond, ms, oque) {
   const fim = Date.now() + ms
   for (;;) {
     try { const v = await cond(); if (v) return v } catch {}
-    if (Date.now() > fim) throw new Error(`tempo esgotado: ${oque}`)
+    if (Date.now() > fim) throw new Error(`timed out: ${oque}`)
     await esperar(500)
   }
 }
@@ -79,7 +79,7 @@ async function ate(cond, ms, oque) {
 async function pagina(porta) {
   const alvos = await (await fetch(`http://127.0.0.1:${porta}/json`)).json()
   const alvo = alvos.find(a => a.type === 'page' && a.url.startsWith(ORIGEM))
-  if (!alvo) throw new Error('página ainda não abriu')
+  if (!alvo) throw new Error('page has not opened yet')
   const ws = new WebSocket(alvo.webSocketDebuggerUrl)
   await new Promise((ok, erro) => { ws.onopen = ok; ws.onerror = erro })
   let n = 0
@@ -94,15 +94,15 @@ async function pagina(porta) {
     ws.send(JSON.stringify({ id, method: 'Runtime.evaluate',
       params: { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true } }))
     const m = await new Promise(r => pendentes.set(id, r))
-    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description || 'erro na página')
+    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description || 'page error')
     return m.result?.result?.value
   }
 }
 
-// --voz=sintetica troca o bipe do microfone falso por uma fala sintética:
-// sílabas harmônicas de 160 ms com 60 ms entre elas, 150 ms entre palavras e
-// 700 ms entre frases. O bipe tem pausas regulares mais longas que qualquer
-// folga do anel e o RNNoise o picota; a fala sintética é a mesma nos dois lados.
+// --voz=sintetica replaces the fake mic beep with synthetic speech: harmonic
+// 160 ms syllables with 60 ms between them, 150 ms between words and 700 ms
+// between sentences. The beep has regular pauses longer than any ring hold and
+// RNNoise chops it up; synthetic speech is identical on both sides.
 const VOZ = opt('voz', 'bipe')
 
 function wav(amostras, taxa) {
@@ -177,7 +177,7 @@ function descendentes(raiz) {
 }
 
 function tipo(pid) {
-  // O zygote reescreve a cmdline dos filhos com espaços em vez de NUL.
+  // Zygote rewrites child cmdline with spaces instead of NUL.
   const cmd = (ler(`/proc/${pid}/cmdline`) || '').split(/[\0 ]/)
   const t = cmd.find(a => a.startsWith('--type='))?.slice(7)
   if (!t) return 'browser'
@@ -186,7 +186,7 @@ function tipo(pid) {
   return t
 }
 
-// Threads com número no fim (ThreadPoolForegroundWorker, WebRTC_W_1…) somam juntas.
+// Threads with trailing numbers (ThreadPoolForegroundWorker, WebRTC_W_1…) are summed together.
 function amostra(raiz) {
   const r = { processos: {}, threads: {} }
   for (const pid of descendentes(raiz)) {
@@ -204,7 +204,7 @@ function amostra(raiz) {
   return r
 }
 
-// % de um núcleo no intervalo (100 = um núcleo inteiro).
+// Percentage of one core over the interval (100 = one full core).
 function diferenca(a, b, segundos) {
   const pct = (x, y) => {
     const o = {}
@@ -219,7 +219,7 @@ function diferenca(a, b, segundos) {
            threads: Object.fromEntries(Object.entries(pct(a.threads, b.threads)).slice(0, 25)) }
 }
 
-// ---------- cenário na página ----------
+// ---------- page scenario ----------
 
 const PREPARAR = c => `(async () => {
   pararTelas?.()
@@ -233,7 +233,7 @@ const PREPARAR = c => `(async () => {
            tela: v && \`\${v.width}x\${v.height}@\${Math.round(v.frameRate)}\`, log: eventos.slice(-4) }
 })()`
 
-// O que a página enviou e recebeu de vídeo, para conferir que a mídia fluiu.
+// Video sent and received by the page, to check that media flowed.
 const VIDEO = `(async () => {
   const o = {}
   for (const [id, p] of pares) for (const s of (await p.pc.getStats()).values()) {
@@ -244,7 +244,7 @@ const VIDEO = `(async () => {
   return o
 })()`
 
-// Quantas vezes por segundo a classe de um tile mudou (o anel de fala acende ou apaga).
+// Tile class changes per second (speaking ring turns on or off).
 const TROCAS_ZERAR = `(() => {
   window.__trocas = 0
   if (!window.__observador) {
@@ -257,15 +257,15 @@ const TROCAS_ZERAR = `(() => {
 })()`
 
 async function principal() {
-  log('wrangler dev em', ORIGEM)
+  log('wrangler dev at', ORIGEM)
   iniciar(WRANGLER, ['dev', '-c', join(REPO, 'desktop', 'teste', 'e2e', 'wrangler.toml'),
     '--ip', '127.0.0.1', '--port', String(PORTA), '--persist-to', join(tmp, 'wrangler')],
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } })
   await ate(async () => (await fetch(ORIGEM + '/')).ok, 60000, 'wrangler dev')
 
   const navA = navegador('A', 9301), navB = navegador('B', 9302)
-  const a = await ate(() => pagina(9301), 60000, 'página A')
-  const b = await ate(() => pagina(9302), 60000, 'página B')
+  const a = await ate(() => pagina(9301), 60000, 'page A')
+  const b = await ate(() => pagina(9302), 60000, 'page B')
   const conectado = 'typeof pares !== "undefined" && [...pares.values()].some(p => p.pc.connectionState === "connected")'
   try {
     await ate(() => a(conectado), 60000, 'A conectado')
@@ -275,14 +275,14 @@ async function principal() {
     log('B:', JSON.stringify(await b('eventos.slice(-15)').catch(x => String(x))))
     throw e
   }
-  log('pareados na sala', SALA)
+  log('paired in room', SALA)
 
   const resultado = { sha: process.env.SHA || null, navegador: NAVEGADOR, janela: JANELA, voz: VOZ, segundos: SEGUNDOS,
                       aquecer: AQUECER, nucleos: (ler('/proc/cpuinfo').match(/^processor/gm) || []).length,
                       cenarios: [] }
   for (const nome of NOMES) {
     const c = CENARIOS[nome]
-    if (!c) throw new Error(`cenário desconhecido: ${nome}`)
+    if (!c) throw new Error(`unknown scenario: ${nome}`)
     if (c.js) { await a(c.js); await b(c.js) }
     const estado = await a(PREPARAR(c))
     log(nome, JSON.stringify(estado))
@@ -301,7 +301,7 @@ async function principal() {
       video: { A: { ...v1A, fpsEnviado: +(((v1A.enviados || 0) - (v0A.enviados || 0)) / dt).toFixed(1) },
                B: { ...v1B, fpsRecebido: +(((v1B.recebidos || 0) - (v0B.recebidos || 0)) / dt).toFixed(1) } },
       trocasAnelPorSegundo: trocas, carga: ler('/proc/loadavg').trim(), pressaoCpu: pressao }
-    log(nome, 'A', r.A.total, '% B', r.B.total, '% trocas', JSON.stringify(trocas), JSON.stringify(r.video))
+    log(nome, 'A', r.A.total, '% B', r.B.total, '% changes', JSON.stringify(trocas), JSON.stringify(r.video))
     resultado.cenarios.push(r)
   }
   return resultado
@@ -311,7 +311,7 @@ let saida
 try {
   saida = await principal()
 } catch (e) {
-  console.error('FALHOU', e.stack || e)
+  console.error('FAILED', e.stack || e)
   process.exitCode = 1
 } finally {
   for (const p of filhos.reverse()) { try { process.kill(-p.pid, 'SIGTERM') } catch {} }

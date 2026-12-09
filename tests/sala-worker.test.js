@@ -43,13 +43,13 @@ function sala(sockets = []) {
   return { s, ctx }
 }
 
-test('batimento responde sem acordar o objeto', () => {
+test('heartbeat responds without waking the object', () => {
   const { ctx } = sala()
   assert.equal(ctx.auto.req, '{"t":"ping"}')
   assert.equal(ctx.auto.res, '{"t":"pong"}')
 })
 
-test('frames que não são signal são ignorados sem efeitos, mesmo com remetente expirado ou ausente', async t => {
+test('non-signal frames are ignored without effects even with an expired or missing sender', async t => {
   const frames = ['{', '', 'null', 'false', 'true', '0', '42', '"signal"', '[]', '[null]',
     '[{"t":"signal"}]', '{}', '{"t":"join"}', '{"t":null}', '{"t":"desconhecido"}']
   for (const estado of ['ativo', 'expirado', 'ausente']) {
@@ -74,7 +74,7 @@ test('frames que não são signal são ignorados sem efeitos, mesmo com remetent
   }
 })
 
-test('signal mantém encaminhamento, destino desconhecido e recusa de remetente expirado ou ausente', async t => {
+test('signal preserves forwarding, unknown destination and rejection of expired or missing senders', async t => {
   for (const estado of ['ativo', 'destino desconhecido', 'expirado', 'ausente']) {
     await t.test(estado, async () => {
       const a = new Socket(), b = new Socket(), c = new Socket()
@@ -108,7 +108,7 @@ test('signal mantém encaminhamento, destino desconhecido e recusa de remetente 
   }
 })
 
-test('entrada comum: welcome para quem chega, peer-join para quem estava', async () => {
+test('ordinary join: welcome to the joiner, peer-join to existing peers', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   const b = await s.entra({ nome: 'B', aba: 'aba-b' })
@@ -118,7 +118,7 @@ test('entrada comum: welcome para quem chega, peer-join para quem estava', async
   assert.equal(a.ultima('peer-join').name, 'B')
 })
 
-test('reconexão da mesma aba com o id retoma: sem saída, com peer-back', async () => {
+test('same tab reconnecting with its id resumes without departure and sends peer-back', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   const b = await s.entra({ nome: 'B', aba: 'aba-b' })
@@ -129,12 +129,12 @@ test('reconexão da mesma aba com o id retoma: sem saída, com peer-back', async
   assert.equal(b2.ultima('welcome').retomada, true)
   assert.equal(a.ultima('peer-left'), undefined)
   assert.equal(a.ultima('peer-back').id, idB)
-  // O socket substituído fechando depois não gera saída.
+  // The replaced socket closing later does not generate a departure.
   await s.webSocketClose(b, 1006)
   assert.equal(a.ultima('peer-left'), undefined)
 })
 
-test('F5: a mesma aba sem o id tira o fantasma e entra como pessoa nova', async () => {
+test('F5: the same tab without the id removes the ghost and joins as a new person', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   const b = await s.entra({ nome: 'B', aba: 'aba-b' })
@@ -146,9 +146,9 @@ test('F5: a mesma aba sem o id tira o fantasma e entra como pessoa nova', async 
   assert.equal(a.ultima('peer-join').id, b2.ultima('welcome').id)
 })
 
-// P11: o volume que A escolheu para B fica pela aba de B, que sobrevive ao F5.
-// Vai o hash, nunca a aba: com ela, qualquer um na sala substituiria B.
-test('F5: a aba nova de B chega aos outros com o mesmo hash, sem a aba crua', async () => {
+// P11: A's volume choice for B follows B's tab, which survives F5. Send the
+// hash, never the raw tab: otherwise anyone in the room could replace B.
+test('F5: B’s new tab reaches others with the same hash, without the raw tab', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   const b = await s.entra({ nome: 'B', aba: 'aba-b' })
@@ -164,7 +164,7 @@ test('F5: a aba nova de B chega aos outros com o mesmo hash, sem a aba crua', as
   assert.ok(!/aba-[abc]/.test(tudo), tudo)
 })
 
-test('o hash da aba muda de sala e falta sem aba', async () => {
+test('tab hash changes by room and is absent without a tab', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   await s.entra({ nome: 'B', aba: 'aba-b' })
@@ -176,14 +176,14 @@ test('o hash da aba muda de sala e falta sem aba', async () => {
   assert.equal('abaHash' in a.ultima('peer-join'), false)
 })
 
-test('depois de reinício do objeto, o id volta mesmo sem ninguém na sala', async () => {
+test('after object restart, the id resumes even with nobody in the room', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a', id: 'abcd1234' })
   assert.equal(a.ultima('welcome').id, 'abcd1234')
   assert.equal(a.ultima('welcome').retomada, true)
 })
 
-test('id em uso por outra aba não é tomado', async () => {
+test('an id used by another tab is not taken over', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   const idA = a.ultima('welcome').id
@@ -192,7 +192,7 @@ test('id em uso por outra aba não é tomado', async () => {
   assert.equal(a.fechado, undefined)
 })
 
-test('fantasma sem batimento sai com volta=true; cliente antigo sem aba não é julgado', async () => {
+test('a ghost without heartbeat leaves with volta=true; an old client without aba is exempt', async () => {
   const { s } = sala()
   const velho = await s.entra({ nome: 'Antigo' })
   const vivo = await s.entra({ nome: 'Vivo', aba: 'aba-v' })
@@ -209,13 +209,13 @@ test('fantasma sem batimento sai com volta=true; cliente antigo sem aba não é 
   assert.deepEqual(novo.ultima('welcome').peers.map(p => p.name), ['Antigo', 'Vivo'])
 })
 
-test('sala cheia aceita o subprotocolo, avisa e fecha com 1013', async () => {
+test('a full room accepts the subprotocol, warns and closes with 1013', async () => {
   const { s } = sala()
   for (const n of ['A', 'B', 'C', 'D']) await s.entra({ nome: n, aba: `aba-${n}` })
   const r = await s.fetch({ url: 'https://x/ws?sala=galm&nome=E&aba=aba-e',
     headers: new Headers({ 'x-disgalm-exp': String(Math.floor(Date.now() / 1000) + 600),
       'x-disgalm-role': 'member', 'x-disgalm-sub': 'person-1' }) })
-  // Sem o subprotocolo de volta, o navegador recusa o upgrade e o 'cheia' se perde.
+  // Without the returned subprotocol, the browser rejects upgrade and loses 'cheia'.
   assert.equal(r.status, 101)
   assert.equal(r.headers['sec-websocket-protocol'], 'disgalm')
   const e = s.sockets.at(-1)
@@ -223,7 +223,7 @@ test('sala cheia aceita o subprotocolo, avisa e fecha com 1013', async () => {
   assert.deepEqual(e.fechado, [1013, 'sala cheia'])
 })
 
-test('fantasma não ocupa vaga de sala cheia', async () => {
+test('a ghost does not occupy a slot in a full room', async () => {
   const { s } = sala()
   const quatro = []
   for (const n of ['A', 'B', 'C', 'D']) quatro.push(await s.entra({ nome: n, aba: `aba-${n}` }))
@@ -233,7 +233,7 @@ test('fantasma não ocupa vaga de sala cheia', async () => {
   assert.equal(e.ultima('welcome').peers.length, 3)
 })
 
-test('fechamento 1000/1001 é saída; 1006, 4000 e erro são queda', async () => {
+test('close 1000/1001 is departure; 1006, 4000 and error are disconnects', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   const casos = [[1001, false], [1000, false], [1006, true], [4000, true]]
@@ -247,7 +247,7 @@ test('fechamento 1000/1001 é saída; 1006, 4000 e erro são queda', async () =>
   assert.equal(a.ultima('peer-left').volta, true)
 })
 
-test('passkey expirada fecha a sinalização e avisa a sala', async () => {
+test('expired passkey closes signaling and notifies the room', async () => {
   const { s, ctx } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   const b = await s.entra({ nome: 'B', aba: 'aba-b' })
@@ -258,7 +258,7 @@ test('passkey expirada fecha a sinalização e avisa a sala', async () => {
   assert.deepEqual(a.ultima('peer-left'), { t: 'peer-left', id: b.ultima('welcome').id, volta: false })
 })
 
-test('membro presente gera convite de 24 horas para vários convidados; convidado não gera outro', async () => {
+test('a present member creates a 24-hour invitation for multiple guests; a guest cannot create one', async () => {
   const { s } = sala()
   const invite = sub => s.fetch({ url: 'https://x/invite', method: 'POST',
     headers: new Headers({ 'x-disgalm-sub': sub }) })
@@ -289,7 +289,7 @@ test('membro presente gera convite de 24 horas para vários convidados; convidad
   assert.equal((await check(token)).status, 401)
 })
 
-test('entrada registra se cada par divide o IP público, sem nome nem IP no log', async () => {
+test('join records whether each peer shares the public IP, without names or IPs in logs', async () => {
   const { s } = sala()
   const linhas = [], original = console.log
   console.log = l => linhas.push(l)

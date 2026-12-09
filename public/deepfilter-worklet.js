@@ -1,8 +1,8 @@
-// Supressão de ruído com DeepFilterNet3 na thread de áudio. Mesmo esquema do
-// rnnoise-worklet.js: quadros de 480 amostras (10 ms a 48 kHz), blocos de 128
-// e fila de saída iniciada com 480 zeros. O modelo atrasa mais 30 ms por conta
-// própria (janela STFT e lookahead), então a voz sai 40 ms depois.
-// As amostras ficam em [-1, 1]; ao contrário do RNNoise, sem escala de int16.
+// DeepFilterNet3 noise suppression on the audio thread. As in rnnoise-worklet.js:
+// 480-sample frames (10 ms at 48 kHz), 128-sample blocks and an output queue
+// initialized with 480 zeros. The model adds 30 ms of its own delay (STFT window
+// and lookahead), so voice comes out 40 ms later. Samples stay in [-1, 1];
+// unlike RNNoise there is no int16 scaling.
 const QUADRO = 480
 const ATENUACAO_MAX_DB = 100
 
@@ -19,8 +19,8 @@ class DeepFilterProcessor extends AudioWorkletProcessor {
     }
   }
 
-  // Equivalente às quatro importações da cola do wasm-bindgen. Os nomes trazem
-  // o hash do build vendorizado em vendor/deepfilternet.
+  // Equivalent to the four imports in the wasm-bindgen glue. Names include the
+  // hash of the vendored build in vendor/deepfilternet.
   iniciar(modulo) {
     let e
     const bytes = (p, n) => new Uint8Array(e.memory.buffer, p >>> 0, n)
@@ -35,8 +35,8 @@ class DeepFilterProcessor extends AudioWorkletProcessor {
     e = new WebAssembly.Instance(modulo, {
       './df_bg.js': {
         __wbg_new_from_slice_b6858b485924da4e: (p, n) => new Float32Array(e.memory.buffer, p >>> 0, n).slice(),
-        // O modelo padrão não sorteia nada; se sortear, o erro volta ao Rust
-        // em vez de cair num gerador fraco.
+        // The default model draws no randomness; if it does, return the error
+        // to Rust instead of falling back to a weak generator.
         __wbg_getRandomValues_cc7f052a444bb2ce: (p, n) => {
           try { globalThis.crypto.getRandomValues(bytes(p, n)) } catch (erro) { guardarErro(erro) }
         },
@@ -80,7 +80,7 @@ class DeepFilterProcessor extends AudioWorkletProcessor {
       this.entrada[this.preenchido++] = entrada ? entrada[i] : 0
       if (this.preenchido < QUADRO) continue
       this.preenchido = 0
-      // df_process_frame assume o buffer alocado aqui e devolve uma cópia.
+      // df_process_frame takes ownership of the buffer allocated here and returns a copy.
       const ptr = e.__wbindgen_malloc_command_export(QUADRO * 4, 4) >>> 0
       new Float32Array(e.memory.buffer, ptr, QUADRO).set(this.entrada)
       const limpo = e.df_process_frame(this.estado, ptr, QUADRO)

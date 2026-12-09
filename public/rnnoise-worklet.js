@@ -1,7 +1,7 @@
-// Supressão de ruído do microfone na thread de áudio. O RNNoise processa
-// quadros de 480 amostras (10 ms a 48 kHz), mas o worklet recebe blocos de 128.
-// A fila de saída começa com 480 zeros: esse atraso fixo de 10 ms garante que
-// sempre exista um bloco pronto, porque 480·⌊128n/480⌋ + 480 ≥ 128n.
+// Microphone noise suppression on the audio thread. RNNoise processes frames
+// of 480 samples (10 ms at 48 kHz), but the worklet receives 128-sample blocks.
+// The output queue starts with 480 zeros: this fixed 10 ms delay guarantees a
+// ready block because 480·⌊128n/480⌋ + 480 ≥ 128n.
 const QUADRO = 480
 const ESCALA = 32768   // o RNNoise espera amostras na escala de int16
 
@@ -43,13 +43,13 @@ class RnnoiseProcessor extends AudioWorkletProcessor {
     const saida = outputs[0][0]
     const n = saida.length
     const tam = this.fila.length
-    // Sem entrada (track parada ou ainda conectando) conta como silêncio,
-    // para a fila não esvaziar.
+    // No input (track stopped or still connecting) counts as silence so the
+    // queue does not run dry.
     for (let i = 0; i < n; i++) {
       this.entrada[this.preenchido++] = entrada ? entrada[i] * ESCALA : 0
       if (this.preenchido < QUADRO) continue
       this.preenchido = 0
-      // A memória pode ter crescido desde o último quadro; a view é refeita.
+      // Memory may have grown since the last frame; recreate the view.
       const heap = new Float32Array(this.wasm.c.buffer, this.ptr, QUADRO)
       heap.set(this.entrada)
       this.wasm.j(this.estado, this.ptr, this.ptr)

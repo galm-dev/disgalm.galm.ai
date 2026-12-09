@@ -1,13 +1,13 @@
-// Empacota o app para a plataforma em que roda, sem ferramenta de
-// distribuição: copia o Electron pronto de node_modules/electron/dist, põe o
-// app em resources/app e a UI em resources/public (o main.js procura ../public)
-// e compacta. Sem assinatura nem instalador.
+// Package the app for the current platform without a distribution tool: copy
+// Electron from node_modules/electron/dist, place the app in resources/app and
+// the UI in resources/public (main.js looks for ../public), and compress it.
+// No installer or distribution signing.
 //
-//   npm install && node empacotar.mjs      → dist/Disgalm-<plataforma>-<arch>.{zip,tar.gz}
+//   npm install && node empacotar.mjs      → dist/Disgalm-<platform>-<arch>.{zip,tar.gz}
 //
-// No Windows e no Mac, rode antes `npm run build:native`: o .node vai junto. No Mac, o
-// bundle é reassinado (mexer no Electron.app quebra a assinatura dele); para
-// instalar no próprio Mac, use instalar-mac.sh.
+// On Windows and Mac, run `npm run build:native` first: the .node is included.
+// On Mac the bundle is re-signed (changing Electron.app breaks its signature);
+// use instalar-mac.sh to install on the same Mac.
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
@@ -20,11 +20,11 @@ const plataforma = { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.p
 const nome = `Disgalm-${plataforma}-${process.arch}`
 const saida = join(AQUI, 'dist', nome)
 
-if (!existsSync(ELECTRON)) throw new Error('falta o Electron: rode npm install (e node node_modules/electron/install.js)')
+if (!existsSync(ELECTRON)) throw new Error('Electron is missing: run npm install (and node node_modules/electron/install.js)')
 rmSync(saida, { recursive: true, force: true })
 mkdirSync(saida, { recursive: true })
 
-// Arquivos do app; o resto de desktop/ (testes, fontes C++, node_modules) fica.
+// App files; the rest of desktop/ (tests, C++ sources, node_modules) stays out.
 const APP = ['main.js', 'preload.js', 'captura.js', 'alvo.js', 'reamostrar.js', 'login.js', 'pipewire.js', 'bandeja.js',
   'saude.js', 'atualizacao.js', 'renderer']
 function copiarApp(destino) {
@@ -34,7 +34,7 @@ function copiarApp(destino) {
     JSON.stringify({ name: 'disgalm', productName: 'Disgalm', version, main: 'main.js' }, null, 2))
   const nativo = join(AQUI, 'native', 'build', 'Release', 'loopback.node')
   if (process.platform === 'win32' || process.platform === 'darwin') {
-    if (!existsSync(nativo)) throw new Error('falta o módulo nativo: rode npm run build:native')
+    if (!existsSync(nativo)) throw new Error('native module is missing: run npm run build:native')
     mkdirSync(join(destino, 'native', 'build', 'Release'), { recursive: true })
     cpSync(nativo, join(destino, 'native', 'build', 'Release', 'loopback.node'))
   }
@@ -45,7 +45,7 @@ if (process.platform === 'darwin') {
   const bundle = join(saida, 'Disgalm.app')
   cpSync(join(ELECTRON, 'Electron.app'), bundle, { recursive: true, verbatimSymlinks: true })
   recursos = join(bundle, 'Contents', 'Resources')
-  // Nome na barra de menus e no Dock, e textos dos pedidos de permissão.
+  // Menu bar and Dock name, and permission request text.
   const plist = join(bundle, 'Contents', 'Info.plist')
   const set = (chave, valor) => execFileSync('plutil', ['-replace', chave, '-string', valor, plist])
   set('CFBundleName', 'Disgalm')
@@ -63,20 +63,20 @@ rmSync(join(recursos, 'default_app.asar'), { force: true })
 copiarApp(join(recursos, 'app'))
 cpSync(PUBLIC, join(recursos, 'public'), { recursive: true })
 
-// DISGALM_ASSINATURA escolhe a identidade (instalar-mac.sh põe uma estável);
-// sem ela, assinatura ad hoc, que muda a cada pacote e faz o macOS esquecer a
-// permissão de Gravação de Tela.
+// DISGALM_ASSINATURA selects the identity (instalar-mac.sh sets a stable one).
+// Without it, an ad hoc signature changes with every package and macOS forgets
+// Screen Recording permission.
 if (process.platform === 'darwin')
   execFileSync('codesign', ['--force', '--deep', '--sign', process.env.DISGALM_ASSINATURA || '-',
     join(saida, 'Disgalm.app')], { stdio: 'inherit' })
 
-// Compacta com o que cada sistema já tem.
+// Compress using tools available on each system.
 const dist = join(AQUI, 'dist')
 let pacote
 if (process.platform === 'win32') {
   pacote = join(dist, `${nome}.zip`)
   rmSync(pacote, { force: true })
-  // O tar do Windows escreve zip; o Compress-Archive falha com datas antigas.
+  // Windows tar writes zip; Compress-Archive fails on old timestamps.
   execFileSync('tar', ['-a', '-cf', pacote, '-C', dist, nome])
 } else if (process.platform === 'darwin') {
   pacote = join(dist, `${nome}.zip`)

@@ -1,30 +1,29 @@
-// Transporte pelo Cloudflare Realtime SFU (fase 1, ensaio). Mesmo contrato de
-// transporte.js: a sala não sabe se a mídia vai direto ou pelo SFU.
+// Cloudflare Realtime SFU transport (phase 1 trial). Same contract as
+// transporte.js: the room does not know whether media goes direct or via SFU.
 //
-// Uma RTCPeerConnection só, com o SFU, e uma sessão do SFU para ela. Cada fonte
-// é publicada uma vez, não uma vez por pessoa, e cada pessoa assina o que está
-// no catálogo da sala, em camada única. O navegador não fala com a API do SFU:
-// pede ao Worker (/sfu) por api(op, corpo), e o Worker confere tudo.
+// One RTCPeerConnection to the SFU and one SFU session for it. Each source is
+// published once, not per person; each person subscribes to the room catalog
+// in a single layer. The browser does not call the SFU API: it requests the
+// Worker (/sfu) via api(op, corpo), and the Worker checks everything.
 //
-// Regras da API seguidas aqui:
-// - toda mutação da sessão (publicar, assinar, fechar, renegociar) passa por uma
-//   fila só e termina com a troca de SDP completa antes da próxima;
+// API rules followed here:
+// - all session mutations (publish, subscribe, close, renegotiate) pass through
+//   one queue and finish the SDP exchange before the next;
 //   https://developers.cloudflare.com/realtime/sfu/concepts/negotiation/
-// - publicar: oferta nossa com transceivers sendonly, resposta do SFU;
-//   assinar: o SFU oferece, nós respondemos por /renegotiate; fechar: stop()
-//   no transceiver e oferta nova;
+// - publish: our offer with sendonly transceivers, SFU answer; subscribe: SFU
+//   offers, we answer via /renegotiate; close: stop() the transceiver and offer;
 //   https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/
-// - o mid identifica a track na nossa conexão; quem assina recebe em outro mid.
+// - mid identifies the track on our connection; the subscriber gets another mid.
 //   https://developers.cloudflare.com/realtime/sfu/concepts/sessions-tracks/
 //
-// O SFU não preserva o MediaStream.id de quem publica. A sala classifica tela,
-// câmera e voz pelo id anunciado, então a track recebida chega à sala com o id
-// do stream que o dono publicou, tirado do catálogo.
+// SFU does not preserve the publisher's MediaStream.id. The room classifies
+// screen, camera and voice by announced id, so the received track reaches it
+// with the owner's published stream id from the catalog.
 (() => {
   const ESPERA_CANDIDATOS_MS = 2000
   const ESPERA_CONEXAO_MS = 10_000
-  // A fonte acabou de ser publicada e ainda não tem pacotes (empty_track_error,
-  // not_found_track_error) ou o publicador ainda conecta: espera 1, 2, 4, 8, 8 s.
+  // Source just published without packets yet (empty_track_error,
+  // not_found_track_error), or publisher still connecting: wait 1, 2, 4, 8, 8 s.
   const TENTATIVAS_ASSINATURA = 6
   const AMOSTRA_MS = 10_000
 
@@ -37,7 +36,7 @@
     if (typeof api !== 'function') throw new TypeError('transporte sfu sem api')
     const { log, telemetria } = app
 
-    const pessoas = new Map()      // id → nome, quem está na sala
+    const pessoas = new Map()      // id → nome, people in the room
     const pubs = new Map()         // fonte.id → { fonte, tr, mid }
     const subs = new Map()         // 'dono/fonte' → { dono, fonte, tipo, stream, mid }
     const falhas = new Map()       // 'dono/fonte' → { n, esperando } das assinaturas que falharam
@@ -45,15 +44,15 @@
     let catalogo = [], versao = 0
     let pc = null, sessao = null, amostrador = null
     let ultimosLimites = null
-    // Cada conexão nova é outra tentativa: trabalho enfileirado para a anterior
-    // não roda na nova.
+    // Each new connection is another attempt: work queued for the previous one
+    // does not run on the new one.
     let tentativa = 0
     let fila = Promise.resolve()
 
     function enfileirar(nome, fn) {
       const minha = tentativa
       fila = fila.then(() => minha === tentativa ? fn() : undefined).catch(e => {
-        // Orçamento negou: a sala avisa uma vez; a fonte fica sem ir.
+        // Budget denied: the room warns once; the source is not sent.
         if (e.status === 503) app.aviso?.('sfu_cota_fonte')
         log(`sfu ${nome}: ${e.message}`)
         telemetria('sfu_erro', { op: nome, erro: String(e.message).slice(0, 200), status: e.status ?? null })
@@ -61,7 +60,7 @@
       return fila
     }
 
-    // ---------- conexão ----------
+    // ---------- connection ----------
 
     function garantirPc() {
       if (pc) return pc
@@ -81,8 +80,8 @@
       return meu
     }
 
-    // A API pede a descrição local depois de juntar candidatos. Com prazo: sem
-    // ele, uma rede que não termina a coleta trava a fila.
+    // The API requires local description after gathering candidates. Use a
+    // deadline: a network that never finishes gathering would stall the queue.
     function juntarCandidatos(p) {
       if (p.iceGatheringState === 'complete') return
       return new Promise(fim => {
@@ -97,15 +96,15 @@
       })
     }
 
-    // Depois da primeira troca, a próxima mutação espera a conexão: a API dá
-    // só 5 s para operações que precisam do transporte, e uma oferta do SFU
-    // aplicada no meio do ICE deixava a conexão presa em 'connecting'.
+    // After the first exchange, the next mutation waits for connection: the API
+    // allows only 5 s for transport-dependent operations, and an SFU offer
+    // applied during ICE left the connection stuck in 'connecting'.
     // https://developers.cloudflare.com/realtime/sfu/platform/limits/
     function aguardarConexao(p) {
       if (p.connectionState === 'connected') return
       return new Promise((fim, falha) => {
-        // Sem conectar no prazo, a sessão é refeita já, sem esperar o 'failed'
-        // do navegador, que leva mais 15 s.
+        // If connection misses the deadline, rebuild immediately without
+        // waiting another 15 s for the browser's 'failed'.
         const prazo = setTimeout(() => {
           pronto()
           falha(new Error(`SFU: conexão ${p.connectionState} após ${ESPERA_CONEXAO_MS / 1000} s`))
@@ -120,8 +119,8 @@
       })
     }
 
-    // A sessão nasce quando a primeira troca de SDP vai começar: sessão criada
-    // e nunca conectada expira.
+    // Create the session as the first SDP exchange begins: a session created
+    // but never connected expires.
     async function garantirSessao() {
       if (sessao) return sessao
       const r = await api('sessao', {})
@@ -144,10 +143,9 @@
       bytes.clear()
     }
 
-    // A conexão com o SFU morreu: fecha a sessão (o que dá para fechar), abre
-    // outra e publica e assina tudo de novo. Reconexão longa é da fase 3.
-    // Limite para não refazer em ciclo: três vezes em dois minutos, depois só
-    // quando a sala mandar (entrada, catálogo novo).
+    // SFU connection died: close what can be closed, open a new session and
+    // republish/resubscribe. Long reconnection belongs to phase 3. Limit cycles
+    // to three attempts in two minutes, then wait for the room (join, new catalog).
     const refeitas = []
     function reconstruir(motivo) {
       const agora = Date.now()
@@ -162,7 +160,7 @@
       enfileirar('assinar', reconciliar)
     }
 
-    // ---------- publicar ----------
+    // ---------- publish ----------
 
     async function publicarAgora(lista) {
       lista = lista.filter(f => !pubs.has(f.id) && app.fontes.porId(f.id) === f)
@@ -183,13 +181,13 @@
           fonte: fonte.id, mid: tr.mid, stream: fonte.stream?.id || 'sem-stream', geracao: fonte.geracao })) })
         if (r?.sdp?.type !== 'answer') throw new Error('SFU sem resposta')
       } catch (e) {
-        // Oferta sem resposta: volta ao estado estável e larga os transceivers.
+        // Unanswered offer: return to stable and release transceivers.
         await p.setLocalDescription({ type: 'rollback' }).catch(() => {})
         for (const { tr } of novos) try { tr.stop() } catch {}
         throw e
       }
-      // A resposta do SFU nem sempre traz stereo=1; sem ele o Chrome codifica mono.
-      // Para o mic, mantém perfil 'voz' (48 kbps mono + DTX) em vez de reservar 128 kbps.
+      // SFU's answer does not always contain stereo=1; Chrome encodes mono without it.
+      // For mic keep 'voz' (48 kbps mono + DTX) instead of reserving 128 kbps.
       const perfisResposta = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
       await p.setRemoteDescription({ type: 'answer', sdp: opusEstereo(r.sdp.sdp, perfisResposta, app.fontes) })
       await aguardarConexao(p)
@@ -218,7 +216,7 @@
       await fecharMids([p.mid])
     }
 
-    // Fechamento negociado: o transceiver já parou, a oferta nova o leva.
+    // Negotiated close: the transceiver has already stopped; the new offer carries it.
     async function fecharMids(mids) {
       const oferta = await pc.createOffer()
       await pc.setLocalDescription(oferta)
@@ -229,10 +227,10 @@
       for (const m of r?.mids ?? []) if (m.erro) log(`SFU não fechou o mid ${m.mid}: ${m.erro}`)
     }
 
-    // ---------- assinar ----------
+    // ---------- subscribe ----------
 
-    // O catálogo diz o que existe; aqui vira assinatura. Fonte nova é assinada,
-    // fonte que sumiu é fechada, e quem não está na sala não conta.
+    // The catalog says what exists; turn it into subscriptions here. Subscribe
+    // to new sources, close missing ones, and ignore people outside the room.
     async function reconciliar() {
       const eu = app.meuId()
       const desejadas = new Map(catalogo.filter(f => f.dono !== eu && pessoas.has(f.dono)).map(f => [chaveDe(f), f]))
@@ -249,7 +247,7 @@
       }
       for (const k of falhas.keys()) if (!desejadas.has(k)) falhas.delete(k)
 
-      // Fonte que falhou espera a vez dela; outra reconciliação não a apressa.
+      // A failed source waits its turn; another reconciliation does not hurry it.
       const faltando = [...desejadas.values()].filter(f => {
         const falha = falhas.get(chaveDe(f))
         return !subs.has(chaveDe(f)) && !falha?.esperando && (falha?.n ?? 0) < TENTATIVAS_ASSINATURA
@@ -258,7 +256,7 @@
       const p = garantirPc()
       await garantirSessao()
       const r = await api('assinar', { sessao, alvos: faltando.map(f => ({ dono: f.dono, fonte: f.fonte })) })
-      // O mid de cada assinatura antes de aplicar a oferta: ontrack dispara dentro dela.
+      // Each subscription's mid before applying the offer: ontrack fires during it.
       let refazer = 0
       for (const f of faltando) {
         const res = r?.alvos?.find(a => a.dono === f.dono && a.fonte === f.fonte)
@@ -267,8 +265,8 @@
           bytes.set(res.mid, { total: 0, relatado: 0, direcao: 'recebe', fonte: f.fonte, tipo: f.tipo, dono: f.dono })
           falhas.delete(chaveDe(f))
         } else {
-          // Publicação ainda sem pacotes (empty_track_error) ou fora de alcance:
-          // tenta de novo, poucas vezes, com espera crescente.
+          // Publication without packets yet (empty_track_error) or unreachable:
+          // retry a few times with increasing delay.
           const n = (falhas.get(chaveDe(f))?.n ?? 0) + 1
           falhas.set(chaveDe(f), { n, esperando: n < TENTATIVAS_ASSINATURA })
           if (n < TENTATIVAS_ASSINATURA) refazer = Math.max(refazer, Math.min(8000, 1000 * 2 ** (n - 1)))
@@ -304,16 +302,16 @@
       app.trackRecebida(s.dono, e.track, { id: s.stream })
     }
 
-    // stop() no transceiver encerra a track recebida sem disparar 'ended', e é
-    // por 'ended' que a sala tira o <audio> e o vídeo daquela fonte.
+    // stop() on the transceiver ends the received track without firing 'ended';
+    // the room uses 'ended' to remove that source's <audio> and video.
     function encerrarRecebida(s, tr) {
       const t = s.track ?? tr?.receiver?.track
       if (t && typeof Event === 'function') try { t.dispatchEvent(new Event('ended')) } catch {}
     }
 
-    // ---------- uso ----------
-    // Bytes por fonte, dos dois lados. Amostra local, sem ir ao Worker: o
-    // relato sai junto com a telemetria (saída, fim da fonte, fim da assinatura).
+    // ---------- usage ----------
+    // Bytes per source on both sides. Sample locally without calling the Worker;
+    // report with telemetry (on exit, source end or subscription end).
 
     async function amostrar() {
       if (!pc) return
@@ -335,7 +333,7 @@
       b.relatado = b.total
     }
 
-    // ---------- pessoas ----------
+    // ---------- people ----------
 
     const conexaoDe = () => ({ pc: pc ?? { connectionState: 'closed', iceConnectionState: 'closed', signalingState: 'closed' },
       amostras: [], relay: null })
@@ -357,7 +355,7 @@
 
     const transporte = {
       nome: 'sfu',
-      // Não há conexão por pessoa: o diagnóstico por par fica vazio.
+      // No per-person connection: per-peer diagnostics stay empty.
       pares: new Map(),
 
       entrar(presentes, { retomada } = {}) {
@@ -375,14 +373,14 @@
         enfileirar('assinar', reconciliar)
       },
 
-      // A mídia de quem volta nunca dependeu do WebSocket.
+      // Returning peers' media never depended on WebSocket.
       pessoaVoltou(id, nome) {
         const nova = chegou(id, nome)
         enfileirar('assinar', reconciliar)
         return nova
       },
 
-      // Queda com volta: as fontes dela continuam no SFU e no catálogo.
+      // Outage with resumption: their sources remain in SFU and the catalog.
       pessoaSaiu(id, { volta } = {}) {
         if (volta) return false
         tirar(id)
@@ -401,8 +399,8 @@
         versao = 0
       },
 
-      // Na sala SFU os pares não negociam entre si; só o estado anunciado
-      // passa pelo WebSocket, e esse fica com a sala.
+      // In an SFU room peers do not negotiate with each other; only announced
+      // state goes over WebSocket, and the room handles that.
       receberSinal(de) { log(`SFU: sinal de transporte de ${app.nome(de) ?? de} ignorado`) },
 
       atualizarCatalogo({ versao: v, fontes } = {}) {
@@ -414,7 +412,7 @@
 
       publicar(fonte) { enfileirar('publicar', () => publicarAgora([fonte])) },
 
-      // replaceTrack não renegocia: a publicação no SFU é a mesma.
+      // replaceTrack does not renegotiate: the SFU publication stays the same.
       async substituir(fonte, track) {
         const p = pubs.get(fonte.id)
         if (p) await p.tr.sender.replaceTrack(track)
@@ -424,7 +422,7 @@
 
       assinar: dono => pessoas.has(dono),
 
-      // Uma cópia só, para o SFU, por mais gente que assista.
+      // One copy to the SFU, regardless of viewer count.
       planejarEnvio({ kbpsTela, orcamentoKbps = 0, telas = 0 }) {
         const kbpsPorCopia = orcamentoKbps ? Math.min(kbpsTela, orcamentoKbps) : kbpsTela
         return { copias: 1, kbpsPorCopia, kbpsPorTela: Math.floor(kbpsPorCopia / Math.max(1, telas)) }
@@ -443,8 +441,8 @@
 
       relatarUso() { for (const mid of bytes.keys()) relatar(mid) },
 
-      // A API do SFU não documenta ICE restart. Quem chega ao SFU pelo relay
-      // refaz a sessão com a credencial nova; quem vai direto só troca a lista.
+      // The SFU API does not document ICE restart. Relay connections rebuild the
+      // session with the new credential; direct connections only replace the list.
       async atualizarIce(servidores) {
         if (!pc) return 0
         try { disgalmTransporte.trocarIce(pc, servidores) } catch (e) { log(`setConfiguration: ${e.message}`); return 0 }
@@ -453,7 +451,7 @@
         return 1
       },
 
-      // Para os testes e o diagnóstico: o que está publicado e assinado.
+      // For tests and diagnostics: what is published and subscribed.
       estado: () => ({ sessao, versao, publicadas: [...pubs.keys()],
         assinadas: [...subs.values()].map(s => ({ dono: s.dono, fonte: s.fonte, mid: s.mid })),
         conexao: pc?.connectionState ?? null,

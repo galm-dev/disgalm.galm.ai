@@ -1,5 +1,5 @@
-// Access tokens do auth.galm.ai são conferidos no Worker, antes de entregar
-// credenciais TURN ou abrir a sinalização. Nenhum segredo do auth mora aqui.
+// The Worker validates auth.galm.ai access tokens before issuing TURN
+// credentials or opening signaling. No auth secret is stored here.
 import { lerCorpo } from './corpo.js'
 
 const ISSUER = 'https://auth.galm.ai'
@@ -7,14 +7,14 @@ const AUDIENCE = 'disgalm'
 const SCOPE = 'disgalm:use'
 const JWKS_URL = `${ISSUER}/.well-known/jwks.json`
 const encoder = new TextEncoder()
-// Corpo do /auth/code: code e code_verifier do PKCE, poucas centenas de bytes.
+// /auth/code body: PKCE code and code_verifier, a few hundred bytes.
 const MAX_CODE = 8 * 1024
 
-// O JWKS fica 5 min em cache. Um kid fora dele renova antes do prazo, mas no
-// máximo uma vez a cada 30 s: o header do token é do cliente, e um kid forjado
-// não pode virar uma busca ao auth por pedido. Chave nova do auth entra em até
-// 30 s. A busca não é compartilhada entre pedidos: no Workers, uma promessa de
-// outro pedido é cancelada quando ele termina e travaria quem a esperasse.
+// Cache JWKS for 5 min. An unknown kid refreshes early, at most once per 30 s:
+// the client controls the token header and a forged kid must not trigger an
+// auth request for every call. A new auth key arrives within 30 s. Fetches are
+// not shared between requests: in Workers, a promise from another request is
+// cancelled when it ends and would leave its waiters stuck.
 const KEYS_TTL = 5 * 60_000
 const KEYS_MIN_REFRESH = 30_000
 let cachedKeys = null
@@ -22,7 +22,7 @@ let cachedUntil = 0
 let fetchedAt = 0
 
 function decode(part) {
-  if (!/^[A-Za-z0-9_-]+$/.test(part)) throw new Error('base64url inválido')
+  if (!/^[A-Za-z0-9_-]+$/.test(part)) throw new Error('invalid base64url')
   const base64 = part.replace(/-/g, '+').replace(/_/g, '/')
   return Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')), c => c.charCodeAt(0))
 }
@@ -30,9 +30,9 @@ function decode(part) {
 async function fetchKeys() {
   fetchedAt = Date.now()
   const response = await fetch(JWKS_URL, { headers: { accept: 'application/json' } })
-  if (!response.ok) throw new Error('JWKS indisponível')
+  if (!response.ok) throw new Error('JWKS unavailable')
   const body = await response.json()
-  if (!Array.isArray(body.keys)) throw new Error('JWKS inválido')
+  if (!Array.isArray(body.keys)) throw new Error('invalid JWKS')
   cachedKeys = body.keys
   cachedUntil = Date.now() + KEYS_TTL
   return cachedKeys
@@ -85,10 +85,10 @@ export function websocketToken(request) {
   return /^auth\.([A-Za-z0-9._-]+)$/.exec(protocols[1])?.[1] || null
 }
 
-// Sessão persistente: o refresh token mora num cookie HttpOnly host-only deste
-// domínio e só o Worker o lê. O navegador recebe apenas o access token, que
-// continua só na memória da aba. Refresh é rotativo no auth: reapresentar um
-// já trocado derruba a família, por isso o cliente serializa as chamadas.
+// Persistent session: the refresh token lives in a host-only HttpOnly cookie
+// on this domain and only the Worker reads it. The browser receives only the
+// access token, kept in tab memory. Auth rotates refresh tokens: reusing one
+// revokes the family, so the client serializes calls.
 const REFRESH_COOKIE = '__Host-disgalm_refresh'
 const REFRESH_SECONDS = 30 * 24 * 60 * 60
 const OPAQUE = /^[A-Za-z0-9_-]{16,512}$/
@@ -154,10 +154,10 @@ export async function session(request, url) {
   } catch {
     return fail(502, 'O login GALM não respondeu. Tente novamente.')
   }
-  // Limitação transitória do refresh não invalida o cookie nem concede acesso.
+  // Transient refresh rate limiting neither invalidates the cookie nor grants access.
   if (fields.grant_type === 'refresh_token' && response.status === 429)
     return fail(502, body?.error_description || 'O login GALM não respondeu. Tente novamente.')
-  // Recusa do auth (code ruim, refresh vencido ou revogado): o cookie morreu.
+  // Auth rejection (bad code, expired or revoked refresh): the cookie is dead.
   if (!response.ok) return fail(response.status >= 500 ? 502 : 401,
     body?.error_description || 'Sessão expirada. Entre com GALM novamente.', response.status < 500)
   if (typeof body?.access_token !== 'string' || !OPAQUE.test(body?.refresh_token || ''))

@@ -9,7 +9,7 @@ const env = { CF_ACCOUNT_ID: 'conta-1', CF_ANALYTICS_TOKEN: 'segredo-analytics',
 const grupo = (hora, egressBytes, ingressBytes) =>
   ({ dimensions: { datetimeHour: hora }, sum: { egressBytes, ingressBytes } })
 
-// Roda o cron com fetch simulado e devolve as chamadas e as linhas de log.
+// Run cron with mocked fetch and return calls and log lines.
 async function cron(agora, respostaGraphql, envTeste = env,
   respostaSfu = () => Response.json({ data: { viewer: { accounts: [{ callsUsageAdaptiveGroups: [] }] } } })) {
   const chamadas = []
@@ -35,7 +35,7 @@ async function cron(agora, respostaGraphql, envTeste = env,
   return { graphql, logs, chamadas }
 }
 
-test('cron consulta o mês por hora e manda período e acumulado ao Better Stack', async () => {
+test('cron queries the month hourly and sends period and cumulative usage to Better Stack', async () => {
   const { graphql, logs, chamadas } = await cron('2026-10-02T15:10:00Z', () => Response.json({ data: { viewer: {
     accounts: [{ callsTurnUsageAdaptiveGroups: [
       grupo('2026-10-01T08:00:00Z', 300e9, 1e9),
@@ -59,12 +59,12 @@ test('cron consulta o mês por hora e manda período e acumulado ao Better Stack
     mes: '2026-10', egress_bytes_mes: 303e9, ingress_bytes_mes: 15e8,
     egress_gb_mes: 303, cota_gb: 1000, cota_pct: 30.3,
   })
-  // Nenhuma credencial vai para o log.
+  // No credential reaches the log.
   const enviado = chamadas.filter(c => c.url === 'https://logs.example').map(c => c.init.body).join()
   assert.doesNotMatch(enviado, /segredo|conta-1/)
 })
 
-test('na virada do mês o período é a última hora do mês anterior, fora do acumulado', async () => {
+test('at month rollover the period is the previous month’s last hour, outside the cumulative total', async () => {
   const { graphql, logs } = await cron('2026-11-01T00:10:00Z', () => Response.json({ data: { viewer: {
     accounts: [{ callsTurnUsageAdaptiveGroups: [
       grupo('2026-10-31T23:00:00Z', 4e9, 1e9),
@@ -78,7 +78,7 @@ test('na virada do mês o período é a última hora do mês anterior, fora do a
   assert.equal(logs[0].mes, '2026-11')
 })
 
-test('erro da API vira turn_uso_falhou sem credencial', async () => {
+test('API error becomes turn_uso_falhou without credentials', async () => {
   const http = await cron('2026-10-02T15:10:00Z', () => new Response('não', { status: 403 }))
   assert.equal(http.logs[0].evento, 'turn_uso_falhou')
   assert.equal(http.logs[0].status, 403)
@@ -94,7 +94,7 @@ test('erro da API vira turn_uso_falhou sem credencial', async () => {
   for (const r of [http, gql, rede]) assert.doesNotMatch(JSON.stringify(r.logs), /segredo/)
 })
 
-test('sem os secrets de analytics o cron não consulta nem loga', async () => {
+test('without analytics secrets cron neither queries nor logs', async () => {
   const { chamadas } = await cron('2026-10-02T15:10:00Z', () => Response.json({}),
     { BETTERSTACK_TOKEN: 'segredo-bs', BETTERSTACK_HOST: 'logs.example' })
   assert.equal(chamadas.length, 0)

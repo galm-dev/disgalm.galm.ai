@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Expõe o áudio do sistema como se fosse um microfone, para o navegador poder
-# capturá-lo. No Linux o getDisplayMedia não traz áudio, então este é o caminho.
+# Expose system audio as a microphone so the browser can capture it.
+# On Linux getDisplayMedia does not capture audio, so this is the alternative.
 #
-# O módulo é de runtime: morre no reboot. Rode de novo, ou chame pelo autostart.
+# The module is runtime-only and disappears on reboot. Run it again or autostart it.
 set -euo pipefail
 
 NOME=webrtc_loopback
@@ -12,7 +12,7 @@ if pactl list short sources | grep -q "[[:space:]]$NOME[[:space:]]"; then
   exit 0
 fi
 
-# O sink padrão pode mudar (fone, HDMI, dock), então nunca fixar o nome.
+# The default sink can change (headphones, HDMI, dock), so never hard-code it.
 SINK=$(pactl get-default-sink)
 [ -n "$SINK" ] || { echo "não achei o sink padrão" >&2; exit 1; }
 

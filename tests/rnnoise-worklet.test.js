@@ -29,18 +29,18 @@ function rodar(p, gerar, blocos) {
 
 const energia = a => a.reduce((s, v) => s + v * v, 0) / a.length
 
-test('atraso fixo de 10 ms e saída contínua em blocos de 128', () => {
+test('fixed 10 ms delay and continuous output in 128-sample blocks', () => {
   const p = processador()
   const saida = rodar(p, () => 0.1, 60)
   assert.ok(saida.slice(0, 480).every(v => v === 0))
   assert.ok(saida.every(Number.isFinite))
 })
 
-// O RNNoise estima o ruído de fundo aos poucos: a atenuação passa de 20 dB
-// depois de alguns segundos de ruído contínuo.
-test('ruído branco cai mais de 20 dB depois que o modelo assenta', () => {
+// RNNoise gradually estimates background noise: attenuation exceeds 20 dB
+// after a few seconds of continuous noise.
+test('white noise drops more than 20 dB after the model settles', () => {
   const p = processador()
-  // Semente fixa: com Math.random a convergência varia e o teste oscila.
+  // Fixed seed: Math.random changes convergence and makes the test flaky.
   let semente = 12345
   const ruido = () => {
     semente = (Math.imul(semente, 1664525) + 1013904223) >>> 0
@@ -49,10 +49,10 @@ test('ruído branco cai mais de 20 dB depois que o modelo assenta', () => {
   const saida = rodar(p, ruido, 3000)
   const entrada = energia(Array.from({ length: 1000 }, ruido))
   const reducao = 10 * Math.log10(energia(saida.slice(-24000)) / entrada)
-  assert.ok(reducao < -20, `redução de ${reducao.toFixed(1)} dB`)
+  assert.ok(reducao < -20, `reduction of ${reducao.toFixed(1)} dB`)
 })
 
-test('fechar libera o estado e encerra o processador', () => {
+test('close releases state and stops the processor', () => {
   const p = processador()
   p.fechar()
   assert.equal(p.process([[new Float32Array(128)]], [[new Float32Array(128)]]), false)

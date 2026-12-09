@@ -1,23 +1,23 @@
-# Release do app desktop: nightly automático e stable manual, no modelo do
-# t3code (desktop/docs/estudo-t3code-distribuicao.md). Decide o que publicar
-# (.github/scripts/desktop-preparar.mjs), roda os testes, empacota nos três
-# SOs com electron-builder e publica uma release no GitHub com os feeds do
-# electron-updater (latest*.yml para stable, nightly*.yml para nightly).
+# Desktop release: automatic nightly and manual stable, following t3code
+# (desktop/docs/estudo-t3code-distribuicao.md). Select what to publish
+# (.github/scripts/desktop-preparar.mjs), run tests, package for three
+# operating systems with electron-builder, and publish a GitHub release with
+# electron-updater feeds (latest*.yml for stable, nightly*.yml for nightly).
 #
-# Mac: assinatura obrigatória com o certificado próprio do Disgalm (secrets
-# CSC_LINK, CSC_KEY_PASSWORD; variável CSC_NAME), senão a permissão de Gravação
-# de Tela e o update do Squirrel.Mac quebram entre versões.
-# Windows: sem assinatura por enquanto (AZURE_* entram quando houver conta).
+# Mac: signing with Disgalm's own certificate is required (secrets CSC_LINK,
+# CSC_KEY_PASSWORD; variable CSC_NAME), otherwise Screen Recording permission
+# and Squirrel.Mac updates break between versions.
+# Windows: unsigned for now (AZURE_* will be used when an account is available).
 name: Desktop release
 
 on:
   schedule:
-    # De hora em hora; o preparar só publica com commit novo e 6 h desde o último.
+    # Hourly; preparation publishes only with a new commit and 6 h since the last.
     - cron: '23 * * * *'
   workflow_dispatch:
     inputs:
       canal:
-        description: Canal
+        description: Channel
         type: choice
         options: [nightly, stable]
         default: nightly
@@ -73,10 +73,10 @@ jobs:
         include:
           - os: macos-15
             alvo: --mac
-          # 2022: o VS 2026 do windows-latest ainda confunde o node-gyp.
+          # 2022: VS 2026 on windows-latest still confuses node-gyp.
           - os: windows-2022
             alvo: --win
-          # 22.04: glibc mais velha, o AppImage roda em mais distros.
+          # 22.04: older glibc lets the AppImage run on more distributions.
           - os: ubuntu-22.04
             alvo: --linux
     runs-on: ${{ matrix.os }}
@@ -93,41 +93,41 @@ jobs:
         if: runner.os == 'Windows'
         with:
           python-version: '3.12'
-      - name: Dependências e versão
+      - name: Dependencies and version
         working-directory: desktop
         shell: bash
         run: |
           npm ci --no-fund --no-audit
           npm version "${{ needs.preparar.outputs.versao }}" --no-git-tag-version --allow-same-version
-      - name: Módulo nativo (Windows)
+      - name: Native module (Windows)
         if: runner.os == 'Windows'
         working-directory: desktop
         run: |
           npm run build:native
           node -e "const n = require('./native/build/Release/loopback.node'); if (typeof n.sessoesDeAudio !== 'function') throw new Error('exports')"
-      - name: Módulo nativo (Mac)
+      - name: Native module (Mac)
         if: runner.os == 'macOS'
         working-directory: desktop
         run: |
           npm run build:native
           node -e "const n = require('./native/build/Release/loopback.node'); if (typeof n.CapturaMac !== 'function') throw new Error('exports')"
-      - name: Assinatura do Mac é obrigatória
+      - name: Require Mac signing
         if: runner.os == 'macOS'
         shell: bash
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
         run: |
           if [ -z "$CSC_LINK" ]; then
-            echo "::error::Sem CSC_LINK/CSC_KEY_PASSWORD: o app do Mac não pode sair sem assinatura estável."
+            echo "::error::Missing CSC_LINK/CSC_KEY_PASSWORD: the Mac app requires a stable signature."
             exit 1
           fi
-      - name: Confia no certificado de assinatura (Mac)
+      - name: Trust the signing certificate (Mac)
         if: runner.os == 'macOS'
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: .github/scripts/mac-confiar-certificado.sh
-      - name: Empacota
+      - name: Package
         working-directory: desktop
         shell: bash
         env:
@@ -137,7 +137,7 @@ jobs:
           CSC_NAME: ${{ runner.os == 'macOS' && vars.CSC_NAME || '' }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && 'true' || 'false' }}
         run: npx electron-builder --config electron-builder.config.cjs ${{ matrix.alvo }} --publish never
-      - name: Confere a assinatura do Mac
+      - name: Verify the Mac signature
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -167,7 +167,7 @@ jobs:
         with:
           path: assets
           merge-multiple: true
-      - name: Release no GitHub
+      - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSAO: ${{ needs.preparar.outputs.versao }}

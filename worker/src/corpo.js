@@ -1,7 +1,7 @@
-// Corpo de pedido do navegador, lido em stream até o teto. req.text() e
-// req.json() leem tudo antes de qualquer conferência de tamanho; aqui o
-// content-length declarado acima do teto recusa sem ler, e a leitura para no
-// primeiro pedaço que passa dele. null: grande demais.
+// Browser request body, streamed up to the limit. req.text() and req.json()
+// read everything before checking size; here a declared content-length above
+// the limit is rejected without reading, and reading stops at the first chunk
+// over the limit. null means too large.
 export async function lerCorpo(req, max) {
   if (Number(req.headers.get('content-length')) > max) return null
   if (!req.body) return ''

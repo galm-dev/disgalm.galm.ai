@@ -1,42 +1,42 @@
-// Contrato entre a sala e o transporte de mídia. A sala (index.html) cuida das
-// pessoas, da captura e do controle pelo WebSocket; o transporte só leva as
-// fontes (fontes.js) de um lado ao outro. A malha (transporte-mesh.js) tem uma
-// RTCPeerConnection por pessoa; o SFU (transporte-cloudflare.js) tem uma
-// conexão só, com o Cloudflare Realtime SFU. O welcome diz qual vale na sala.
+// Contract between the room and media transport. The room (index.html) handles
+// people, capture and WebSocket control; the transport carries sources
+// (fontes.js). Mesh (transporte-mesh.js) has one RTCPeerConnection per person;
+// SFU (transporte-cloudflare.js) has one connection to Cloudflare Realtime SFU.
+// The welcome selects the room's transport.
 //
-// Métodos do transporte:
-//   entrar(presentes, { retomada })   welcome do servidor; presentes = [{ id, nome }].
-//                                     Sem retomada, o que havia é descartado.
-//   pessoaEntrou(id, nome)            alguém entrou com id novo.
-//   pessoaVoltou(id, nome) → bool     voltou com o mesmo id; true se a mídia recomeçou do zero.
-//   pessoaSaiu(id, { volta }) → bool  saiu da sinalização; false se a mídia segue (queda curta).
-//   limparAusentes(presentes)         descarta mídia morta de quem o servidor não lista.
-//   sair()                            encerra tudo.
-//   receberSinal(de, data)            mensagem do transporte que veio pelo controle da sala.
-//   atualizarCatalogo({ versao, fontes })  catálogo de fontes da sala (só SFU; a malha ignora).
-//   publicar(fonte)                   passa a enviar a fonte a todos.
-//   substituir(fonte, track)          troca a track sem renegociar; a sala atualiza o registro depois.
-//   parar(fonte)                      deixa de enviar.
-//   assinar(dono, fonteId) → bool     pede para receber; false se não há caminho até o dono.
+// Transport methods:
+//   entrar(presentes, { retomada })   server welcome; presentes = [{ id, nome }].
+//                                     Without resumption, discard previous state.
+//   pessoaEntrou(id, nome)            someone joined with a new id.
+//   pessoaVoltou(id, nome) → bool     returned with the same id; true if media restarted.
+//   pessoaSaiu(id, { volta }) → bool  left signaling; false if media continues (short outage).
+//   limparAusentes(presentes)         discard dead media for peers absent from the server list.
+//   sair()                            close everything.
+//   receberSinal(de, data)            transport message received via room control.
+//   atualizarCatalogo({ versao, fontes })  room source catalog (SFU only; mesh ignores it).
+//   publicar(fonte)                   start sending the source to everyone.
+//   substituir(fonte, track)          replace track without renegotiation; room updates registry.
+//   parar(fonte)                      stop sending.
+//   assinar(dono, fonteId) → bool     request reception; false if no path to the owner exists.
 //   planejarEnvio(pedido) → plano     pedido = { kbpsTela, orcamentoKbps, telas };
 //                                     plano = { copias, kbpsPorCopia, kbpsPorTela }.
-//   aplicarEnvio(limites) → Promise   limites(fonte) → { maxBitrate, maxFramerate, degradacao } ou null.
-//   stats() → Promise<[{ pessoa, relatorio }]>   um RTCStatsReport por conexão.
-//   relatarUso()                      manda à telemetria o tráfego por relay desde o último relato.
-//   atualizarIce(servidores) → Promise<n>  credencial TURN nova (a anterior vence em minutos):
-//                                     troca a configuração e refaz o ICE de quem está no relay.
+//   aplicarEnvio(limites) → Promise   limites(fonte) → { maxBitrate, maxFramerate, degradacao } or null.
+//   stats() → Promise<[{ pessoa, relatorio }]>   one RTCStatsReport per connection.
+//   relatarUso()                      send relay traffic since the last report to telemetry.
+//   atualizarIce(servidores) → Promise<n>  new TURN credential (the old one expires in minutes):
+//                                     update configuration and restart ICE for relay connections.
 //
-// Ganchos que a sala passa ao criar o transporte:
+// Hooks supplied by the room when creating the transport:
 //   meuId(), nome(id), ice(), soRelay(), sinalizar(para, data), sinalizacaoAberta(),
-//   fontes (o registro), log(...), telemetria(evento, campos),
-//   pessoaConectando(id, nome)      a mídia com a pessoa começa do zero: o que veio antes não vale.
-//   pessoaDesconectando(id, conexao) antes de fechar, com as amostras ainda lá.
-//   pessoaDesconectada(id)          depois de fechar.
-//   pessoaReconectada(id)           a conexão foi refeita a pedido do outro lado.
+//   fontes (the registry), log(...), telemetria(evento, campos),
+//   pessoaConectando(id, nome)      media starts from scratch; previous state is invalid.
+//   pessoaDesconectando(id, conexao) before closing, while samples are still available.
+//   pessoaDesconectada(id)          after closing.
+//   pessoaReconectada(id)           connection rebuilt at the other side's request.
 //   trackRecebida(id, track, stream)
 //   conexaoMudou(id)
-//   amostrar(id, conexao, anteriores)   a cada 2 s com a mídia conectada.
-//   relayUsado(id, conexao)          a conexão vai sair ou a página fechar: hora de relatar o relay.
+//   amostrar(id, conexao, anteriores)   every 2 s while media is connected.
+//   relayUsado(id, conexao)          connection or page closing: report relay use.
 (() => {
   const METODOS = [
     'entrar', 'pessoaEntrou', 'pessoaVoltou', 'pessoaSaiu', 'limparAusentes', 'sair', 'receberSinal', 'atualizarCatalogo',
@@ -51,7 +51,7 @@
 
   const faltando = (obj, nomes) => nomes.filter(n => typeof obj?.[n] !== 'function')
 
-  // Um transporte incompleto falha na criação, não no meio da chamada.
+  // An incomplete transport fails at creation, not during a call.
   function validar(t) {
     const f = faltando(t, METODOS)
     if (f.length) throw new TypeError(`transporte ${t?.nome ?? '?'} sem ${f.join(', ')}`)
@@ -65,10 +65,10 @@
     return app
   }
 
-  // A credencial TURN vale poucos minutos. Quando ela vence, a Cloudflare para
-  // de cobrar e derruba a alocação logo depois; setConfiguration só vale para
-  // a próxima coleta de candidatos, então quem está no relay precisa refazer o
-  // ICE com a credencial nova antes disso.
+  // TURN credentials last a few minutes. When they expire, Cloudflare stops
+  // charging and soon drops the allocation; setConfiguration applies only to
+  // the next candidate gathering, so relay connections must restart ICE with
+  // the new credential before then.
   // https://developers.cloudflare.com/realtime/turn/faq/
   const temTurn = servidores => (servidores || []).some(s => [s.urls].flat().some(u => /^turns?:/.test(u)))
   async function usaRelay(pc) {
@@ -83,13 +83,13 @@
     pc.setConfiguration({ ...pc.getConfiguration(), iceServers: servidores })
   }
 
-  // ---------- mídia compartilhada (Opus por perfil, codecs de vídeo, sender) ----------
+  // ---------- shared media (Opus profiles, video codecs, sender) ----------
 
-  // Microfone é voz mono (ruido.js): reservar 128 kbps estéreo sem DTX fazia o
-  // BitrateAllocator segurar ~158 kbps estáticos mesmo com o mic mudo, deixando
-  // o vídeo 1080p preso em 30 kbps em qualquer oscilação de rede. usedtx=1
-  // economiza banda no silêncio mas mantém pacotes de conforto (o Cloudflare
-  // SFU coleta tracks sem pacotes por 30 s). Som da tela segue estéreo 128 kbps.
+  // Microphone is mono voice (ruido.js): reserving 128 kbps stereo without DTX
+  // made BitrateAllocator hold ~158 kbps even while muted, leaving 1080p video
+  // at 30 kbps during network fluctuations. usedtx=1 saves bandwidth in silence
+  // while keeping comfort packets (Cloudflare SFU garbage-collects tracks with
+  // no packets for 30 s). Screen audio remains stereo at 128 kbps.
   const OPUS_PERFIS = {
     voz: { stereo: '0', 'sprop-stereo': '0', maxaveragebitrate: '48000', useinbandfec: '1', usedtx: '1' },
     estereo: { stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000', useinbandfec: '1' },
@@ -111,11 +111,11 @@
     return [...mapa].map(([k, v]) => v === null ? k : `${k}=${v}`).join(';')
   }
 
-  // Ajusta Opus por seção m=audio. perfisPorMid mapeia mid → 'voz' | 'estereo'.
-  // Na primeira oferta, tr.mid ainda é null antes de setLocalDescription: nesse
-  // caso, a=msid:<stream> <trackId> identifica exatamente se a seção é mic ou
-  // tela-audio via fontes. Sem correspondência, cai em 'estereo' para nunca
-  // degradar som da tela vindo de clientes antigos ou do SFU.
+  // Adjust Opus per m=audio section. perfisPorMid maps mid → 'voz' | 'estereo'.
+  // In the first offer tr.mid is null before setLocalDescription; then
+  // a=msid:<stream> <trackId> identifies mic or tela-audio through fontes.
+  // Without a match, use 'estereo' to avoid degrading screen audio from older
+  // clients or the SFU.
   function ajustarOpus(sdp, perfisPorMid = null, fontes = null) {
     if (typeof sdp !== 'string' || !sdp) return sdp
     const porTrackId = fontes?.lista ? new Map(fontes.lista().filter(f => f?.track?.id).map(f => [f.track.id, f.tipo])) : null
@@ -159,11 +159,11 @@
     return secoes.flat().join('\r\n')
   }
 
-  // Descobre o perfil de áudio de cada mid: primeiro confere se o SDP remoto
-  // pediu explicitamente estéreo (sprop-stereo=1) ou voz mono (sprop-stereo=0 /
-  // usedtx=1) naquela seção — em Unified Plan um transceiver sendrecv pode levar
-  // mic num sentido e som da tela no outro, e a resposta não deve rebaixar som
-  // estéreo remoto. Depois usa os transceivers locais (fontes.js).
+  // Determine each mid's audio profile: first check whether remote SDP explicitly
+  // requested stereo (sprop-stereo=1) or mono voice (sprop-stereo=0 / usedtx=1)
+  // in that section. In Unified Plan a sendrecv transceiver can carry mic one
+  // way and screen audio the other, and the answer must not downgrade remote
+  // stereo. Then use local transceivers (fontes.js).
   function perfisOpusDoPc(pc, fontes, sdpRemoto = null) {
     const perfis = new Map()
     const remoto = new Map()
@@ -193,10 +193,10 @@
     return perfis
   }
 
-  // Ordem de codecs de vídeo para tela: AV1 e VP9 entregam 3–5× mais quadros a
-  // 1080p60 que VP8 no Chromium/Electron, com escalabilidade temporal L1T2 e
-  // sem depender de proprietary_codecs. H.264 fica no fim como compatibilidade;
-  // RTX/RED/ULPFEC sempre ficam na lista para não quebrar NACK/FEC.
+  // Screen video codec order: AV1 and VP9 deliver 3–5× as many frames at
+  // 1080p60 as VP8 in Chromium/Electron, with L1T2 temporal scalability and no
+  // proprietary_codecs dependency. H.264 is last for compatibility; retain
+  // RTX/RED/ULPFEC to avoid breaking NACK/FEC.
   const CODECS_VIDEO_PADRAO = ['video/av1', 'video/vp9', 'video/vp8', 'video/h264']
   const AUXILIARES_VIDEO = new Set(['video/rtx', 'video/red', 'video/ulpfec', 'video/flexfec-03'])
 
@@ -213,7 +213,7 @@
     const ordenados = []
     for (const alvo of lista) {
       const grupo = midia.filter(c => c.mimeType.toLowerCase() === alvo)
-      // Em VP9, profile-id=0 (8-bit 4:2:0) tem maior compatibilidade de HW.
+      // VP9 profile-id=0 (8-bit 4:2:0) has broader hardware compatibility.
       if (alvo === 'video/vp9') {
         grupo.sort((a, b) => Number(!/profile-id=0\b/.test(a.sdpFmtpLine || '')) - Number(!/profile-id=0\b/.test(b.sdpFmtpLine || '')))
       }
@@ -240,10 +240,9 @@
     return ok
   }
 
-  // Aplica limites de envio no sender (vídeo e, quando lim.audio=true, áudio).
-  // Campos opcionais como scalabilityMode ou networkPriority podem ser rejeitados
-  // por alguns navegadores/codecs (ex.: L1T2 em VP8): tenta completo e, se
-  // falhar, reaplica só os parâmetros essenciais.
+  // Apply sender limits (video and, when lim.audio=true, audio). Some browsers
+  // or codecs reject optional fields such as scalabilityMode or networkPriority
+  // (e.g. L1T2 on VP8): try all fields, then retry only essential parameters.
   async function aplicarParametrosSender(sender, lim, log = () => {}) {
     const kind = sender?.track?.kind
     if (!lim || (kind !== 'video' && !(kind === 'audio' && lim.audio))) return false

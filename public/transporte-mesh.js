@@ -1,9 +1,9 @@
-// Transporte em malha: uma RTCPeerConnection por pessoa, negociação perfeita
-// entre cada par e a sinalização indo pelo WebSocket da sala. Implementa o
-// contrato de transporte.js; a sala não toca nas conexões fora daqui, salvo o
-// diagnóstico, que lê as estatísticas de cada uma.
+// Mesh transport: one RTCPeerConnection per person, perfect negotiation
+// between peers and signaling over the room WebSocket. Implements the contract
+// in transporte.js; the room does not touch connections outside this module,
+// except diagnostics, which reads each connection's statistics.
 (() => {
-  // ---------- Opus por perfil e preferência de codec ----------
+  // ---------- Opus profiles and codec preference ----------
 
   const opusEstereo = (sdp, perfis, fontes) => disgalmTransporte.ajustarOpus(sdp, perfis, fontes)
 
@@ -33,17 +33,17 @@
       }
     }
 
-    // Cada conexão tem id próprio, que vai em toda mensagem: é assim que se
-    // percebe que o outro lado recriou a dele e a nossa ficou órfã.
+    // Each connection has its own id in every message: this reveals when the
+    // other side recreated its connection and left ours orphaned.
     const sinalizarPar = (id, data) => app.sinalizar(id, { ...data, de: pares.get(id)?.conexao })
 
-    // Papel no perfect negotiation vem da ordem dos ids, não de quem chegou
-    // primeiro: depois de uma queda os dois lados podem recriar a conexão ao
-    // mesmo tempo, e só uma regra simétrica garante um polite e um impolite.
+    // Perfect negotiation roles follow id order, not arrival order: both sides
+    // can recreate a connection at once after an outage, so a symmetric rule
+    // is needed to guarantee one polite and one impolite peer.
     function criarPar(id, nome) {
       const polite = app.meuId() < id
-      // 'relay' descarta candidatos host e srflx: se conectar assim, foi TURN de
-      // verdade. Sem isso, o par quase sempre fecha direto e o TURN nunca é exercido.
+      // 'relay' discards host and srflx candidates, ensuring a real TURN
+      // connection. Otherwise peers almost always connect directly and skip TURN.
       const soRelay = !!app.soRelay()
       const pc = new RTCPeerConnection({
         iceServers: app.ice(),
@@ -60,10 +60,10 @@
         enviaMic: publicadas.some(f => f.tipo === 'mic') })
       app.pessoaConectando(id, nome)
 
-      // Quem recebe a imagem ruim não sabe por que o emissor degradou; quem envia
-      // sabe. Cada lado manda ao outro o próprio envio por este canal. Negociado
-      // com id fixo: os dois lados o criam e ninguém depende de ondatachannel.
-      // Par direto, então não custa mensagem no Durable Object da sinalização.
+      // The receiver of a degraded image cannot know why the sender degraded;
+      // the sender can. Each side sends its own send stats over this channel.
+      // A fixed negotiated id lets both sides create it without ondatachannel.
+      // It is peer-to-peer, so signaling's Durable Object gets no extra messages.
       p.canal = pc.createDataChannel('telemetria', { negotiated: true, id: 0 })
       p.canal.onmessage = e => {
         try { p.relato = { ...JSON.parse(e.data), recebidoEm: Date.now() } }
@@ -97,7 +97,7 @@
         if (pc.iceConnectionState === 'connected') { tipoDeCaminho(id, pc); acompanhar(id, pc) }
         if (pc.iceConnectionState === 'failed') {
           porQueFalhou(id, pc)
-          // Rede trocada no meio da chamada: novos candidatos, mesma conexão.
+          // Network changed during a call: new candidates, same connection.
           if (app.sinalizacaoAberta()) pc.restartIce()
         }
       }
@@ -107,13 +107,13 @@
         if (pares.get(id)?.pc === pc) app.conexaoMudou(id)
       }
 
-      // A primeira oferta é sempre do impolite. Se as duas pontas oferecem juntas
-      // e a polite tem mais mídia (câmera ligada, a outra não), o Chromium falha
-      // ao responder depois do rollback ("Failed to start SCTP transport") e a
-      // conexão nunca sai de 'new'. Era o caso de dois celulares. O evento volta
-      // a disparar quando a resposta deixa a conexão estável. Se a polite recriou
-      // a conexão sozinha (retomada com a antiga morta), ninguém mais oferece:
-      // depois de 3 s sem oferta, ela oferece como antes.
+      // The impolite peer makes the first offer. If both offer at once and the
+      // polite peer has more media (camera on while the other has none), Chromium
+      // fails to answer after rollback ("Failed to start SCTP transport") and
+      // the connection stays 'new'; this happened with two phones. The event
+      // fires again when the answer stabilizes the connection. If the polite peer
+      // recreated its connection alone after resumption, nobody else offers, so
+      // it offers after 3 s without one.
       pc.onnegotiationneeded = async () => {
         if (polite && !pc.remoteDescription) {
           if (!p.esperandoOferta) p.esperandoOferta = setTimeout(() => {
@@ -148,8 +148,8 @@
       if (!atual) return
       const l = st.get(atual.localCandidateId), r = st.get(atual.remoteCandidateId)
       const via = l?.candidateType === 'relay' || r?.candidateType === 'relay' ? 'RELAY (TURN)' : 'direto'
-      // Com dois TURN na lista, saber que houve relay não diz qual respondeu. O
-      // endereço do candidato relay é o do servidor que alocou.
+      // With two TURN servers, knowing relay was used does not identify which
+      // responded. The relay candidate address identifies the allocating server.
       const quem = l?.candidateType === 'relay' ? ` via ${l.address}` : ''
       log(`caminho com ${app.nome(id)}: ${via}${quem} — ${l?.candidateType}/${r?.candidateType}`)
       telemetria('caminho', { par: id, local: l?.candidateType, protocolo: l?.relayProtocol ?? l?.protocol,
@@ -174,8 +174,8 @@
 
     function acompanhar(id, pc) {
       const p = pares.get(id)
-      // ICE volta a 'connected' depois de cada 'disconnected': sem a trava, cada
-      // volta somava outro timer e duplicava as amostras.
+      // ICE returns to 'connected' after each 'disconnected': without the guard,
+      // each return added another timer and duplicated samples.
       if (!p || p.timer) return
       const anteriores = new Map()
       p.timer = setInterval(async () => {
@@ -185,8 +185,8 @@
       }, 2000)
     }
 
-    // Uma oferta mandada pelo socket que caiu, ou para o socket morto do outro,
-    // nunca chegou. localDescription já carrega os candidatos coletados.
+    // An offer sent over the failed socket, or to the other's dead socket,
+    // never arrived. localDescription already includes gathered candidates.
     function ressincronizar(id) {
       const p = pares.get(id)
       if (p.pc.signalingState === 'have-local-offer') {
@@ -199,7 +199,7 @@
     function removerPar(id) {
       const p = pares.get(id)
       if (!p) return
-      // Quem sai leva as amostras junto: a sala guarda antes de fechar.
+      // Departing peers take their samples with them: the room saves them first.
       app.pessoaDesconectando(id, p)
       clearInterval(p.timer)
       p.pc.close()
@@ -207,18 +207,19 @@
       app.pessoaDesconectada(id)
     }
 
-    // Retomada sem a conexão viva, ou pessoa que a sala ainda não tinha: do zero.
+    // Resume without a live connection, or an unknown person: start from scratch.
     function recriar(id, nome) {
       removerPar(id)
       return criarPar(id, nome)
     }
 
-    // Recebe só o que é do transporte: descrição e candidatos. O estado
-    // anunciado é da pessoa e fica com a sala.
+    // Receive only transport data: description and candidates. Announced person
+    // state belongs to the room.
     async function receberSinal(id, data) {
       let p = pares.get(id)
-      // Oferta de outra instância: o outro lado recriou a conexão (voltou de uma
-      // queda, ou achou a nossa morta). A nossa não tem mais par; recria e aceita.
+      // Offer from another instance: the other side recreated its connection
+      // (resumed after an outage or found ours dead). Ours is orphaned; recreate
+      // it and accept.
       if (data.de && data.description?.type === 'offer' && (!p || (p.remota && p.remota !== data.de))) {
         log(`${app.nome(id) ?? id} recriou a conexão — recriando a nossa`)
         telemetria('par_recriado', { par: id })
@@ -233,16 +234,16 @@
       const { pc } = p
       try {
         if (data.description) {
-          // Resposta atrasada de uma oferta que já foi substituída ou revertida
-          // por colisão chega com a conexão em 'stable': ignorar sem derrubar.
+          // A late answer to an offer already replaced or rolled back after a
+          // collision arrives in 'stable': ignore it without dropping the call.
           if (data.description.type === 'answer' && pc.signalingState === 'stable' && !p.fazendoOferta) {
             telemetria('resposta_ignorada', { par: id })
             return log(`resposta atrasada de ${app.nome(id)} ignorada`)
           }
-          // receberSinal não tem fila: a renegociação de quem respondeu chega
-          // logo atrás da resposta, com setRemoteDescription(answer) ainda
-          // pendente e a conexão em have-local-offer. Não é colisão; o
-          // navegador aplica as duas em ordem. Só oferta cruzada é.
+          // receberSinal has no queue: the answerer's renegotiation follows its
+          // answer while setRemoteDescription(answer) is pending and the
+          // connection is in have-local-offer. This is not a collision; the
+          // browser applies both in order. Only crossed offers collide.
           const pronto = !p.fazendoOferta && (pc.signalingState === 'stable' || p.respostaPendente)
           const colisao = data.description.type === 'offer' && !pronto
           p.ignorandoOferta = !p.polite && colisao
@@ -253,8 +254,8 @@
           p.respostaPendente = data.description.type === 'answer'
           try { await pc.setRemoteDescription(data.description) }
           finally { p.respostaPendente = false }
-          // A conexão foi recriada enquanto esta esperava: a resposta seria
-          // mandada com o id da nova.
+          // The connection was recreated while this waited: the answer would
+          // be sent with the new connection's id.
           if (pares.get(id) !== p) return
           if (data.description.type === 'offer') {
             await definirLocal(pc, app.fontes, app.ordemCodecs?.())
@@ -272,8 +273,8 @@
       nome: 'mesh',
       pares,
 
-      // Id novo: para os outros somos outra pessoa e os pares antigos nunca mais
-      // recebem sinal. Retomada: os pares continuam, só a negociação é conferida.
+      // New id: others see a different person and old peers never get signals.
+      // On resumption peers remain; only negotiation is checked.
       entrar(presentes, { retomada } = {}) {
         if (!retomada) for (const id of [...pares.keys()]) removerPar(id)
         for (const { id, nome } of presentes) {
@@ -285,8 +286,8 @@
 
       pessoaEntrou(id, nome) { recriar(id, nome) },
 
-      // O outro reconectou com o mesmo id. O que mandamos para o socket velho
-      // dele pode ter se perdido.
+      // The other side reconnected with the same id. Messages sent to its old
+      // socket may have been lost.
       pessoaVoltou(id, nome) {
         const p = pares.get(id)
         if (p && !morto(p.pc)) { ressincronizar(id); return false }
@@ -294,17 +295,17 @@
         return true
       },
 
-      // Queda de sinalização (volta=true) não derruba mídia viva: a pessoa deve
-      // retomar o id em segundos. limparAusentes remove se a mídia morrer.
+      // A signaling outage (volta=true) does not drop live media: the person
+      // should resume the id in seconds. limparAusentes removes it if media dies.
       pessoaSaiu(id, { volta } = {}) {
         if (volta && pares.get(id)?.pc.connectionState === 'connected') return false
         removerPar(id)
         return true
       },
 
-      // Par que o servidor não lista e cuja conexão morreu é fantasma: a pessoa
-      // recarregou ou saiu enquanto a sinalização estava fora e o aviso se perdeu.
-      // Par fora da lista com mídia viva fica: ele pode estar reconectando.
+      // An unlisted peer whose connection died is a ghost: the person reloaded
+      // or left while signaling was down and the notice was lost. Keep an
+      // unlisted peer with live media: it may be reconnecting.
       limparAusentes(presentes) {
         for (const [id, p] of pares)
           if (!presentes.has(id) && (morto(p.pc) || p.pc.connectionState === 'disconnected')) {
@@ -317,16 +318,16 @@
 
       receberSinal,
 
-      // Na malha cada par manda o que tem; não há catálogo da sala.
+      // In mesh each peer sends what it has; there is no room catalog.
       atualizarCatalogo() {},
 
-      // Malha: cada conexão leva sua cópia de cada fonte.
+      // Mesh: each connection carries its own copy of each source.
       publicar(fonte) {
         for (const [, p] of pares) p.pc.addTrack(fonte.track, fonte.stream)
       },
 
-      // replaceTrack não renegocia, então o receptor nem vê troca — e some o
-      // transceiver morto que o par removeTrack/addTrack deixava.
+      // replaceTrack does not renegotiate, so the receiver does not see a
+      // swap, and the dead transceiver left by removeTrack/addTrack disappears.
       async substituir(fonte, track) {
         for (const [, p] of pares)
           for (const sd of p.pc.getSenders())
@@ -339,14 +340,14 @@
             if (sd.track && sd.track === fonte.track) p.pc.removeTrack(sd)
       },
 
-      // Na malha tudo o que o dono publica já chega; assinar é só confirmar o caminho.
+      // In mesh all owner publications already arrive; subscribe just confirms the path.
       assinar: dono => pares.has(dono),
 
-      // Em malha você envia uma cópia para CADA par, e as conexões não coordenam
-      // entre si: cada uma sonda a banda sozinha e a que subir primeiro fica com
-      // ela. Declarar o teto POR PAR faz a subida total crescer a cada pessoa que
-      // entra. Declarar o total e dividir é o que evita uma conexão matar a outra.
-      // Toda tela vai a todo par, mesmo que ele só olhe uma: dividem o teto.
+      // In mesh, send a copy to EACH peer; connections do not coordinate and
+      // each probes bandwidth alone, so the first to rise takes it. A PER-PEER
+      // ceiling makes total upload grow as people join. Declare and divide the
+      // total to keep one connection from starving another. Every screen goes
+      // to every peer even if they view only one, so screens share the ceiling.
       planejarEnvio({ kbpsTela, orcamentoKbps = 0, telas = 0 }) {
         const copias = Math.max(1, pares.size)
         const kbpsPorCopia = orcamentoKbps ? Math.min(kbpsTela, Math.floor(orcamentoKbps / copias)) : kbpsTela
@@ -362,8 +363,9 @@
 
       relatarUso() { for (const [id, p] of pares) app.relayUsado(id, p) },
 
-      // Sem TURN na lista nova (orçamento negou), refazer o ICE não acha relay:
-      // a conexão segue até a alocação cair, e a falha cuida do resto.
+      // Without TURN in the new list (budget denied it), restarting ICE cannot
+      // find a relay: the connection continues until allocation drops, then
+      // failure handling takes over.
       async atualizarIce(servidores) {
         const comTurn = disgalmTransporte.temTurn(servidores)
         let reiniciados = 0

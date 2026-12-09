@@ -1,7 +1,7 @@
-// Compara a imagem ANTES do encoder. O primeiro quadro é a referência. Só as
-// contagens saem desta função. A resolução reduzida torna a comparação aproximada.
-// intervaloMinMs limita os readbacks GPU→CPU (ex.: 100 ms ≈ 10 Hz em produção)
-// sem travar o leitor: quadros pulados são fechados na hora.
+// Compare the image BEFORE the encoder. The first frame is the reference. Only
+// counts leave this function. Reduced resolution makes the comparison approximate.
+// intervaloMinMs limits GPU→CPU readbacks (e.g. 100 ms ≈ 10 Hz in production)
+// without blocking the reader: skipped frames are closed immediately.
 async function observarQuadrosTela(track, janelaMs, intervaloMinMs = 0) {
   if (!globalThis.MediaStreamTrackProcessor) return { observacao: 'indisponivel' }
   let leitor, timer
@@ -56,8 +56,8 @@ function telasRecebidas(pessoas) {
   return tracks
 }
 
-// Taxas de payload RTP no mesmo transporte. Uma fonte criada ou retirada
-// no meio da janela impede calcular a soma com os dois snapshots.
+// RTP payload rates on the same transport. A source added or removed within
+// the window prevents calculating the sum from the two snapshots.
 function cargaConcorrente(antes, depois, tela) {
   if (!tela.transportId) return undefined
   const concorrente = r => r.type === 'outbound-rtp' && r.transportId === tela.transportId && r.id !== tela.id

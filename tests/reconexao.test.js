@@ -59,13 +59,13 @@ function fixture() {
   return { state, run, $, sockets, timers, ws, abrir, chega, entrar, sinais }
 }
 
-test('reconexão pede o mesmo id e a mesma aba; retomada mantém a conexão e reenvia oferta pendente', async () => {
+test('reconnection requests the same id and tab; resumption preserves connection and resends pending offer', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   const primeira = f.ws()
   assert.equal(primeira.url.searchParams.get('aba'), 'aba-1')
   assert.equal(primeira.url.searchParams.has('id'), false)
-  // Renegociação: a primeira troca já aconteceu, então a polite também oferece.
+  // Renegotiation: the first exchange already happened, so the polite peer also offers.
   f.run("pares.get('bbbb0002').pc.remoteDescription = { type: 'answer' }")
   await f.run("pares.get('bbbb0002').pc.onnegotiationneeded()")
   const par = f.run("pares.get('bbbb0002')")
@@ -88,12 +88,12 @@ test('reconexão pede o mesmo id e a mesma aba; retomada mantém a conexão e re
   assert.equal(f.$('connection-alert').hidden, true)
 })
 
-test('retomada não derruba quem ainda não voltou mas tem mídia viva', () => {
+test('resumption does not drop someone not yet returned with live media', () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }, { id: 'cccc0003', name: 'C' }])
   f.run("pares.get('bbbb0002').pc.connectionState = 'connected'")
   f.run("pares.get('cccc0003').pc.connectionState = 'failed'")
-  // Depois de um reinício do Durable Object, quem volta primeiro vê a sala vazia.
+  // After Durable Object restart, the first person returning sees an empty room.
   f.entrar('aaaa0001', [])
   assert.equal(f.run("pares.has('bbbb0002')"), true)
   f.run('limparAusentes()')
@@ -101,7 +101,7 @@ test('retomada não derruba quem ainda não voltou mas tem mídia viva', () => {
   assert.equal(f.run("pares.has('cccc0003')"), false)
 })
 
-test('id novo refaz todas as conexões', () => {
+test('a new id rebuilds all connections', () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   const velho = f.run("pares.get('bbbb0002')")
@@ -111,7 +111,7 @@ test('id novo refaz todas as conexões', () => {
   assert.equal(f.run("pares.get('bbbb0002').polite"), false)   // 'ffff0009' > 'bbbb0002'
 })
 
-test('papéis vêm da ordem dos ids, dos dois lados', () => {
+test('roles come from id order on both sides', () => {
   const f = fixture()
   f.entrar('bbbb0002', [{ id: 'aaaa0001', name: 'A' }])
   f.chega({ t: 'peer-join', id: 'cccc0003', name: 'C' })
@@ -119,7 +119,7 @@ test('papéis vêm da ordem dos ids, dos dois lados', () => {
   assert.equal(f.run("pares.get('cccc0003').polite"), true)
 })
 
-test('saída por queda mantém mídia viva; saída de verdade remove; mídia morta de ausente sai', () => {
+test('disconnect keeps live media; real departure removes it; absent dead media is removed', () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }, { id: 'cccc0003', name: 'C' }])
   f.run("pares.get('bbbb0002').pc.connectionState = 'connected'")
@@ -135,11 +135,11 @@ test('saída por queda mantém mídia viva; saída de verdade remove; mídia mor
   assert.match(f.$('log').textContent, /B não está na sala e a conexão está disconnected/)
 })
 
-test('quem volta com o mesmo id recebe a oferta pendente de novo', async () => {
+test('a peer returning with the same id receives the pending offer again', async () => {
   const f = fixture()
   f.entrar('aaaa0001')
   f.chega({ t: 'peer-join', id: 'bbbb0002', name: 'B' })
-  // Renegociação: a primeira troca já aconteceu, então a polite também oferece.
+  // Renegotiation: the first exchange already happened, so the polite peer also offers.
   f.run("pares.get('bbbb0002').pc.remoteDescription = { type: 'answer' }")
   await f.run("pares.get('bbbb0002').pc.onnegotiationneeded()")
   const antes = f.sinais('bbbb0002').filter(d => d.description).length
@@ -147,7 +147,7 @@ test('quem volta com o mesmo id recebe a oferta pendente de novo', async () => {
   assert.equal(f.sinais('bbbb0002').filter(d => d.description).length, antes + 1)
 })
 
-test('oferta de outra instância recria a conexão; resto da instância velha é ignorado', async () => {
+test('an offer from another instance recreates the connection; remaining old-instance signals are ignored', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })")
@@ -166,7 +166,7 @@ test('oferta de outra instância recria a conexão; resto da instância velha é
   assert.equal(f.run("pares.get('bbbb0002')"), novo)
 })
 
-test('estado vale mesmo vindo de instância nova antes da oferta', async () => {
+test('state applies even from a new instance before its offer', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })")
@@ -174,7 +174,7 @@ test('estado vale mesmo vindo de instância nova antes da oferta', async () => {
   assert.equal(f.run("pessoas.get('bbbb0002').estado.compartilhando"), true)
 })
 
-test('oferta de instância nova não apaga o estado que ela anunciou antes', async () => {
+test('a new instance’s offer does not erase state it announced earlier', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })")
@@ -183,13 +183,13 @@ test('oferta de instância nova não apaga o estado que ela anunciou antes', asy
   assert.equal(f.run("pessoas.get('bbbb0002').estado.mudo"), true)
 })
 
-test('quem entra anuncia o próprio estado a quem já está na sala', () => {
+test('a joiner announces its state to existing room members', () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   assert.ok(f.sinais('bbbb0002').some(d => d.estado))
 })
 
-test('batimento pinga; 45 s de silêncio descartam o socket e religam na hora', () => {
+test('heartbeat pings; 45 s of silence discards the socket and reconnects immediately', () => {
   const f = fixture()
   f.entrar('aaaa0001')
   const s = f.ws()
@@ -200,13 +200,13 @@ test('batimento pinga; 45 s de silêncio descartam o socket e religam na hora', 
   assert.deepEqual(s.fechadoCom, [4000, 'sem batimento'])
   assert.notEqual(f.ws(), s)
   assert.equal(f.ws().url.searchParams.get('id'), 'aaaa0001')
-  // O onclose tardio do socket descartado não agenda outra reconexão.
+  // A late onclose from the discarded socket does not schedule another reconnect.
   const timers = f.timers.length
   s.onclose({ code: 4000, reason: '', wasClean: false })
   assert.equal(f.timers.length, timers)
 })
 
-test('reconexão espera cada vez mais, até 15 s, e zera ao entrar; sala cheia para de tentar', () => {
+test('reconnect backs off up to 15 s and resets on join; a full room stops retries', () => {
   const f = fixture()
   f.entrar('aaaa0001')
   const esperas = []
@@ -228,7 +228,7 @@ test('reconexão espera cada vez mais, até 15 s, e zera ao entrar; sala cheia p
   assert.equal(f.timers.length, n)
 })
 
-test('socket substituído por outra aba não religa sozinho', () => {
+test('a socket replaced by another tab does not reconnect automatically', () => {
   const f = fixture()
   f.entrar('aaaa0001')
   const n = f.timers.length
@@ -237,7 +237,7 @@ test('socket substituído por outra aba não religa sozinho', () => {
   assert.equal(f.$('connection-alert').hidden, false)
 })
 
-test('sala cheia sai da sala e avisa, sem alert', () => {
+test('a full room exits and warns without alert', () => {
   const f = fixture()
   f.entrar('aaaa0001')
   f.chega({ t: 'cheia' })
@@ -245,7 +245,7 @@ test('sala cheia sai da sala e avisa, sem alert', () => {
   assert.equal(f.$('ui-notice').textContent, 'Sala cheia (limite de 4).')
 })
 
-test('nome e foto anunciados pelo outro lado substituem os da entrada; foto só https', async () => {
+test('remote announced name and photo replace join values; photo requires https', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   await f.run("receberSinal('bbbb0002', { estado: { nome: '  Gabriel Fernandes Silva Costa  ', foto: 'https://lh3.example/a.png' } })")
@@ -256,7 +256,7 @@ test('nome e foto anunciados pelo outro lado substituem os da entrada; foto só 
   assert.equal(f.run("pessoas.get('bbbb0002').foto"), null)
 })
 
-test('anúncio leva o nome atual; renomear avisa quem já está na sala', () => {
+test('announcement carries current name; renaming notifies existing members', () => {
   const f = fixture()
   f.run("perfil.nome = 'Marcus'")
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
@@ -266,7 +266,7 @@ test('anúncio leva o nome atual; renomear avisa quem já está na sala', () => 
   assert.equal(f.run('sala.nome'), 'Marquinhos')
 })
 
-test('sair da sala fecha a sinalização como saída de verdade, sem religar', () => {
+test('leaving closes signaling as a real departure without reconnecting', () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   const s = f.ws()
@@ -279,7 +279,7 @@ test('sair da sala fecha a sinalização como saída de verdade, sem religar', (
   assert.equal(f.$('connection-alert').hidden, true)
 })
 
-test('telemetria identifica pares pelo id, nunca pelo nome', () => {
+test('telemetry identifies peers by id, never by name', () => {
   const f = fixture()
   f.run("perfil.nome = 'Fulana'")
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'Beltrana' }])
@@ -292,7 +292,7 @@ test('telemetria identifica pares pelo id, nunca pelo nome', () => {
   for (const nome of ['Fulana', 'Beltrana', 'Ciclana']) assert.ok(!texto.includes(nome), nome)
 })
 
-test('primeira oferta é do impolite; a polite espera e só oferece sozinha depois de 3 s', async () => {
+test('the impolite peer offers first; polite waits and offers alone only after 3 s', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }, { id: '00000003', name: 'C' }])
   const n = f.timers.length
@@ -304,7 +304,7 @@ test('primeira oferta é do impolite; a polite espera e só oferece sozinha depo
   await f.run("pares.get('00000003').pc.onnegotiationneeded()")      // impolite com C
   assert.equal(f.sinais('00000003').filter(d => d.description?.type === 'offer').length, 1)
 
-  // A oferta de B chega antes do prazo: responde, e o prazo não oferece de novo.
+  // B's offer arrives before the deadline: answer and do not offer again on timeout.
   f.chega({ t: 'signal', from: 'bbbb0002', data: { description: { type: 'offer', sdp: '' } } })
   await new Promise(r => setTimeout(r, 0))
   espera[0].f()
@@ -313,7 +313,7 @@ test('primeira oferta é do impolite; a polite espera e só oferece sozinha depo
   assert.deepEqual([...enviadas], ['answer'])
 })
 
-test('polite sem oferta nenhuma oferece quando o prazo vence', async () => {
+test('polite peer offers on timeout if no offer arrives', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   const n = f.timers.length
@@ -323,7 +323,7 @@ test('polite sem oferta nenhuma oferece quando o prazo vence', async () => {
   assert.equal(f.sinais('bbbb0002').filter(d => d.description?.type === 'offer').length, 1)
 })
 
-test('welcome escolhe o transporte: SFU só quando o servidor manda, e cliente anuncia que sabe', async () => {
+test('welcome selects transport: SFU only when the server says so, and client announces support', async () => {
   const f = fixture()
   const pedidos = []
   f.state.fetch = async (url, init) => {
@@ -340,7 +340,7 @@ test('welcome escolhe o transporte: SFU só quando o servidor manda, e cliente a
   assert.equal(f.run('transporte.nome'), 'sfu')
   assert.equal(f.run('pares.size'), 0)
   await f.run('transporte.ocioso()')
-  // O cliente só pede ao gateway da própria sala, com a chave do welcome e o próprio id.
+  // The client requests only its room gateway with the welcome key and its own id.
   assert.deepEqual(pedidos.map(p => p.corpo.op), ['sessao', 'assinar'])
   for (const p of pedidos) {
     assert.equal(p.url, '/sfu?sala=galm')
@@ -350,7 +350,7 @@ test('welcome escolhe o transporte: SFU só quando o servidor manda, e cliente a
   }
   assert.deepEqual(JSON.parse(JSON.stringify(pedidos[1].corpo.alvos)), [{ dono: 'bbbb0002', fonte: 'mic-1' }])
 
-  // Sala fora do ensaio, ou servidor antigo sem o campo: malha.
+  // Room outside trial, or old server without the field: mesh.
   f.chega({ t: 'welcome', id: 'aaaa0009', peers: [{ id: 'bbbb0002', name: 'B' }] })
   assert.equal(f.run('transporte.nome'), 'mesh')
   assert.equal(f.run("pares.has('bbbb0002')"), true)
@@ -358,7 +358,7 @@ test('welcome escolhe o transporte: SFU só quando o servidor manda, e cliente a
   assert.match(f.$('ui-notice').textContent, /versão nova/)
 })
 
-test('credencial TURN renova um minuto antes de vencer; relay negado avisa uma vez e não insiste', async () => {
+test('TURN credential renews one minute before expiry; relay denial warns once without retrying', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
   const respostas = [], pedidos = []
@@ -382,13 +382,13 @@ test('credencial TURN renova um minuto antes de vencer; relay negado avisa uma v
   assert.deepEqual(atualizadas, [turn])
   assert.equal(ultimoTimer().ms, 240_000)
 
-  // Rede fora: tenta de novo em 20 s, sem aviso.
+  // Network down: retry in 20 s without warning.
   respostas.push(new Error('offline'))
   await ultimoTimer().f()
   assert.equal(ultimoTimer().ms, 20_000)
   assert.equal(f.$('ui-notice').textContent, '')
 
-  // Orçamento negou: STUN só, aviso uma vez, próxima consulta em 9 min.
+  // Budget denied: STUN only, one warning, next query in 9 min.
   const stun = [{ urls: 'stun:stun.cloudflare.com:3478' }]
   for (let i = 0; i < 2; i++) {
     respostas.push({ lista: stun, cabecalhos: { 'x-disgalm-ice-validade': '600', 'x-disgalm-relay': 'negado;limite' } })
@@ -403,14 +403,14 @@ test('credencial TURN renova um minuto antes de vencer; relay negado avisa uma v
   assert.ok(fila.some(e => e.evento === 'ice_renovacao_falhou'))
   assert.doesNotMatch(JSON.stringify(fila), /"u"|credential|"c"/)
 
-  // Saiu da sala: renovação pendente não roda.
+  // Left the room: pending renewal does not run.
   f.run('sala = null')
   const antes = pedidos.length
   await ultimoTimer().f()
   assert.equal(pedidos.length, antes)
 })
 
-test('welcome com aviso de cota mostra o recado do SFU', () => {
+test('welcome with quota warning shows the SFU message', () => {
   const f = fixture()
   f.run('conectar()')
   f.abrir()

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Roda o wrangler via Docker: o pnpm desta máquina está quebrado e não há npm.
+# Run wrangler through Docker: pnpm is broken on this machine and npm is absent.
 #
-# Imagem Debian, não alpine: o binário do workerd é glibc e "wrangler dev"
-# falha com ENOENT em musl.
+# Use Debian, not Alpine: workerd uses glibc and "wrangler dev" fails with
+# ENOENT on musl.
 #
-# Monta o REPOSITÓRIO inteiro, não só worker/: o wrangler.toml aponta os assets
-# para ../public, que só existe se o pai estiver visível dentro do container.
+# Mount the entire repository, not just worker/: wrangler.toml points assets to
+# ../public, which exists only if the parent is visible inside the container.
 #
-# HOME aponta para worker/ de propósito, então a credencial do wrangler fica em
-# worker/.config (ignorado pelo git) em vez de sujar o seu HOME real.
+# HOME deliberately points to worker/, so wrangler credentials stay in
+# worker/.config (ignored by Git) instead of the real HOME.
 #
 #   ./wrangler.sh login
 #   ./wrangler.sh deploy

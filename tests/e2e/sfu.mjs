@@ -1,16 +1,15 @@
-// Ensaio real do SFU (tests/sfu.md), local: Chromium headless com mídia falsa,
-// a Sala e o Orcamento de verdade no wrangler dev de tests/e2e/sfu e o app SFU
-// de verdade. Fora do `node --test`: precisa do wrangler dev no ar, com um
-// .dev.vars (SFU_APP_ID, SFU_APP_SECRET, SFU_SALAS) gerado na hora, e de um
-// playwright-core instalado fora do repo.
+// Real SFU trial (tests/sfu.md), local: headless Chromium with fake media, real
+// Sala and Orcamento in tests/e2e/sfu wrangler dev and the real SFU app.
+// Outside `node --test`: needs wrangler dev running with an on-demand .dev.vars
+// (SFU_APP_ID, SFU_APP_SECRET, SFU_SALAS) and playwright-core outside the repo.
 //
 //   node worker/node_modules/wrangler/bin/wrangler.js dev -c tests/e2e/sfu/wrangler.toml \
 //     --ip 127.0.0.1 --port 8788 --persist-to /tmp/disgalm-sfu-persist
-//   SFU_ENV=~/.config/disgalm/sfu.env PLAYWRIGHT_CORE=/caminho/com/node_modules \
+//   SFU_ENV=~/.config/disgalm/sfu.env PLAYWRIGHT_CORE=/path/to/node_modules \
 //     node tests/e2e/sfu.mjs <sala-do-ensaio> [origem] [saida.json]
 //
-// SFU_ENV só serve para, no fim, perguntar à API se sobrou sessão com track
-// ativa. Os valores ficam na memória do processo e nunca vão para a saída.
+// SFU_ENV is only used at the end to ask the API whether a session retains an
+// active track. Values stay in process memory and never go to output.
 import { createRequire } from 'module'
 import { readdirSync, readFileSync, writeFileSync } from 'fs'
 const require = createRequire((process.env.PLAYWRIGHT_CORE || process.cwd()).replace(/\/?$/, '/'))
@@ -33,8 +32,8 @@ const passo = (nome, ok, dados) => {
   console.log(ok ? 'OK    ' : 'FALHOU', nome, JSON.stringify(dados ?? '').slice(0, 600))
 }
 
-// Tela falsa (canvas animado) com áudio do sistema estéreo: 440 Hz só à
-// esquerda e 660 Hz só à direita.
+// Fake screen (animated canvas) with stereo system audio: 440 Hz only left,
+// 660 Hz only right.
 const falsos = () => {
   localStorage.setItem('disgalm.ruido', 'navegador')
   navigator.mediaDevices.getDisplayMedia = async c => {
@@ -63,7 +62,7 @@ const LER = `(() => ({
   notice: document.getElementById('ui-notice')?.textContent ?? '',
 }))()`
 
-// Separação L/R no receptor: espectro de cada canal do <audio> da tela.
+// Receiver L/R separation: spectrum of each screen <audio> channel.
 const ESTEREO = de => `(async () => {
   const p = pessoas.get('${de}')
   const a = [...p.audios.values()].find(a => a.tipo === 'tela')
@@ -77,7 +76,7 @@ const ESTEREO = de => `(async () => {
     const b = Math.round(f / (ac.sampleRate / 8192)); return Math.round(Math.max(d[b - 1], d[b], d[b + 1])) }
   const r = { canais: src.channelCount, L440: nivel(an[0], 440), L660: nivel(an[0], 660), R440: nivel(an[1], 440), R660: nivel(an[1], 660) }
   ac.close()
-  // O que o transporte diz da mesma track: chegam pacotes? com nível?
+  // What transport reports for the same track: packets arriving? With level?
   for (const { relatorio } of await transporte.stats()) relatorio.forEach(x => {
     if (x.type === 'inbound-rtp' && x.kind === 'audio' && x.trackIdentifier === a.track.id)
       Object.assign(r, { bytes: x.bytesReceived, nivel: x.audioLevel, energia: x.totalAudioEnergy, codec: relatorio.get(x.codecId)?.sdpFmtpLine })
@@ -102,7 +101,7 @@ async function aba(nome, sala = SALA) {
   const X = { nome, ctx, page, erros, eventos, run: code => page.evaluate(code) }
   abas.push(X)
   X.ler = async () => { const l = await page.evaluate(LER); if (l.sfu?.sessao) sessoes.add(l.sfu.sessao); return l }
-  // A fila de telemetria ainda na página, mais o que já foi enviado.
+  // Telemetry still queued on the page, plus what was already sent.
   X.todos = async () => [...eventos, ...await page.evaluate('filaTelemetria')]
   return X
 }
@@ -124,7 +123,7 @@ try {
   const prep = await fetch(`${ORIGEM}/_e2e/orcamento?ler=1`).then(r => r.json())
   passo('orçamento local libera o SFU', prep.ok, { modo: prep.modo, uso: prep.uso_protegido_pct })
 
-  // 1. 2 clientes
+  // 1. 2 clients
   const A = await aba('Ana'), B = await aba('Bia')
   const idA = (await A.ler()).eu, idB = (await B.ler()).eu
   let r = await ate(async () => {
@@ -135,21 +134,21 @@ try {
   r = await visto(B, idA, p => p.audios.includes('voz'))
   passo('B ouve a voz de A pelo SFU', r.ok, r.p)
 
-  // 2. câmera + tela ao mesmo tempo
+  // 2. camera + screen simultaneously
   await Promise.all([A.run('adicionarTela()'), A.run('alternarCam()')])
   r = await visto(B, idA, p => p.telasVivas === 1 && p.cam === 1 && p.audios.includes('tela') && p.audios.includes('voz'))
   passo('câmera e tela juntas: B vê tela, câmera, voz e som de tela separados', r.ok, r.p)
   const evA = await A.todos()
   passo('sem 409 nem erro do SFU em A', !evA.some(e => e.evento === 'sfu_erro'), evA.filter(e => e.evento === 'sfu_erro'))
 
-  // 3. estéreo L/R
+  // 3. stereo L/R
   await espera(2000)
   const est = await B.run(ESTEREO(idA))
   const separacao = est && { L: est.L440 - est.L660, R: est.R660 - est.R440 }
   passo('estéreo: 440 Hz só em L e 660 Hz só em R no receptor (separação ≥ 20 dB)',
     !!est && separacao.L >= 20 && separacao.R >= 20, { ...est, separacao })
 
-  // 4. entrada tardia: 2 → 4
+  // 4. late join: 2 → 4
   const C = await aba('Caio'), D = await aba('Duda')
   for (const X of [C, D]) {
     r = await visto(X, idA, p => p.telasVivas === 1 && p.cam === 1 && p.audios.includes('tela') && p.audios.includes('voz'), 30000)
@@ -161,7 +160,7 @@ try {
   passo('4 clientes, uma conexão cada', lsTodos.every(l => l.transporte === 'sfu' && l.pares === 0 && l.sfu.conexao === 'connected'),
     lsTodos.map(l => [l.eu, l.sfu.conexao, l.sfu.assinadas.length, l.sfu.transceivers]))
 
-  // 5. publicar, substituir e parar 20 vezes (câmera) e recapturar a tela 20 vezes
+  // 5. publish, replace and stop camera 20 times and recapture screen 20 times
   await A.run('pararCam()')
   r = await visto(B, idA, p => p.cam === 0)
   let falhas = 0
@@ -177,9 +176,10 @@ try {
   const fim = await Promise.all([A, B, C, D].map(x => x.ler()))
   const telaViva = await visto(B, idA, p => p.telasVivas === 1 && p.audios.includes('tela'))
   passo('20 ciclos de câmera e 20 recapturas: todos os ciclos vistos por B, tela segue viva', falhas === 0 && telaViva.ok, { falhas, p: telaViva.p })
-  // Transceiver vivo = fonte publicada ou assinatura; os parados saem da conexão.
-  // O SFU às vezes repete numa oferta a seção de uma track fechada, que o
-  // navegador guarda como 'inactive', sem mídia: conta à parte, e não pode crescer.
+  // Live transceiver = published source or subscription; stopped ones leave
+  // the connection. SFU sometimes repeats a closed track's section in an offer,
+  // which the browser retains as 'inactive' without media: count separately and
+  // ensure it does not grow.
   const sobras = await Promise.all([A, B, C, D].map(async (X, i) => {
     const d = await X.run('transporte.estado().detalhe()')
     const ativos = d.filter(t => t[2] !== 'inactive')
@@ -193,10 +193,10 @@ try {
   const erros = (await Promise.all([A, B, C, D].map(x => x.todos()))).flat().filter(e => e.evento === 'sfu_erro')
   passo('nenhum sfu_erro nos 4 clientes durante os ciclos', erros.length === 0, erros.slice(0, 5))
 
-  // 6. relay forçado: precisa de credencial TURN, que o ensaio local não tem.
+  // 6. forced relay: requires a TURN credential unavailable in the local trial.
   passo('relay forçado (não testável aqui: sem credencial TURN local)', null)
 
-  // 7. sala fora da lista continua em malha
+  // 7. room outside the list remains in mesh
   const E = await aba('Eva', FORA), F = await aba('Fabi', FORA)
   r = await ate(async () => {
     const ls = await Promise.all([E, F].map(x => x.ler()))
@@ -212,7 +212,7 @@ try {
   const estMalha = await F.run(ESTEREO(idE))
   passo('referência: o mesmo estéreo pela malha', !!estMalha && estMalha.L440 - estMalha.L660 >= 20 && estMalha.R660 - estMalha.R440 >= 20, estMalha)
 
-  // 8. todos saem: nada sobra no SFU
+  // 8. everyone leaves: nothing remains in SFU
   for (const X of [A, B, C, D, E, F]) await X.ler()
   for (const X of [A, B, C, D]) await X.run('sairDaSala()')
   await espera(5000)
@@ -229,8 +229,8 @@ try {
     passo(`fim: nenhuma das ${sessoes.size} sessões tem track ativa no SFU`, ativas.length === 0, ativas)
   } else passo('fim: conferência na API (sem SFU_ENV)', null)
 
-  // 9. orçamento: sem os secrets de analytics, o modo é sem medição e o total
-  // do SFU vem só das assinaturas autorizadas nesta rodada.
+  // 9. budget: without analytics secrets mode is unmeasured and SFU total comes
+  // only from subscriptions authorized in this round.
   const orc = await fetch(`${ORIGEM}/_e2e/orcamento?ler=1`).then(r => r.json())
   passo('orçamento em modo sem medição, com o SFU do mês contado pelas assinaturas', orc.modo === 'sem_medicao' && orc.reservas > 0,
     { modo: orc.modo, uso_protegido_pct: orc.uso_protegido_pct, reservas: orc.reservas })

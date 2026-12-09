@@ -1,30 +1,28 @@
 #!/usr/bin/env bash
-# Publica as credenciais do TURN como secrets do Worker, a partir de
-# ../local/turn.env.
+# Publish TURN credentials from ../local/turn.env as Worker secrets.
 #
-# Os valores vão por STDIN de propósito: não viram argumento de linha de
-# comando (que apareceria em `ps` e no histórico do shell), não são impressos,
-# e o diretório local/ NÃO é montado no container — só o conteúdo do arquivo
-# atravessa o pipe.
+# Values deliberately go through STDIN: they do not become command-line
+# arguments (which appear in `ps` and shell history), are not printed, and
+# local/ is NOT mounted in the container — only the file contents cross the pipe.
 #
-#   ./secrets.sh            # envia
-#   ./secrets.sh --dry-run  # só mostra QUAIS chaves iriam, sem valores
+#   ./secrets.sh            # publish
+#   ./secrets.sh --dry-run  # show only which keys would be sent, without values
 set -euo pipefail
 cd "$(dirname "$0")"
 
 ENV=../local/turn.env
-[ -f "$ENV" ] || { echo "não achei $ENV" >&2; exit 1; }
+[ -f "$ENV" ] || { echo "could not find $ENV" >&2; exit 1; }
 
 chaves=$(grep -oE '^[A-Z_][A-Z0-9_]*(?==)' "$ENV" 2>/dev/null || grep -oE '^[A-Z_][A-Z0-9_]*=' "$ENV" | tr -d '=')
-echo "chaves em $ENV:"
+echo "keys in $ENV:"
 printf '  %s\n' $chaves
 
 if [ "${1:-}" = "--dry-run" ]; then
-  echo "(dry-run: nada enviado)"
+  echo "(dry-run: nothing sent)"
   exit 0
 fi
 
-echo "enviando (valores não são exibidos)..."
+echo "sending (values are not shown)..."
 docker run --rm -i \
   -v "$PWD:/app" -w /app \
   -u "$(id -u):$(id -g)" \

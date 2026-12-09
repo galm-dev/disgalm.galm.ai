@@ -1,5 +1,5 @@
-// Carrega o Worker fora do runtime: troca 'cloudflare:workers' por uma base
-// mínima e copia os módulos de worker/src como .mjs, com os imports ajustados.
+// Load the Worker outside its runtime: replace 'cloudflare:workers' with a
+// minimal base and copy worker/src modules as .mjs with adjusted imports.
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,7 +17,7 @@ export async function carregarWorker() {
   return { pasta, ...await import(join(pasta, 'index.mjs')) }
 }
 
-// Storage que clona na escrita e na leitura, como o do runtime.
+// Storage that clones on write and read, like the runtime.
 export function criarStorage() {
   const saved = new Map()
   return { saved, alarmAt: null,
@@ -26,7 +26,7 @@ export function criarStorage() {
     async setAlarm(v) { this.alarmAt = v }, async deleteAlarm() { this.alarmAt = null } }
 }
 
-// Retrato de consumo recém-coletado, do mês corrente.
+// Freshly collected current-month usage snapshot.
 export const retrato = (campos = {}) => {
   const agora = Date.now()
   const hora = new Date(agora); hora.setUTCMinutes(0, 0, 0)
@@ -34,11 +34,10 @@ export const retrato = (campos = {}) => {
     completo: true, turn_bytes: 0, turn_bytes_sfu: 0, sfu_bytes: 0, sfu_fonte: 'graphql', ...campos }
 }
 
-// Binding ORCAMENTO com o objeto de verdade e storage em memória. A chamada
-// RPC vira chamada direta ao método.
-// Por padrão no modo medido (com os secrets de analytics) e sem coleta pontual,
-// que sairia para a rede; semMedicao: true tira os secrets, coletar: true
-// deixa a coleta acontecer (com fetch simulado pelo teste).
+// ORCAMENTO binding with the real object and in-memory storage. RPC becomes a
+// direct method call. Default to measured mode (with analytics secrets) without
+// on-demand collection, which would use the network; semMedicao: true removes
+// secrets, coletar: true permits collection (with test-mocked fetch).
 export function criarOrcamento(Orcamento, { snapshot = retrato(), env, semMedicao = false, coletar = false } = {}) {
   env ??= semMedicao ? {} : { CF_ACCOUNT_ID: 'conta-teste', CF_ANALYTICS_TOKEN: 'token-teste' }
   const storage = criarStorage()

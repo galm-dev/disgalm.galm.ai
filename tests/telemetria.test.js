@@ -65,7 +65,7 @@ const relato = (envio, extra = {}) => ({
   config: { maxKbps: 4000 }, recebidoEm: Date.now(), ...extra,
 })
 
-test('correlaciona captura, encoder e receptor por stream e geração, mesmo sem leitor de pixels', async () => {
+test('correlates capture, encoder and receiver by stream and generation even without a pixel reader', async () => {
   const f = fixture()
   const track = { id: 'screen', getSettings: () => ({ frameRate: 60 }) }
   const fonte = { tipo: 'tela-video', id: 'tela-2/video', geracao: 2, stream: { id: 'msid' },
@@ -98,7 +98,7 @@ test('correlaciona captura, encoder e receptor por stream e geração, mesmo sem
   assert.equal(linhas.get('recepcao_tela').recebe.fps, 2)
 })
 
-test('receptor mostra a causa relatada pelo emissor: banda via TURN/tcp', async () => {
+test('receiver shows the sender-reported cause: bandwidth via TURN/tcp', async () => {
   const f = fixture()
   f.p.relato = relato({ limite: 'bandwidth', alvoKbps: 140 },
     { transporte: { caminho: 'relay/tcp → srflx', bweKbps: 140 } })
@@ -109,7 +109,7 @@ test('receptor mostra a causa relatada pelo emissor: banda via TURN/tcp', async 
   assert.match(f.$('log').textContent, /vídeo de A: banda de A/)
 })
 
-test('causas na ordem em que uma esconde a outra', () => {
+test('causes follow the order in which one masks another', () => {
   const { state } = fixture()
   const d = (recebe, r) => state.diagnosticar({ perda: 0, ...recebe }, r, 'A')
   assert.equal(d({}, relato({ limite: 'cpu', encoder: 'libvpx' })), 'CPU de A (encoder libvpx)')
@@ -117,9 +117,9 @@ test('causas na ordem em que uma esconde a outra', () => {
   assert.equal(d({}, relato({ perda: 0.2 })), 'perda de 20% entre A e você')
   assert.equal(d({}, relato({ limite: 'bandwidth', alvoKbps: 3900 })), 'teto de 4000kbps configurado por A')
   assert.equal(d({}, relato({ limite: 'bandwidth', alvoKbps: 900 })), 'banda de A: estimativa 5000kbps')
-  // maintain-resolution: Chrome diz 'none', mas o encoder manda 2 de 30 quadros.
+  // maintain-resolution: Chrome says 'none', but the encoder sends 2 of 30 frames.
   assert.equal(d({}, relato({ fps: 2, fpsCaptura: 30, alvoKbps: 140 })), 'envio de A: 2 fps codificados, 30 fps na captura')
-  // Picos de latência/jitter com 0% perda apontam fila/bufferbloat na rede.
+  // Latency/jitter spikes with 0% loss indicate network queueing/bufferbloat.
   assert.match(d({ jitterMs: 180 }, relato({ fps: 1, fpsCaptura: 60, alvoKbps: 30 })), /latência\/jitter na rede \(jitter 180ms, sem perda\)/)
   assert.match(d({}, relato({ limite: 'bandwidth', alvoKbps: 30, rttMs: 250 })), /latência\/jitter na rede \(RTT 250ms, sem perda\)/)
   assert.equal(d({}, relato({ fps: 5, fpsCaptura: 5 })), '')
@@ -129,14 +129,14 @@ test('causas na ordem em que uma esconde a outra', () => {
   assert.equal(state.diagnosticar(null, relato({ limite: 'cpu' }), 'A'), '')
 })
 
-test('relato velho não vale como causa', async () => {
+test('an old report does not count as a cause', async () => {
   const f = fixture()
   f.p.relato = relato({ limite: 'cpu' }, { recebidoEm: Date.now() - 10000 })
   await f.tick([incoming()])
   assert.match(f.$('palco-stats').textContent, /sem relato do emissor/)
 })
 
-test('emissor manda ao par o próprio envio, transporte e o que o encoder aplicou', async () => {
+test('sender sends its own send stats, transport and applied encoder settings to the peer', async () => {
   const f = fixture()
   const track = f.state.screen.getVideoTracks()[0]
   track.contentHint = 'motion'
@@ -159,7 +159,7 @@ test('emissor manda ao par o próprio envio, transporte e o que o encoder aplico
   assert.match(f.$('log').textContent, /envio para A: limitado por bandwidth em 1920x1080 30fps, estimativa 140kbps/)
 })
 
-test('transições entram no log uma vez; amostras param em 5 minutos', async () => {
+test('transitions enter the log once; samples stop at five minutes', async () => {
   const f = fixture()
   for (let i = 0; i < 160; i++) await f.tick([source, out({ timestamp: 1000 + i * 2000 }), ...transporte])
   assert.equal(f.p.amostras.length, 150)
@@ -167,7 +167,7 @@ test('transições entram no log uma vez; amostras param em 5 minutos', async ()
   assert.doesNotMatch(f.$('log').textContent, /envio para A/)
 })
 
-test('tela pede maintain-resolution; câmera fica com a dica dela', async () => {
+test('screen requests maintain-resolution; camera keeps its own hint', async () => {
   const f = fixture()
   const tela = { id: 'screen', kind: 'video', applyConstraints: async () => {}, getSettings: () => ({ width: 1920, height: 1080, frameRate: 30 }) }
   const cam = { id: 'camera', kind: 'video' }
@@ -191,7 +191,7 @@ test('tela pede maintain-resolution; câmera fica com a dica dela', async () => 
   assert.match(f.$('log').textContent, /navegador não aplicou maintain-resolution na tela \(ficou sem valor\)/)
 })
 
-test('relatório junta pares, quem saiu e eventos com hora', async () => {
+test('report combines peers, departed peers and timestamped events', async () => {
   const f = fixture()
   await f.tick([source, out(), ...transporte])
   f.run("log('evento qualquer'); saidos.push({ id: 'velho', nome: 'B', amostras: [] })")
@@ -204,7 +204,7 @@ test('relatório junta pares, quem saiu e eventos com hora', async () => {
   assert.match(r.eventos.at(-1), /^\d\d:\d\d:\d\d\.\d{3} evento qualquer$/)
 })
 
-test('bytes do relay local saem como diferença desde o último envio, somando reinícios de ICE', async () => {
+test('local relay bytes report the delta since last send, adding ICE restarts', async () => {
   const f = fixture()
   const caminho = (par, local, bytesSent, bytesReceived) => [
     { id: 'transport', type: 'transport', selectedCandidatePairId: par },
@@ -215,7 +215,7 @@ test('bytes do relay local saem como diferença desde o último envio, somando r
   ]
   const eventos = () => JSON.parse(f.run("JSON.stringify(filaTelemetria.filter(e => e.evento === 'relay_bytes'))"))
 
-  // Relay só do outro lado: o tráfego entra no evento dele, não neste.
+  // Relay only on the other side: traffic belongs to its event, not this one.
   await f.tick(caminho('direto', 'h', 500, 500))
   f.run("informarRelay('peer', p)")
   assert.equal(eventos().length, 0)
@@ -233,7 +233,7 @@ test('bytes do relay local saem como diferença desde o último envio, somando r
   assert.equal(ev[0].relay, 'turn:turn.example:3478?transport=udp')
 })
 
-test('tipoIp classifica ipv4, ipv6 e vpn sem expor endereço; bitrateAutomatico escala por resolução e fps', () => {
+test('tipoIp classifies ipv4, ipv6 and vpn without exposing addresses; bitrateAutomatico scales by resolution and fps', () => {
   const { state } = fixture()
   assert.equal(state.tipoIp('192.168.0.5'), 'ipv4')
   assert.equal(state.tipoIp('2804:14d:7e81::1'), 'ipv6')

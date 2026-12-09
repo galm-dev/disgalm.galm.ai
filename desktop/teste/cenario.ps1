@@ -1,15 +1,15 @@
-# Cenário de prova: dois tons tocando ao mesmo tempo, em processos diferentes.
-#   440 Hz  — tocado por um FILHO de um "Discord.exe" substituto (cópia do
-#             powershell.exe com esse nome), para provar que a exclusão pega a
-#             árvore e não só o processo achado pelo nome.
-#   1000 Hz — tocado por um powershell.exe comum.
-# Depois abre o app em modo de teste, que grava a track antes e depois do
-# WebRTC em teste\saida\<Nome>. Rode na sessão de desktop (precisa de áudio).
+# Proof scenario: two tones playing simultaneously in different processes.
+#   440 Hz  — played by a CHILD of a stand-in "Discord.exe" (a powershell.exe
+#             copy with that name), to prove exclusion covers the tree rather
+#             than only the process found by name.
+#   1000 Hz — played by an ordinary powershell.exe.
+# Then open the app in test mode, recording the track before and after WebRTC
+# in teste\saida\<Nome>. Run in a desktop session (audio required).
 #
-#   .\teste\cenario.ps1 -Nome exclui          # exclui o Discord.exe substituto
-#   .\teste\cenario.ps1 -Nome controle -Excluir nada.exe   # não exclui nada
-#   .\teste\cenario.ps1 -Nome depois -Depois       # substituto abre com o app já capturando
-#   .\teste\cenario.ps1 -Nome real -SemSubstituto  # Discord de verdade aberto
+#   .\teste\cenario.ps1 -Nome exclui          # exclude the stand-in Discord.exe
+#   .\teste\cenario.ps1 -Nome controle -Excluir nada.exe   # exclude nothing
+#   .\teste\cenario.ps1 -Nome depois -Depois       # stand-in opens while app captures
+#   .\teste\cenario.ps1 -Nome real -SemSubstituto  # real Discord open
 param(
   [string]$Nome = 'exclui',
   [string]$Excluir = 'Discord.exe',
@@ -42,7 +42,7 @@ $procs = @()
 function Substituto {
   $falso = Join-Path $tmp 'Discord.exe'
   Copy-Item $ps $falso -Force
-  # O substituto não toca nada; quem toca é o filho dele.
+  # The stand-in plays nothing; its child does.
   $filho = "& '$ps' -NoProfile -Command `"$(& $tocar $t440)`""
   Start-Process $falso -ArgumentList '-NoProfile', '-Command', $filho -WindowStyle Hidden -PassThru
 }
@@ -55,14 +55,14 @@ try {
   Remove-Item -Recurse -Force $saida -ErrorAction SilentlyContinue
   $env:DISGALM_EXCLUIR = $Excluir
   $electron = Join-Path $desktop 'node_modules\electron\dist\electron.exe'
-  # Com -Depois a captura começa sem o substituto (exclui o próprio app) e
-  # tem de trocar de alvo sozinha; o aquecimento cobre a troca (até 2 s depois).
+  # With -Depois capture starts without the stand-in (excluding the app itself)
+  # and must switch target automatically; warmup covers the switch (up to 2 s).
   if ($Depois) { $env:DISGALM_TESTE_QUERY = 'aquecer=12' }
   $app = Start-Process $electron -ArgumentList "`"$desktop`"", "--teste=`"$saida`"" -PassThru
   if ($Depois) { Start-Sleep 8; $procs += Substituto }
-  if (-not $app.WaitForExit(($Segundos + 60) * 1000)) { $app.Kill(); throw 'app não terminou' }
-  "app saiu com $($app.ExitCode); saída em $saida"
+  if (-not $app.WaitForExit(($Segundos + 60) * 1000)) { $app.Kill(); throw 'app did not finish' }
+  "app exited with $($app.ExitCode); output in $saida"
 } finally {
-  # Mata as árvores dos tocadores (o filho do substituto inclusive).
+  # Stop player process trees (including the stand-in's child).
   foreach ($p in $procs) { & taskkill /T /F /PID $p.Id 2>&1 | Out-Null }
 }

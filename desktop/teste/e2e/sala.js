@@ -1,5 +1,5 @@
-// Entrada de teste: a sinalização é a Sala de produção; o login vira um membro
-// fixo cujo nome vem de ?nome=. /ice devolve só candidatos locais.
+// Test entry point: signaling uses production Sala; login becomes a fixed
+// member named by ?nome=. /ice returns only local candidates.
 import { Sala } from '../../../worker/src/index.js'
 
 export { Sala }

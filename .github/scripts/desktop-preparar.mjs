@@ -1,12 +1,12 @@
-// Decide o que o desktop-release.yml publica (modelo do t3code, ver
+// Decide what desktop-release.yml publishes (following t3code, see
 // desktop/docs/estudo-t3code-distribuicao.md §2):
-//   nightly  — agenda de hora em hora, mas só publica se há commit novo desde
-//              o último nightly e já passaram 6 h; dispatch manual pula as 6 h.
-//              Versão <base>-nightly.<AAAAMMDD>.<run>, release prerelease.
-//   stable   — dispatch manual: reconstrói o commit do último nightly com a
-//              versão de desktop/package.json. Tag v<versão> empurrada: usa o
-//              commit da tag, que tem de bater com package.json.
-// Escreve publicar, canal, versao e sha em $GITHUB_OUTPUT.
+//   nightly  — scheduled hourly, but publishes only if there is a new commit
+//              since the last nightly and 6 h have passed; manual dispatch
+//              skips the 6 h. Version <base>-nightly.<YYYYMMDD>.<run>, prerelease.
+//   stable   — manual dispatch rebuilds the last nightly commit using the
+//              desktop/package.json version. A pushed v<version> tag uses
+//              its commit and must match package.json.
+// Writes publicar, canal, versao and sha to $GITHUB_OUTPUT.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 
@@ -43,21 +43,21 @@ if (canal === 'nightly') {
   if (evento === 'schedule' && ultimoNightly) {
     const shaUltimo = shaDaTag(ultimoNightly.tag_name)
     const horas = (Date.now() - new Date(ultimoNightly.published_at)) / 36e5
-    if (shaUltimo === head) { console.log('nada novo desde', ultimoNightly.tag_name); saida({ publicar: false }); process.exit(0) }
-    if (horas < HORAS) { console.log(`último nightly há ${horas.toFixed(1)} h`); saida({ publicar: false }); process.exit(0) }
+    if (shaUltimo === head) { console.log('nothing new since', ultimoNightly.tag_name); saida({ publicar: false }); process.exit(0) }
+    if (horas < HORAS) { console.log(`last nightly was ${horas.toFixed(1)} h ago`); saida({ publicar: false }); process.exit(0) }
   }
   const data = new Date().toISOString().slice(0, 10).replaceAll('-', '')
   saida({ publicar: true, canal, versao: `${base}-nightly.${data}.${env.GITHUB_RUN_NUMBER}`, sha: head })
 } else {
-  if (todas.some(r => r.tag_name === `v${base}`)) throw new Error(`a release v${base} já existe: suba a versão em desktop/package.json`)
+  if (todas.some(r => r.tag_name === `v${base}`)) throw new Error(`release v${base} already exists: increase the version in desktop/package.json`)
   let sha = head
   if (evento === 'push') {
     const tag = env.GITHUB_REF_NAME
-    if (tag !== `v${base}`) throw new Error(`a tag ${tag} não bate com desktop/package.json (${base})`)
+    if (tag !== `v${base}`) throw new Error(`tag ${tag} does not match desktop/package.json (${base})`)
   } else if (ultimoNightly) {
-    // Promove o que já rodou como nightly, não o HEAD de agora.
+    // Promote the commit that ran as nightly, not the current HEAD.
     sha = shaDaTag(ultimoNightly.tag_name) || head
-    console.log('promovendo', ultimoNightly.tag_name)
+    console.log('promoting', ultimoNightly.tag_name)
   }
   saida({ publicar: true, canal, versao: base, sha })
 }
