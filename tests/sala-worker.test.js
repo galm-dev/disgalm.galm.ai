@@ -1,5 +1,5 @@
 import { test } from 'node:test'
-import { carregarWorker } from './worker.js'
+import { loadWorker } from './worker.js'
 import assert from 'node:assert/strict'
 
 
@@ -17,7 +17,7 @@ globalThis.Response = class {
   constructor(corpo, init) { this.body = corpo; this.status = 200; Object.assign(this, init) }
   static json(body, init) { const response = new this(JSON.stringify(body), init); response.json = async () => body; return response }
 }
-const { Sala } = await carregarWorker()
+const { Sala } = await loadWorker()
 
 function sala(sockets = []) {
   const saved = new Map()
@@ -160,8 +160,8 @@ test('F5: B’s new tab reaches others with the same hash, without the raw tab',
   const c = await s.entra({ nome: 'C', aba: 'aba-c' })
   assert.notEqual(a.ultima('peer-join').abaHash, hashB)
   assert.deepEqual(c.ultima('welcome').peers.map(p => p.abaHash).slice(1), [hashB])
-  const tudo = JSON.stringify([...a.msgs, ...b.msgs, ...c.msgs])
-  assert.ok(!/aba-[abc]/.test(tudo), tudo)
+  const allMessages = JSON.stringify([...a.msgs, ...b.msgs, ...c.msgs])
+  assert.ok(!/aba-[abc]/.test(allMessages), allMessages)
 })
 
 test('tab hash changes by room and is absent without a tab', async () => {
@@ -187,8 +187,8 @@ test('an id used by another tab is not taken over', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
   const idA = a.ultima('welcome').id
-  const intruso = await s.entra({ nome: 'X', aba: 'aba-x', id: idA })
-  assert.notEqual(intruso.ultima('welcome').id, idA)
+  const intruder = await s.entra({ nome: 'X', aba: 'aba-x', id: idA })
+  assert.notEqual(intruder.ultima('welcome').id, idA)
   assert.equal(a.fechado, undefined)
 })
 
@@ -225,9 +225,9 @@ test('a full room accepts the subprotocol, warns and closes with 1013', async ()
 
 test('a ghost does not occupy a slot in a full room', async () => {
   const { s } = sala()
-  const quatro = []
-  for (const n of ['A', 'B', 'C', 'D']) quatro.push(await s.entra({ nome: n, aba: `aba-${n}` }))
-  quatro[3].att.desde -= 120_000
+  const four = []
+  for (const n of ['A', 'B', 'C', 'D']) four.push(await s.entra({ nome: n, aba: `aba-${n}` }))
+  four[3].att.desde -= 120_000
   const e = await s.entra({ nome: 'E', aba: 'aba-e' })
   assert.equal(e.ultima('cheia'), undefined)
   assert.equal(e.ultima('welcome').peers.length, 3)
@@ -236,8 +236,8 @@ test('a ghost does not occupy a slot in a full room', async () => {
 test('close 1000/1001 is departure; 1006, 4000 and error are disconnects', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
-  const casos = [[1001, false], [1000, false], [1006, true], [4000, true]]
-  for (const [code, volta] of casos) {
+  const testCases = [[1001, false], [1000, false], [1006, true], [4000, true]]
+  for (const [code, volta] of testCases) {
     const b = await s.entra({ nome: 'B', aba: `aba-${code}` })
     await s.webSocketClose(b, code)
     assert.equal(a.ultima('peer-left').volta, volta, `código ${code}`)
@@ -307,7 +307,7 @@ test('join records whether each peer shares the public IP, without names or IPs 
   assert.deepEqual(entradas[2].pares, [{ id: a, mesmoIpPublico: false }, { id: b, mesmoIpPublico: false }])
   assert.equal(entradas[0].sala, 'galm')
   const texto = linhas.join('\n')
-  for (const proibido of ['Fulana', 'Beltrana', 'Ciclana', '203.0.113.7', '198.51.100.9'])
-    assert.ok(!texto.includes(proibido), proibido)
+  for (const forbidden of ['Fulana', 'Beltrana', 'Ciclana', '203.0.113.7', '198.51.100.9'])
+    assert.ok(!texto.includes(forbidden), forbidden)
   assert.ok(c)
 })

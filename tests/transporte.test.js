@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { lerPublico } from './cliente.js'
+import { readPublic } from './cliente.js'
 
 // Objects from the page context have different prototypes; compare only data.
-const simples = x => JSON.parse(JSON.stringify(x))
+const plain = x => JSON.parse(JSON.stringify(x))
 const track = (id, kind = 'audio') => ({ id, kind })
 const stream = id => ({ id })
 
@@ -37,7 +37,7 @@ class PC {
 function fixture({ eu = 'aaaa0001' } = {}) {
   PC.criadas = []
   const ctx = { RTCPeerConnection: PC, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, structuredClone }
-  for (const nome of ['transporte.js', 'fontes.js', 'transporte-mesh.js']) runInNewContext(lerPublico(nome), ctx)
+  for (const nome of ['transporte.js', 'fontes.js', 'transporte-mesh.js']) runInNewContext(readPublic(nome), ctx)
   const fontes = runInNewContext('disgalmFontes.criarRegistro()', ctx)
   const chamadas = [], sinais = [], logs = [], eventos = []
   const nomes = new Map()
@@ -45,7 +45,7 @@ function fixture({ eu = 'aaaa0001' } = {}) {
   const app = {
     meuId: () => eu, nome: id => nomes.get(id), ice: () => [], soRelay: () => false,
     sinalizar: (para, data) => sinais.push({ para, data }), sinalizacaoAberta: () => true,
-    fontes, log: (...a) => logs.push(a.join(' ')), telemetria: (evento, campos) => eventos.push({ evento, ...campos }),
+    fontes, log: (...a) => logs.push(a.join(' ')), telemetria: (evento, fields) => eventos.push({ evento, ...fields }),
     pessoaConectando: (id, nome) => { nomes.set(id, nome); chamadas.push(['conectando', id, nome]) },
     pessoaDesconectando: registrar('desconectando'), pessoaDesconectada: registrar('desconectada'),
     pessoaReconectada: registrar('reconectada'), trackRecebida: registrar('track'),
@@ -62,14 +62,14 @@ test('contract lists methods and rejects an incomplete transport', () => {
     assert.ok(METODOS.includes(m), m)
   for (const m of METODOS) assert.equal(typeof t[m], 'function', m)
   assert.equal(validar(t), t)
-  const sfuPelaMetade = { nome: 'sfu', entrar() {}, sair() {}, publicar() {} }
-  assert.throws(() => validar(sfuPelaMetade), /transporte sfu sem pessoaEntrou, .*substituir.*stats/)
+  const partialSfu = { nome: 'sfu', entrar() {}, sair() {}, publicar() {} }
+  assert.throws(() => validar(partialSfu), /transporte sfu sem pessoaEntrou, .*substituir.*stats/)
 })
 
 test('transport rejects a room without hooks', () => {
   const { ctx, app } = fixture()
-  const { fontes, trackRecebida, ...semAlguns } = app
-  assert.throws(() => ctx.criarTransporteMesh(semAlguns), /sala sem os ganchos trackRecebida, fontes/)
+  const { fontes, trackRecebida, ...withoutSome } = app
+  assert.throws(() => ctx.criarTransporteMesh(withoutSome), /sala sem os ganchos trackRecebida, fontes/)
 })
 
 test('a new connection receives published sources, voice first, and telemetry channel id 0', () => {
@@ -83,7 +83,7 @@ test('a new connection receives published sources, voice first, and telemetry ch
   const [pc] = PC.criadas
   assert.deepEqual(pc.senders.map(s => s.track.id), ['mic', 'tv', 'ta', 'cam'])
   assert.deepEqual(pc.senders.map(s => s.stream.id), ['voz', 'tela', 'tela', 'cam'])
-  assert.deepEqual(simples(pc.canal), { nome: 'telemetria', opcoes: { negotiated: true, id: 0 } })
+  assert.deepEqual(plain(pc.canal), { nome: 'telemetria', opcoes: { negotiated: true, id: 0 } })
   assert.equal(pc.cfg.iceTransportPolicy, 'all')
   const criado = f.eventos.find(e => e.evento === 'par_criado')
   assert.deepEqual({ ...criado, evento: undefined }, { evento: undefined, par: 'bbbb0002', polite: true, soRelay: false,
@@ -113,9 +113,9 @@ test('publish, replace and stop affect only the requested source across connecti
 
 test('mesh budget divides by copy and screen; limits follow source type', async () => {
   const f = fixture()
-  assert.deepEqual(simples(f.t.planejarEnvio({ kbpsTela: 4000, telas: 1 })), { copias: 1, kbpsPorCopia: 4000, kbpsPorTela: 4000 })
+  assert.deepEqual(plain(f.t.planejarEnvio({ kbpsTela: 4000, telas: 1 })), { copias: 1, kbpsPorCopia: 4000, kbpsPorTela: 4000 })
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }, { id: 'cccc0003', nome: 'C' }, { id: 'dddd0004', nome: 'D' }])
-  assert.deepEqual(simples(f.t.planejarEnvio({ kbpsTela: 4000, orcamentoKbps: 6000, telas: 2 })),
+  assert.deepEqual(plain(f.t.planejarEnvio({ kbpsTela: 4000, orcamentoKbps: 6000, telas: 2 })),
     { copias: 3, kbpsPorCopia: 2000, kbpsPorTela: 1000 })
   assert.equal(f.t.planejarEnvio({ kbpsTela: 1500, orcamentoKbps: 60000, telas: 1 }).kbpsPorCopia, 1500)
 
@@ -156,7 +156,7 @@ test('room lifecycle: a disconnect keeps media alive; exit closes all and notifi
   f.t.relatarUso()
   assert.deepEqual(f.chamadas.filter(c => c[0] === 'relay').map(c => c[1]), ['bbbb0002'])
   const stats = await f.t.stats()
-  assert.deepEqual(simples(stats.map(s => s.pessoa)), ['bbbb0002'])
+  assert.deepEqual(plain(stats.map(s => s.pessoa)), ['bbbb0002'])
   assert.equal(stats[0].relatorio.get('r').type, 'transport')
 
   const pc = f.t.pares.get('bbbb0002').pc
@@ -229,7 +229,7 @@ test('stereo Opus in every audio section, including screen audio and SFU OPUS', 
 // The browser queues setRemoteDescription, setLocalDescription and
 // addIceCandidate on one connection; an unqueued stub hid the race. Here the
 // answer applies only when the test releases it.
-function filaComRespostaPresa(pc) {
+function queueWithStuckResponse(pc) {
   let fila = Promise.resolve(), liberar
   const presa = new Promise(r => { liberar = r })
   const aplicadas = []
@@ -251,7 +251,7 @@ for (const [papel, eu] of [['impolite', 'zzzz0009'], ['polite', 'aaaa0001']])
     const p = f.t.pares.get('bbbb0002'), { pc } = p
     assert.equal(p.polite, papel === 'polite')
     await pc.setLocalDescription(await pc.createOffer())
-    const { aplicadas, liberar } = filaComRespostaPresa(pc)
+    const { aplicadas, liberar } = queueWithStuckResponse(pc)
     const resposta = f.t.receberSinal('bbbb0002', { de: 'b1', description: { type: 'answer', sdp: '' } })
     const oferta = f.t.receberSinal('bbbb0002', { de: 'b1', description: { type: 'offer', sdp: '' } })
     await new Promise(r => setTimeout(r))
@@ -265,15 +265,15 @@ for (const [papel, eu] of [['impolite', 'zzzz0009'], ['polite', 'aaaa0001']])
   })
 
 test('real collision: impolite ignores the offer, polite rolls back and answers', async () => {
-  for (const [eu, ignora] of [['zzzz0009', true], ['aaaa0001', false]]) {
+  for (const [eu, ignoresOffer] of [['zzzz0009', true], ['aaaa0001', false]]) {
     const f = fixture({ eu })
     f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
     const { pc } = f.t.pares.get('bbbb0002')
     await pc.setLocalDescription(await pc.createOffer())
     await f.t.receberSinal('bbbb0002', { de: 'b1', description: { type: 'offer', sdp: '' } })
-    assert.equal(f.eventos.some(e => e.evento === 'oferta_ignorada'), ignora, eu)
-    assert.equal(pc.signalingState, ignora ? 'have-local-offer' : 'stable', eu)
-    assert.equal(f.sinais.some(s => s.data.description?.type === 'answer'), !ignora, eu)
+    assert.equal(f.eventos.some(e => e.evento === 'oferta_ignorada'), ignoresOffer, eu)
+    assert.equal(pc.signalingState, ignoresOffer ? 'have-local-offer' : 'stable', eu)
+    assert.equal(f.sinais.some(s => s.data.description?.type === 'answer'), !ignoresOffer, eu)
   }
 })
 
@@ -313,7 +313,7 @@ test('a rejected answer clears the marker: the next offer in have-local-offer is
 })
 
 // Hold the current connection's setLocalDescription until the test releases it.
-function slPreso(pc) {
+function slStuck(pc) {
   let liberar
   const presa = new Promise(r => { liberar = r })
   const sld = pc.setLocalDescription.bind(pc)
@@ -321,15 +321,15 @@ function slPreso(pc) {
   return () => liberar()
 }
 
-for (const [caso, preparar] of [
+for (const [testCase, preparar] of [
   ['the offer itself', async (f, velha) => { velha.remota = 'velha'; return velha.pc.onnegotiationneeded() }],
   ['the answer', async f => f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })],
 ])
-  test(`connection recreated while applying ${caso}: old description is not sent with new id`, async () => {
+  test(`connection recreated while applying ${testCase}: old description is not sent with new id`, async () => {
     const f = fixture({ eu: 'zzzz0009' })                // impolite: offers without waiting
     f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
     const velha = f.t.pares.get('bbbb0002')
-    const liberar = slPreso(velha.pc)
+    const liberar = slStuck(velha.pc)
     const pendente = preparar(f, velha)
     await new Promise(r => setTimeout(r))
     await f.t.receberSinal('bbbb0002', { de: 'nova', description: { type: 'offer', sdp: '' } })
@@ -344,10 +344,10 @@ for (const [caso, preparar] of [
 
 test('Opus separates mic (48k mono voice + DTX) from screen audio (128k stereo), including by msid', () => {
   const { ctx, fontes } = fixture()
-  const tMic = track('mic-track'), tSom = track('som-track')
+  const tMic = track('mic-track'), tSound = track('som-track')
   fontes.abrir('mic', tMic, stream('s-mic'))
-  const idTela = fontes.novaTela()
-  fontes.abrir('tela-audio', tSom, stream('s-tela'), { tela: idTela })
+  const screenId = fontes.novaTela()
+  fontes.abrir('tela-audio', tSound, stream('s-tela'), { tela: screenId })
   const sdp = [
     'v=0',
     'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=mid:0', 'a=msid:s-mic mic-track',
@@ -362,12 +362,12 @@ test('Opus separates mic (48k mono voice + DTX) from screen audio (128k stereo),
   assert.match(fmtp[1], /stereo=1;sprop-stereo=1;maxaveragebitrate=128000/)
   assert.doesNotMatch(fmtp[1], /usedtx=1/)
   const pcMock = { getTransceivers: () => [{ mid: '0', sender: { track: tMic } }, { mid: '2', sender: { track: null } }] }
-  const perfis = ctx.disgalmTransporte.perfisOpusDoPc(pcMock, fontes, saida.join('\r\n'))
-  assert.equal(perfis.get('0'), 'voz')
-  assert.equal(perfis.get('2'), 'estereo')
-  const ofertaEstereoNoZero = sdp.replace('a=fmtp:111 minptime=10;useinbandfec=1', 'a=fmtp:111 stereo=1;sprop-stereo=1;maxaveragebitrate=128000')
-  const perfisReuso = ctx.disgalmTransporte.perfisOpusDoPc(pcMock, fontes, ofertaEstereoNoZero)
-  assert.equal(perfisReuso.get('0'), 'estereo')
+  const profiles = ctx.disgalmTransporte.perfisOpusDoPc(pcMock, fontes, saida.join('\r\n'))
+  assert.equal(profiles.get('0'), 'voz')
+  assert.equal(profiles.get('2'), 'estereo')
+  const stereoOfferAtZero = sdp.replace('a=fmtp:111 minptime=10;useinbandfec=1', 'a=fmtp:111 stereo=1;sprop-stereo=1;maxaveragebitrate=128000')
+  const reuseProfiles = ctx.disgalmTransporte.perfisOpusDoPc(pcMock, fontes, stereoOfferAtZero)
+  assert.equal(reuseProfiles.get('0'), 'estereo')
 })
 
 test('ordenarCodecsVideo prioritizes AV1 → VP9 (profile-id=0) → VP8 → H264 while retaining RTX/RED/ULPFEC', () => {
@@ -383,7 +383,7 @@ test('ordenarCodecsVideo prioritizes AV1 → VP9 (profile-id=0) → VP8 → H264
     { mimeType: 'video/ulpfec' },
   ]
   const res = ctx.disgalmTransporte.ordenarCodecsVideo(entrada)
-  assert.deepEqual(simples(res.map(c => c.mimeType)), [
+  assert.deepEqual(plain(res.map(c => c.mimeType)), [
     'video/AV1', 'video/VP9', 'video/VP9', 'video/VP8', 'video/H264', 'video/rtx', 'video/red', 'video/ulpfec',
   ])
   assert.equal(res[1].sdpFmtpLine, 'profile-id=0')

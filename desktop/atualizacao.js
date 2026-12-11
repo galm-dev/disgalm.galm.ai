@@ -9,20 +9,20 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const REPO = { owner: 'galm-dev', repo: 'disgalm.galm.ai' }
-const PRIMEIRA_CHECAGEM_MS = 15_000
-const INTERVALO_MS = 30 * 60_000
+const FIRST_CHECK_MS = 15_000
+const INTERVAL_MS = 30 * 60_000
 
 const ehNightly = v => /-nightly\./.test(v)
-const arquivo = () => path.join(app.getPath('userData'), 'atualizacao.json')
-function lerCanal() {
+const file = () => path.join(app.getPath('userData'), 'atualizacao.json')
+function readChannel() {
   try {
-    const c = JSON.parse(fs.readFileSync(arquivo(), 'utf8')).canal
+    const c = JSON.parse(fs.readFileSync(file(), 'utf8')).canal
     if (c === 'stable' || c === 'nightly') return c
   } catch {}
   return ehNightly(app.getVersion()) ? 'nightly' : 'stable'
 }
-function gravarCanal(canal) {
-  try { fs.writeFileSync(arquivo(), JSON.stringify({ canal })) } catch {}
+function writeChannel(canal) {
+  try { fs.writeFileSync(file(), JSON.stringify({ canal })) } catch {}
 }
 
 // Linux updates only the AppImage (the updater replaces the file), never dev.
@@ -34,7 +34,7 @@ function suportado() {
 function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
   const estado = {
     suportado: suportado(),
-    canal: lerCanal(),
+    canal: readChannel(),
     versao: app.getVersion(),
     situacao: 'parado',      // parado | procurando | baixando | pronta | instalando | erro | em-dia
     // Version just installed by an update ("Atualizado para…" badge).
@@ -52,14 +52,14 @@ function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
 
-  const aplicarCanal = () => {
+  const applyChannel = () => {
     autoUpdater.channel = estado.canal === 'nightly' ? 'nightly' : 'latest'
     autoUpdater.allowPrerelease = estado.canal === 'nightly'
     autoUpdater.allowDowngrade = false
   }
-  aplicarCanal()
+  applyChannel()
 
-  let instalarAoBaixar = false
+  let installOnDownload = false
   autoUpdater.on('checking-for-update', () => { estado.situacao = 'procurando'; mudou() })
   autoUpdater.on('update-not-available', () => { estado.situacao = 'em-dia'; mudou() })
   autoUpdater.on('update-available', info => {
@@ -76,7 +76,7 @@ function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
     estado.situacao = 'pronta'
     estado.nova = info.version
     mudou()
-    if (instalarAoBaixar) instalar()
+    if (installOnDownload) instalar()
   })
   autoUpdater.on('error', e => {
     estado.situacao = 'erro'
@@ -101,8 +101,8 @@ function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
     if (canal === estado.canal) return
     estado.canal = canal
     estado.nova = null
-    gravarCanal(canal)
-    aplicarCanal()
+    writeChannel(canal)
+    applyChannel()
     autoUpdater.allowDowngrade = true
     try { await autoUpdater.checkForUpdates() } catch {} finally { autoUpdater.allowDowngrade = false }
   }
@@ -116,15 +116,15 @@ function criarAtualizacao({ saude, aoMudar, antesDeInstalar }) {
       channel: ehNightly(versao) ? 'nightly' : 'latest',
     })
     autoUpdater.allowDowngrade = true
-    instalarAoBaixar = true
+    installOnDownload = true
     try {
       const r = await autoUpdater.checkForUpdates()
       return !!r
     } catch { return false }
   }
 
-  setTimeout(procurar, PRIMEIRA_CHECAGEM_MS)
-  setInterval(procurar, INTERVALO_MS)
+  setTimeout(procurar, FIRST_CHECK_MS)
+  setInterval(procurar, INTERVAL_MS)
   return { estado, procurar, trocarCanal, instalar, voltarPara }
 }
 

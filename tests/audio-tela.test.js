@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { rodarCliente } from './cliente.js'
+import { runClient } from './cliente.js'
 
 // In mesh, stopping screen calls removeTrack on the sender: the track here only
 // becomes silent, without 'ended'. The announcement says screen audio ended.
@@ -64,7 +64,7 @@ function fixture({ tiles = false } = {}) {
     }
   }
   // Meter ticks go into `frames`; other client timers do not run.
-  let frames = new Map(), proximo = 0, medidorMs = null, rafs = 0
+  let frames = new Map(), next = 0, medidorMs = null, rafs = 0
   const sockets = []
   class WS {
     constructor(url) { this.url = new URL(url); this.readyState = 0; this.enviadas = []; sockets.push(this) }
@@ -75,7 +75,7 @@ function fixture({ tiles = false } = {}) {
   const state = {
     document: { getElementById: $, querySelector: () => null, addEventListener() {}, createElement },
     addEventListener() {}, setInterval() {}, clearInterval() {},
-    setTimeout: (f, ms) => { if (ms !== medidorMs) return 0; frames.set(++proximo, f); return proximo },
+    setTimeout: (f, ms) => { if (ms !== medidorMs) return 0; frames.set(++next, f); return next },
     clearTimeout: n => frames.delete(n),
     requestAnimationFrame: () => ++rafs, cancelAnimationFrame() {},
     AudioContext, WebSocket: WS, RTCPeerConnection: PC,
@@ -86,7 +86,7 @@ function fixture({ tiles = false } = {}) {
     sessionStorage: { getItem: () => null, setItem() {} },
     crypto: { randomUUID: () => `aba-${++uuid}` }, alert() {},
   }
-  rodarCliente(state)
+  runClient(state)
   medidorMs = runInNewContext('typeof MEDIDOR_MS === "number" ? MEDIDOR_MS : null', state)
   for (const f of [...tiles ? [] : ['desenharTile'], 'focar', 'classificarVideo', 'atualizarParticipantes',
                    'aplicarQualidade', 'redividir'])
@@ -143,14 +143,14 @@ test('stopping screen without ended turns off its audio and keeps voice', async 
   f.receber(voz, 'voz')
   f.receber(tela, 'tela-1')
   assert.equal(f.tipos(), 'voz:voz,tela-1:tela')
-  const elTela = f.doStream(tela), elVoz = f.doStream(voz)
+  const screenEl = f.doStream(tela), voiceEl = f.doStream(voz)
 
   await f.anunciar({ compartilhando: false, idsTelas: [] })
   assert.equal(f.tipos(), 'voz:voz')
-  assert.equal(elTela.paused, true)
-  assert.equal(elTela.srcObject, null)
-  assert.equal(f.ligado(elVoz), true)
-  assert.deepEqual(f.vivos(), [elVoz])
+  assert.equal(screenEl.paused, true)
+  assert.equal(screenEl.srcObject, null)
+  assert.equal(f.ligado(voiceEl), true)
+  assert.deepEqual(f.vivos(), [voiceEl])
 })
 
 test('20 screen on/off cycles do not accumulate audio', async () => {
@@ -184,12 +184,12 @@ test('a new track in the same stream turns off the old one; deafen silences voic
   const f = fixture()
   const velha = f.track()
   f.receber(velha, 'voz')
-  const elVelho = f.doStream(velha)
+  const oldEl = f.doStream(velha)
   const nova = f.track()
   f.receber(nova, 'voz')
   assert.equal(f.tamanho(), 1)
-  assert.equal(elVelho.srcObject, null)
-  assert.equal(elVelho.paused, true)
+  assert.equal(oldEl.srcObject, null)
+  assert.equal(oldEl.paused, true)
   assert.deepEqual(f.vivos(), [f.doStream(nova)])
   f.run("surdo = true; aplicarVolumes('bbbb0002')")
   assert.deepEqual(f.vivos().filter(el => el.volume !== 0), [])
@@ -272,15 +272,15 @@ test('the speech meter samples by timer without following vsync', () => {
 test('the old person’s meter stops when another takes the id', () => {
   const f = fixture()
   f.receber(f.track(0), 'voz')
-  const [antigo] = f.pendentes()
-  const ctxAntigo = f.contextos[0]
+  const [old] = f.pendentes()
+  const oldCtx = f.contextos[0]
   // Replace the person without removerPessoa: nobody calls the canceller.
   f.run("pessoas.delete('bbbb0002'); novaPessoa('bbbb0002', 'B')")
   f.receber(f.track(1), 'voz')
   assert.equal(f.falando(), true)
-  f.rodarQuadro(antigo)
-  assert.equal(ctxAntigo.closed, true)
-  assert.equal(ctxAntigo.fonte.desconectada, true)
+  f.rodarQuadro(old)
+  assert.equal(oldCtx.closed, true)
+  assert.equal(oldCtx.fonte.desconectada, true)
   assert.equal(f.frames(), 1)
   assert.equal(f.abertos().length, 1)
   assert.equal(f.falando(), true)                    // old person does not clear the new ring
@@ -291,16 +291,16 @@ test('screen audio arriving after announcement removal is discarded; readmission
   await f.anunciar({ compartilhando: true, idsTelas: ['S'] })
   f.receber(f.track(), 'voz')
   await f.anunciar({ compartilhando: false, idsTelas: [] })
-  const tardia = f.track()
-  f.receber(tardia, 'S')                             // first S arrival, already outside announcement
+  const late = f.track()
+  f.receber(late, 'S')                             // first S arrival, already outside announcement
   assert.equal(f.tipos(), 'voz:voz')
-  assert.equal(f.doStream(tardia), undefined)        // nem chega a tocar
+  assert.equal(f.doStream(late), undefined)        // nem chega a tocar
 
   await f.anunciar({ compartilhando: true, idsTelas: ['S'] })
   const nova = f.track()
   f.receber(nova, 'S')
   assert.equal(f.tipos(), 'voz:voz,S:tela')
-  tardia.encerrar()                                  // old ended does not remove the readmitted track
+  late.encerrar()                                  // old ended does not remove the readmitted track
   assert.equal(f.tipos(), 'voz:voz,S:tela')
   assert.equal(f.vivos().length, 2)
 })
@@ -376,7 +376,7 @@ test('replacing voice or recreating a person leaves no old meter', async () => {
 // Removal and readmission of the same stream with the same track: the current
 // sender does not do this (each screen is a new getDisplayMedia), but event
 // order must not decide whether audio returns.
-async function retirada(f) {
+async function removal(f) {
   await f.anunciar({ compartilhando: true, idsTelas: ['S'] })
   const voz = f.track(), tela = f.track()
   f.receber(voz, 'voz')
@@ -387,7 +387,7 @@ async function retirada(f) {
   return { voz, tela }
 }
 
-const readmitida = (f, { voz, tela }) => {
+const readmitted = (f, { voz, tela }) => {
   assert.equal(f.tipos(), 'voz:voz,S:tela')
   assert.equal(f.ligado(f.doStream(tela)), true)
   assert.equal(f.ligado(f.doStream(voz)), true)
@@ -397,32 +397,32 @@ const readmitida = (f, { voz, tela }) => {
 
 test('readmission: announcement then the same track', async () => {
   const f = fixture()
-  const t = await retirada(f)
+  const t = await removal(f)
   await f.anunciar({ compartilhando: true, idsTelas: ['S'] })
-  readmitida(f, t)
+  readmitted(f, t)
   f.receber(t.tela, 'S')
-  readmitida(f, t)
+  readmitted(f, t)
 })
 
 test('readmission: the same track then announcement', async () => {
   const f = fixture()
-  const t = await retirada(f)
+  const t = await removal(f)
   f.receber(t.tela, 'S')
   assert.equal(f.tipos(), 'voz:voz')
   assert.equal(f.vivos().length, 1)
   await f.anunciar({ compartilhando: true, idsTelas: ['S'] })
-  readmitida(f, t)
+  readmitted(f, t)
 })
 
 test('removed audio disappears on ended and on person recreation', async () => {
   const f = fixture()
-  const t = await retirada(f)
+  const t = await removal(f)
   t.tela.encerrar()
   await f.anunciar({ compartilhando: true, idsTelas: ['S'] })
   assert.equal(f.tipos(), 'voz:voz')
 
   const g = fixture()
-  const u = await retirada(g)
+  const u = await removal(g)
   g.recriar()
   await g.anunciar({ compartilhando: true, idsTelas: ['S'] })
   assert.equal(g.tamanho(), 0)
@@ -441,7 +441,7 @@ for (const destino of ['S2', 'mic2'])
       const ids = destino === 'S2' ? ['S2'] : []
       let t
       if (ordem === 'anúncio antes') {
-        t = await retirada(f)
+        t = await removal(f)
         f.receber(t.tela, destino)
         await f.anunciar({ compartilhando: ids.length > 0, idsTelas: ids })
       } else {
@@ -520,22 +520,22 @@ test('deafen silences everyone’s voice and preserves screen volumes; undeafen 
   const { f, mic, anunciarA, receberEm, vol, clicar, surdo } = preparar()
   await anunciarA('bbbb0002', { compartilhando: true, idsTelas: ['tela-b'] })
   await anunciarA('cccc0003', { compartilhando: true, idsTelas: ['tela-c'] })
-  const vozB = f.doStream(receberEm('bbbb0002', 'voz-b')), telaB = f.doStream(receberEm('bbbb0002', 'tela-b'))
-  const vozC = f.doStream(receberEm('cccc0003', 'voz-c')), telaC = f.doStream(receberEm('cccc0003', 'tela-c'))
+  const voiceB = f.doStream(receberEm('bbbb0002', 'voz-b')), screenB = f.doStream(receberEm('bbbb0002', 'tela-b'))
+  const voiceC = f.doStream(receberEm('cccc0003', 'voz-c')), screenC = f.doStream(receberEm('cccc0003', 'tela-c'))
   vol('bbbb0002', 'voz', 0.6); vol('bbbb0002', 'tela', 0.25)
   vol('cccc0003', 'voz', 0.8); vol('cccc0003', 'tela', 0.5)
 
   clicar('b-surdo')
   assert.equal(surdo(), true)
-  assert.deepEqual([vozB.volume, vozC.volume], [0, 0])
-  assert.deepEqual([telaB.volume, telaC.volume], [0.25, 0.5])
-  assert.ok([vozB, telaB, vozC, telaC].every(f.ligado))
+  assert.deepEqual([voiceB.volume, voiceC.volume], [0, 0])
+  assert.deepEqual([screenB.volume, screenC.volume], [0.25, 0.5])
+  assert.ok([voiceB, screenB, voiceC, screenC].every(f.ligado))
   // Deafen still mutes the user's microphone, as before.
   assert.equal(mic.enabled, false)
 
   clicar('b-surdo')
   assert.equal(surdo(), false)
-  assert.deepEqual([vozB.volume, telaB.volume, vozC.volume, telaC.volume], [0.6, 0.25, 0.8, 0.5])
+  assert.deepEqual([voiceB.volume, screenB.volume, voiceC.volume, screenC.volume], [0.6, 0.25, 0.8, 0.5])
   assert.equal(mic.enabled, true)
 })
 
@@ -548,14 +548,14 @@ test('screen arriving during deafen plays at screen volume; new voice stays sile
   assert.equal(voz.volume, 0)
   // Announcement before track.
   await anunciarA('bbbb0002', { compartilhando: true, idsTelas: ['tela-1'] })
-  const tela1 = f.doStream(receberEm('bbbb0002', 'tela-1'))
-  assert.equal(tela1.volume, 0.3)
+  const screen1 = f.doStream(receberEm('bbbb0002', 'tela-1'))
+  assert.equal(screen1.volume, 0.3)
   // Track before announcement: provisionally silent voice, becomes screen on announcement.
-  const tela2 = f.doStream(receberEm('bbbb0002', 'tela-2'))
-  assert.equal(tela2.volume, 0)
+  const screen2 = f.doStream(receberEm('bbbb0002', 'tela-2'))
+  assert.equal(screen2.volume, 0)
   await anunciarA('bbbb0002', { compartilhando: true, idsTelas: ['tela-1', 'tela-2'] })
   assert.equal(f.tipos(), 'voz:voz,tela-1:tela,tela-2:tela')
-  assert.deepEqual([voz.volume, tela1.volume, tela2.volume], [0, 0.3, 0.3])
+  assert.deepEqual([voz.volume, screen1.volume, screen2.volume], [0, 0.3, 0.3])
 })
 
 test('a removed screen returning during deafen returns at screen volume', async () => {
@@ -676,10 +676,10 @@ test('volumes and individual silence survive person recreation', async () => {
   assert.deepEqual([voz.volume, tela.volume], [0, 0.4])
   assert.ok([voz, tela].every(f.ligado))
   // Someone never adjusted remains at 1.
-  const vozC = f.doStream(receberEm('cccc0003', 'voz-c'))
+  const voiceC = f.doStream(receberEm('cccc0003', 'voz-c'))
   f.run("removerPessoa('cccc0003'); novaPessoa('cccc0003', 'C')")
   assert.equal(f.doStream(receberEm('cccc0003', 'voz-c')).volume, 1)
-  assert.equal(vozC.volume, 1)
+  assert.equal(voiceC.volume, 1)
 })
 
 // F5 gives a person a new id; the server sends the same tab hash alongside it.
@@ -721,8 +721,8 @@ test('volume 0 remains 0 through deafen, undeafen and recreation', async () => {
   clicar('b-surdo')
   assert.deepEqual([voz.volume, tela.volume], [0, 0])
   f.recriar()
-  const voz2 = f.doStream(receberEm('bbbb0002', 'voz')), tela2 = f.doStream(receberEm('bbbb0002', 'tela-1'))
-  assert.deepEqual([voz2.volume, tela2.volume], [0, 0])
+  const voz2 = f.doStream(receberEm('bbbb0002', 'voz')), screen2 = f.doStream(receberEm('bbbb0002', 'tela-1'))
+  assert.deepEqual([voz2.volume, screen2.volume], [0, 0])
 })
 
 test('deafen without a mic track silences voices, retains screen and restores', async () => {
@@ -748,10 +748,10 @@ for (const ordem of ['track antes', 'anúncio antes'])
     vol('bbbb0002', 'voz', 0.6); vol('bbbb0002', 'tela', 0.7)
     clicar('b-surdo')
     await anunciarA('bbbb0002', { compartilhando: false, idsTelas: [] })
-    const reentregar = () => { f.run('globalThis').__t = t; f.run("receberTrack('bbbb0002', __t, { id: 'tela-1' })") }
-    if (ordem === 'track antes') reentregar()
+    const redeliver = () => { f.run('globalThis').__t = t; f.run("receberTrack('bbbb0002', __t, { id: 'tela-1' })") }
+    if (ordem === 'track antes') redeliver()
     await anunciarA('bbbb0002', { compartilhando: true, idsTelas: ['tela-1'] })
-    if (ordem === 'anúncio antes') reentregar()
+    if (ordem === 'anúncio antes') redeliver()
     assert.equal(f.tipos(), 'voz:voz,tela-1:tela')
     assert.equal(f.vivosDe(t), 1)
     assert.deepEqual([voz.volume, f.doStream(t).volume], [0, 0.7])
@@ -794,12 +794,12 @@ test('tile sliders change volume and survive redraw and recreation', async () =>
   const { f, anunciarA, receberEm, clicar } = preparar({ tiles: true })
   await anunciarA('bbbb0002', { compartilhando: true, idsTelas: ['tela-1'] })
   const voz = f.doStream(receberEm('bbbb0002', 'voz')), tela = f.doStream(receberEm('bbbb0002', 'tela-1'))
-  const mexer = (tipo, v) => { const i = f.slider(tipo); i.value = v; i.oninput() }
-  mexer('voz', '0.3'); mexer('tela', '0')
+  const move = (tipo, v) => { const i = f.slider(tipo); i.value = v; i.oninput() }
+  move('voz', '0.3'); move('tela', '0')
   assert.deepEqual([voz.volume, tela.volume], [0.3, 0])
   assert.equal(f.run("pessoas.get('bbbb0002').volumes.voz"), 0.3)
   clicar('b-surdo')
-  mexer('voz', '0.8')
+  move('voz', '0.8')
   assert.deepEqual([voz.volume, tela.volume], [0, 0])
   clicar('b-surdo')
   assert.deepEqual([voz.volume, tela.volume], [0.8, 0])

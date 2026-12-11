@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { rodarCliente } from './cliente.js'
+import { runClient } from './cliente.js'
 
 let seq = 0
 class Stream {
@@ -26,8 +26,8 @@ function track(id) {
 }
 
 function sala() {
-  const elementos = new Map()
-  class Elemento {
+  const elementNodes = new Map()
+  class FakeElement {
     constructor() {
       this.textContent = ''; this.value = ''; this.hidden = false; this.dataset = {}
       this.options = []; this.filhos = new Map(); this.entradas = []
@@ -42,11 +42,11 @@ function sala() {
     set innerHTML(html) {
       this.html = html; this.filhos.clear(); this.entradas = []
       for (const m of html.matchAll(/<video class="([^"]+)"/g)) {
-        const v = new Elemento()
+        const v = new FakeElement()
         for (const c of m[1].split(' ')) this.filhos.set('.' + c, v)
       }
       for (const m of html.matchAll(/data-tipo="([^"]+)"/g)) {
-        const i = new Elemento(); i.dataset.tipo = m[1]; this.entradas.push(i)
+        const i = new FakeElement(); i.dataset.tipo = m[1]; this.entradas.push(i)
       }
     }
     get innerHTML() { return this.html || '' }
@@ -55,17 +55,17 @@ function sala() {
     insertAdjacentHTML(_, html) { this.html = (this.html || '') + html }
     setAttribute() {}
     addEventListener() {}
-    append(el) { if (el.id) elementos.set(el.id, el) }
-    remove() { elementos.delete(this.id) }
+    append(el) { if (el.id) elementNodes.set(el.id, el) }
+    remove() { elementNodes.delete(this.id) }
   }
   const $ = id => {
-    if (!elementos.has(id) && !id.startsWith('t-')) elementos.set(id, new Elemento())
-    return elementos.get(id) || null
+    if (!elementNodes.has(id) && !id.startsWith('t-')) elementNodes.set(id, new FakeElement())
+    return elementNodes.get(id) || null
   }
   const state = {
     document: {
-      getElementById: $, createElement: () => new Elemento(), querySelector: () => null,
-      querySelectorAll: s => s === '.tile' ? [...elementos.values()].filter(e => e.id?.startsWith('t-')) : [],
+      getElementById: $, createElement: () => new FakeElement(), querySelector: () => null,
+      querySelectorAll: s => s === '.tile' ? [...elementNodes.values()].filter(e => e.id?.startsWith('t-')) : [],
       addEventListener() {},
     },
     addEventListener() {}, setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
@@ -78,7 +78,7 @@ function sala() {
       },
     },
   }
-  rodarCliente(state)
+  runClient(state)
   for (const f of ['atualizarParticipantes', 'aplicarQualidade', 'avisarBandeja', 'classificar']) state[f] = () => {}
   const run = code => runInNewContext(code, state)
   run("transporte = { publicar() {}, parar() {}, planejarEnvio() { return { copias: 0, kbpsPorCopia: 0 } } }; perfil.nome = 'Eu'")
@@ -175,10 +175,10 @@ test('failure to list cameras does not prevent the camera from appearing and bei
 })
 
 test('remote: camera and screen in either order form a thumbnail; removing one updates tile and stage', async () => {
-  for (const camAntes of [false, true]) {
+  for (const camBefore of [false, true]) {
     const s = sala(); s.run("novaPessoa('b', 'B')")
     s.anunciar([], null)
-    if (camAntes) { s.receber('C'); s.anunciar([], 'C'); s.receber('S') }
+    if (camBefore) { s.receber('C'); s.anunciar([], 'C'); s.receber('S') }
     else { s.anunciar(['S']); s.receber('S'); s.receber('C') }
     s.anunciar(['S'], 'C'); s.run("focar('b')")
     assert.deepEqual(s.quadro('b'),

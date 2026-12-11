@@ -41,15 +41,15 @@ test('fixed 10 ms delay and continuous output in 128-sample blocks', () => {
 test('white noise drops more than 20 dB after the model settles', () => {
   const p = processador()
   // Fixed seed: Math.random changes convergence and makes the test flaky.
-  let semente = 12345
+  let seed = 12345
   const ruido = () => {
-    semente = (Math.imul(semente, 1664525) + 1013904223) >>> 0
-    return (semente / 2 ** 32 * 2 - 1) * 0.1
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return (seed / 2 ** 32 * 2 - 1) * 0.1
   }
   const saida = rodar(p, ruido, 3000)
   const entrada = energia(Array.from({ length: 1000 }, ruido))
-  const reducao = 10 * Math.log10(energia(saida.slice(-24000)) / entrada)
-  assert.ok(reducao < -20, `reduction of ${reducao.toFixed(1)} dB`)
+  const reduction = 10 * Math.log10(energia(saida.slice(-24000)) / entrada)
+  assert.ok(reduction < -20, `reduction of ${reduction.toFixed(1)} dB`)
 })
 
 test('close releases state and stops the processor', () => {

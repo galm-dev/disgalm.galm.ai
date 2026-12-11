@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { rodarCliente } from './cliente.js'
+import { runClient } from './cliente.js'
 
 function fixture(storage = new Map()) {
   const elements = new Map()
@@ -18,7 +18,7 @@ function fixture(storage = new Map()) {
     setItem(key, value) { storage.set(key, String(value)) },
   }
   const state = { document: {getElementById:get}, addEventListener() {}, setInterval() {}, localStorage, URL }
-  rodarCliente(state)
+  runClient(state)
   return { get, state, execute: code => runInNewContext(code, state) }
 }
 

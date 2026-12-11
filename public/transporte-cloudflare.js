@@ -20,16 +20,16 @@
 // screen, camera and voice by announced id, so the received track reaches it
 // with the owner's published stream id from the catalog.
 (() => {
-  const ESPERA_CANDIDATOS_MS = 2000
-  const ESPERA_CONEXAO_MS = 10_000
+  const CANDIDATE_WAIT_MS = 2000
+  const CONNECTION_WAIT_MS = 10_000
   // Source just published without packets yet (empty_track_error,
   // not_found_track_error), or publisher still connecting: wait 1, 2, 4, 8, 8 s.
-  const TENTATIVAS_ASSINATURA = 6
-  const AMOSTRA_MS = 10_000
+  const SIGNATURE_ATTEMPTS = 6
+  const SAMPLE_MS = 10_000
 
-  const opusEstereo = (sdp, perfis, fontes) => disgalmTransporte.ajustarOpus(sdp, perfis, fontes)
+  const opusEstereo = (sdp, profiles, fontes) => disgalmTransporte.ajustarOpus(sdp, profiles, fontes)
   const desc = d => ({ type: d.type, sdp: d.sdp })
-  const chaveDe = f => `${f.dono}/${f.fonte}`
+  const keyOf = f => `${f.dono}/${f.fonte}`
 
   function criarTransporteCloudflare(app, { api } = {}) {
     disgalmTransporte.conferirGanchos(app)
@@ -42,16 +42,16 @@
     const falhas = new Map()       // 'dono/fonte' → { n, esperando } das assinaturas que falharam
     const bytes = new Map()        // mid → { total, relatado, direcao, fonte, tipo, dono }
     let catalogo = [], versao = 0
-    let pc = null, sessao = null, amostrador = null
-    let ultimosLimites = null
+    let pc = null, sessao = null, sampler = null
+    let lastLimits = null
     // Each new connection is another attempt: work queued for the previous one
     // does not run on the new one.
     let tentativa = 0
     let fila = Promise.resolve()
 
-    function enfileirar(nome, fn) {
-      const minha = tentativa
-      fila = fila.then(() => minha === tentativa ? fn() : undefined).catch(e => {
+    function enqueue(nome, fn) {
+      const myAttempt = tentativa
+      fila = fila.then(() => myAttempt === tentativa ? fn() : undefined).catch(e => {
         // Budget denied: the room warns once; the source is not sent.
         if (e.status === 503) app.aviso?.('sfu_cota_fonte')
         log(`sfu ${nome}: ${e.message}`)
@@ -62,32 +62,32 @@
 
     // ---------- connection ----------
 
-    function garantirPc() {
+    function ensurePc() {
       if (pc) return pc
-      const meu = pc = new RTCPeerConnection({
+      const ownPc = pc = new RTCPeerConnection({
         iceServers: app.ice(),
         iceTransportPolicy: app.soRelay() ? 'relay' : 'all',
         bundlePolicy: 'max-bundle',
       })
-      meu.ontrack = e => trackChegou(e)
-      meu.onconnectionstatechange = () => {
-        if (meu !== pc) return
-        log(`SFU: conexão ${meu.connectionState}`)
-        telemetria('sfu_conexao', { estado: meu.connectionState })
-        if (meu.connectionState === 'failed') reconstruir('falhou')
+      ownPc.ontrack = e => trackArrived(e)
+      ownPc.onconnectionstatechange = () => {
+        if (ownPc !== pc) return
+        log(`SFU: conexão ${ownPc.connectionState}`)
+        telemetria('sfu_conexao', { estado: ownPc.connectionState })
+        if (ownPc.connectionState === 'failed') rebuild('falhou')
       }
-      amostrador = setInterval(amostrar, AMOSTRA_MS)
-      return meu
+      sampler = setInterval(amostrar, SAMPLE_MS)
+      return ownPc
     }
 
     // The API requires local description after gathering candidates. Use a
     // deadline: a network that never finishes gathering would stall the queue.
-    function juntarCandidatos(p) {
+    function mergeCandidates(p) {
       if (p.iceGatheringState === 'complete') return
       return new Promise(fim => {
-        const prazo = setTimeout(pronto, ESPERA_CANDIDATOS_MS)
+        const deadline = setTimeout(pronto, CANDIDATE_WAIT_MS)
         function pronto() {
-          clearTimeout(prazo)
+          clearTimeout(deadline)
           p.removeEventListener?.('icegatheringstatechange', mudou)
           fim()
         }
@@ -100,17 +100,17 @@
     // allows only 5 s for transport-dependent operations, and an SFU offer
     // applied during ICE left the connection stuck in 'connecting'.
     // https://developers.cloudflare.com/realtime/sfu/platform/limits/
-    function aguardarConexao(p) {
+    function awaitConnection(p) {
       if (p.connectionState === 'connected') return
       return new Promise((fim, falha) => {
         // If connection misses the deadline, rebuild immediately without
         // waiting another 15 s for the browser's 'failed'.
-        const prazo = setTimeout(() => {
+        const deadline = setTimeout(() => {
           pronto()
-          falha(new Error(`SFU: conexão ${p.connectionState} após ${ESPERA_CONEXAO_MS / 1000} s`))
-          if (p === pc) reconstruir('sem_conexao')
-        }, ESPERA_CONEXAO_MS)
-        function pronto() { clearTimeout(prazo); p.removeEventListener?.('connectionstatechange', mudou) }
+          falha(new Error(`SFU: conexão ${p.connectionState} após ${CONNECTION_WAIT_MS / 1000} s`))
+          if (p === pc) rebuild('sem_conexao')
+        }, CONNECTION_WAIT_MS)
+        function pronto() { clearTimeout(deadline); p.removeEventListener?.('connectionstatechange', mudou) }
         function mudou() {
           if (p.connectionState === 'connected') { pronto(); fim() }
           else if (p.connectionState === 'failed' || p.connectionState === 'closed') { pronto(); falha(new Error(`SFU: conexão ${p.connectionState}`)) }
@@ -121,7 +121,7 @@
 
     // Create the session as the first SDP exchange begins: a session created
     // but never connected expires.
-    async function garantirSessao() {
+    async function ensureSession() {
       if (sessao) return sessao
       const r = await api('sessao', {})
       sessao = r.sessao
@@ -129,14 +129,14 @@
       return sessao
     }
 
-    function fecharConexao() {
+    function closeConnection() {
       tentativa++
-      clearInterval(amostrador)
-      amostrador = null
+      clearInterval(sampler)
+      sampler = null
       try { pc?.close() } catch {}
       pc = null
       sessao = null
-      for (const s of subs.values()) encerrarRecebida(s)
+      for (const s of subs.values()) endReceived(s)
       pubs.clear()
       subs.clear()
       falhas.clear()
@@ -146,37 +146,37 @@
     // SFU connection died: close what can be closed, open a new session and
     // republish/resubscribe. Long reconnection belongs to phase 3. Limit cycles
     // to three attempts in two minutes, then wait for the room (join, new catalog).
-    const refeitas = []
-    function reconstruir(motivo) {
+    const redone = []
+    function rebuild(motivo) {
       const agora = Date.now()
-      while (refeitas.length && agora - refeitas[0] > 120_000) refeitas.shift()
-      if (refeitas.length >= 3) { telemetria('sfu_reconstruir', { motivo, desistiu: true }); return }
-      refeitas.push(agora)
+      while (redone.length && agora - redone[0] > 120_000) redone.shift()
+      if (redone.length >= 3) { telemetria('sfu_reconstruir', { motivo, desistiu: true }); return }
+      redone.push(agora)
       const velha = sessao
       telemetria('sfu_reconstruir', { motivo })
-      fecharConexao()
+      closeConnection()
       if (velha) api('encerrar', { sessao: velha }).catch(() => {})
-      enfileirar('publicar', () => publicarAgora(app.fontes.lista()))
-      enfileirar('assinar', reconciliar)
+      enqueue('publicar', () => publishNow(app.fontes.lista()))
+      enqueue('assinar', reconcile)
     }
 
     // ---------- publish ----------
 
-    async function publicarAgora(lista) {
+    async function publishNow(lista) {
       lista = lista.filter(f => !pubs.has(f.id) && app.fontes.porId(f.id) === f)
       if (!lista.length) return
-      const p = garantirPc()
+      const p = ensurePc()
       const novos = lista.map(fonte => ({ fonte, tr: p.addTransceiver(fonte.track,
         { direction: 'sendonly', streams: fonte.stream ? [fonte.stream] : [] }) }))
       disgalmTransporte.aplicarPreferenciaCodec(p, app.ordemCodecs?.())
       const oferta = await p.createOffer()
-      const perfisOferta = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
-      oferta.sdp = opusEstereo(oferta.sdp, perfisOferta, app.fontes)
+      const offerProfiles = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
+      oferta.sdp = opusEstereo(oferta.sdp, offerProfiles, app.fontes)
       await p.setLocalDescription(oferta)
-      await juntarCandidatos(p)
+      await mergeCandidates(p)
       let r
       try {
-        await garantirSessao()
+        await ensureSession()
         r = await api('publicar', { sessao, sdp: desc(p.localDescription), fontes: novos.map(({ fonte, tr }) => ({
           fonte: fonte.id, mid: tr.mid, stream: fonte.stream?.id || 'sem-stream', geracao: fonte.geracao })) })
         if (r?.sdp?.type !== 'answer') throw new Error('SFU sem resposta')
@@ -188,17 +188,17 @@
       }
       // SFU's answer does not always contain stereo=1; Chrome encodes mono without it.
       // For mic keep 'voz' (48 kbps mono + DTX) instead of reserving 128 kbps.
-      const perfisResposta = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
-      await p.setRemoteDescription({ type: 'answer', sdp: opusEstereo(r.sdp.sdp, perfisResposta, app.fontes) })
-      await aguardarConexao(p)
+      const answerProfiles = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
+      await p.setRemoteDescription({ type: 'answer', sdp: opusEstereo(r.sdp.sdp, answerProfiles, app.fontes) })
+      await awaitConnection(p)
       for (const { fonte, tr } of novos) {
         const res = r.fontes?.find(x => x.fonte === fonte.id)
         const ok = !!res && !res.erro
         if (ok) {
           pubs.set(fonte.id, { fonte, tr, mid: tr.mid })
           bytes.set(tr.mid, { total: 0, relatado: 0, direcao: 'envio', fonte: fonte.id, tipo: fonte.tipo })
-          if (ultimosLimites) {
-            const lim = ultimosLimites(fonte)
+          if (lastLimits) {
+            const lim = lastLimits(fonte)
             if (lim) await disgalmTransporte.aplicarParametrosSender(tr.sender, lim, log)
           }
         } else tr.sender.replaceTrack(null).catch(() => {})
@@ -206,21 +206,21 @@
       }
     }
 
-    async function pararAgora(id) {
+    async function stopNow(id) {
       const p = pubs.get(id)
       if (!p || !pc) return
       pubs.delete(id)
       await amostrar()
-      relatar(p.mid)
+      report(p.mid)
       try { p.tr.stop() } catch {}
-      await fecharMids([p.mid])
+      await closeMids([p.mid])
     }
 
     // Negotiated close: the transceiver has already stopped; the new offer carries it.
-    async function fecharMids(mids) {
+    async function closeMids(mids) {
       const oferta = await pc.createOffer()
       await pc.setLocalDescription(oferta)
-      await juntarCandidatos(pc)
+      await mergeCandidates(pc)
       const r = await api('fechar', { sessao, mids, sdp: desc(pc.localDescription) })
       if (r?.sdp?.type === 'answer') await pc.setRemoteDescription(r.sdp)
       else await pc.setLocalDescription({ type: 'rollback' }).catch(() => {})
@@ -231,71 +231,71 @@
 
     // The catalog says what exists; turn it into subscriptions here. Subscribe
     // to new sources, close missing ones, and ignore people outside the room.
-    async function reconciliar() {
+    async function reconcile() {
       const eu = app.meuId()
-      const desejadas = new Map(catalogo.filter(f => f.dono !== eu && pessoas.has(f.dono)).map(f => [chaveDe(f), f]))
-      const sobrando = [...subs.values()].filter(s => !desejadas.has(chaveDe(s)))
+      const wanted = new Map(catalogo.filter(f => f.dono !== eu && pessoas.has(f.dono)).map(f => [keyOf(f), f]))
+      const sobrando = [...subs.values()].filter(s => !wanted.has(keyOf(s)))
       if (sobrando.length && pc) {
         for (const s of sobrando) {
-          subs.delete(chaveDe(s))
-          relatar(s.mid)
+          subs.delete(keyOf(s))
+          report(s.mid)
           const tr = pc.getTransceivers().find(t => t.mid === s.mid)
           try { tr?.stop() } catch {}
-          encerrarRecebida(s, tr)
+          endReceived(s, tr)
         }
-        await fecharMids(sobrando.map(s => s.mid))
+        await closeMids(sobrando.map(s => s.mid))
       }
-      for (const k of falhas.keys()) if (!desejadas.has(k)) falhas.delete(k)
+      for (const k of falhas.keys()) if (!wanted.has(k)) falhas.delete(k)
 
       // A failed source waits its turn; another reconciliation does not hurry it.
-      const faltando = [...desejadas.values()].filter(f => {
-        const falha = falhas.get(chaveDe(f))
-        return !subs.has(chaveDe(f)) && !falha?.esperando && (falha?.n ?? 0) < TENTATIVAS_ASSINATURA
+      const missing = [...wanted.values()].filter(f => {
+        const falha = falhas.get(keyOf(f))
+        return !subs.has(keyOf(f)) && !falha?.esperando && (falha?.n ?? 0) < SIGNATURE_ATTEMPTS
       })
-      if (!faltando.length) return
-      const p = garantirPc()
-      await garantirSessao()
-      const r = await api('assinar', { sessao, alvos: faltando.map(f => ({ dono: f.dono, fonte: f.fonte })) })
+      if (!missing.length) return
+      const p = ensurePc()
+      await ensureSession()
+      const r = await api('assinar', { sessao, alvos: missing.map(f => ({ dono: f.dono, fonte: f.fonte })) })
       // Each subscription's mid before applying the offer: ontrack fires during it.
-      let refazer = 0
-      for (const f of faltando) {
+      let redo = 0
+      for (const f of missing) {
         const res = r?.alvos?.find(a => a.dono === f.dono && a.fonte === f.fonte)
         if (res?.mid && !res.erro) {
-          subs.set(chaveDe(f), { dono: f.dono, fonte: f.fonte, tipo: f.tipo, stream: f.stream, mid: res.mid })
+          subs.set(keyOf(f), { dono: f.dono, fonte: f.fonte, tipo: f.tipo, stream: f.stream, mid: res.mid })
           bytes.set(res.mid, { total: 0, relatado: 0, direcao: 'recebe', fonte: f.fonte, tipo: f.tipo, dono: f.dono })
-          falhas.delete(chaveDe(f))
+          falhas.delete(keyOf(f))
         } else {
           // Publication without packets yet (empty_track_error) or unreachable:
           // retry a few times with increasing delay.
-          const n = (falhas.get(chaveDe(f))?.n ?? 0) + 1
-          falhas.set(chaveDe(f), { n, esperando: n < TENTATIVAS_ASSINATURA })
-          if (n < TENTATIVAS_ASSINATURA) refazer = Math.max(refazer, Math.min(8000, 1000 * 2 ** (n - 1)))
+          const n = (falhas.get(keyOf(f))?.n ?? 0) + 1
+          falhas.set(keyOf(f), { n, esperando: n < SIGNATURE_ATTEMPTS })
+          if (n < SIGNATURE_ATTEMPTS) redo = Math.max(redo, Math.min(8000, 1000 * 2 ** (n - 1)))
         }
         telemetria('sfu_assinou', { dono: f.dono, fonte: f.fonte, tipo: f.tipo, ok: !!res?.mid && !res.erro, erro: res?.erro ?? null })
       }
       if (r?.renegociar && r.sdp?.type === 'offer') {
         await p.setRemoteDescription(r.sdp)
         const resposta = await p.createAnswer()
-        const perfisSub = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
+        const subProfiles = disgalmTransporte.perfisOpusDoPc(p, app.fontes)
         for (const s of subs.values())
-          if (s.mid) perfisSub.set(String(s.mid), s.tipo === 'mic' ? 'voz' : 'estereo')
-        resposta.sdp = opusEstereo(resposta.sdp, perfisSub, app.fontes)
+          if (s.mid) subProfiles.set(String(s.mid), s.tipo === 'mic' ? 'voz' : 'estereo')
+        resposta.sdp = opusEstereo(resposta.sdp, subProfiles, app.fontes)
         await p.setLocalDescription(resposta)
-        await juntarCandidatos(p)
+        await mergeCandidates(p)
         await api('renegociar', { sessao, sdp: desc(p.localDescription) })
-        await aguardarConexao(p)
+        await awaitConnection(p)
       }
-      if (refazer) {
-        const minha = tentativa
+      if (redo) {
+        const myAttempt = tentativa
         setTimeout(() => {
-          if (minha !== tentativa) return
+          if (myAttempt !== tentativa) return
           for (const falha of falhas.values()) falha.esperando = false
-          enfileirar('assinar', reconciliar)
-        }, refazer)
+          enqueue('assinar', reconcile)
+        }, redo)
       }
     }
 
-    function trackChegou(e) {
+    function trackArrived(e) {
       const s = [...subs.values()].find(x => x.mid === e.transceiver?.mid)
       if (!s) return log(`SFU: track no mid ${e.transceiver?.mid} sem assinatura`)
       s.track = e.track
@@ -304,7 +304,7 @@
 
     // stop() on the transceiver ends the received track without firing 'ended';
     // the room uses 'ended' to remove that source's <audio> and video.
-    function encerrarRecebida(s, tr) {
+    function endReceived(s, tr) {
       const t = s.track ?? tr?.receiver?.track
       if (t && typeof Event === 'function') try { t.dispatchEvent(new Event('ended')) } catch {}
     }
@@ -325,7 +325,7 @@
       })
     }
 
-    function relatar(mid) {
+    function report(mid) {
       const b = bytes.get(mid)
       if (!b || b.total <= b.relatado) return
       telemetria('sfu_bytes', { fonte: b.fonte, tipo: b.tipo, direcao: b.direcao, dono: b.dono ?? null,
@@ -335,7 +335,7 @@
 
     // ---------- people ----------
 
-    const conexaoDe = () => ({ pc: pc ?? { connectionState: 'closed', iceConnectionState: 'closed', signalingState: 'closed' },
+    const connectionOf = () => ({ pc: pc ?? { connectionState: 'closed', iceConnectionState: 'closed', signalingState: 'closed' },
       amostras: [], relay: null })
 
     function chegou(id, nome) {
@@ -347,10 +347,10 @@
 
     function tirar(id) {
       if (!pessoas.has(id)) return
-      app.pessoaDesconectando(id, conexaoDe())
+      app.pessoaDesconectando(id, connectionOf())
       pessoas.delete(id)
       app.pessoaDesconectada(id)
-      enfileirar('assinar', reconciliar)
+      enqueue('assinar', reconcile)
     }
 
     const transporte = {
@@ -361,22 +361,22 @@
       entrar(presentes, { retomada } = {}) {
         if (!retomada) {
           for (const id of [...pessoas.keys()]) tirar(id)
-          fecharConexao()
+          closeConnection()
         }
         for (const { id, nome } of presentes) chegou(id, nome)
-        enfileirar('publicar', () => publicarAgora(app.fontes.lista()))
-        enfileirar('assinar', reconciliar)
+        enqueue('publicar', () => publishNow(app.fontes.lista()))
+        enqueue('assinar', reconcile)
       },
 
       pessoaEntrou(id, nome) {
         if (!chegou(id, nome)) return
-        enfileirar('assinar', reconciliar)
+        enqueue('assinar', reconcile)
       },
 
       // Returning peers' media never depended on WebSocket.
       pessoaVoltou(id, nome) {
         const nova = chegou(id, nome)
-        enfileirar('assinar', reconciliar)
+        enqueue('assinar', reconcile)
         return nova
       },
 
@@ -394,7 +394,7 @@
 
       sair() {
         for (const id of [...pessoas.keys()]) tirar(id)
-        fecharConexao()
+        closeConnection()
         catalogo = []
         versao = 0
       },
@@ -407,10 +407,10 @@
         if (!Number.isInteger(v) || v < versao || !Array.isArray(fontes)) return
         versao = v
         catalogo = fontes
-        enfileirar('assinar', reconciliar)
+        enqueue('assinar', reconcile)
       },
 
-      publicar(fonte) { enfileirar('publicar', () => publicarAgora([fonte])) },
+      publicar(fonte) { enqueue('publicar', () => publishNow([fonte])) },
 
       // replaceTrack does not renegotiate: the SFU publication stays the same.
       async substituir(fonte, track) {
@@ -418,7 +418,7 @@
         if (p) await p.tr.sender.replaceTrack(track)
       },
 
-      parar(fonte) { enfileirar('parar', () => pararAgora(fonte.id)) },
+      parar(fonte) { enqueue('parar', () => stopNow(fonte.id)) },
 
       assinar: dono => pessoas.has(dono),
 
@@ -428,26 +428,26 @@
         return { copias: 1, kbpsPorCopia, kbpsPorTela: Math.floor(kbpsPorCopia / Math.max(1, telas)) }
       },
 
-      async aplicarEnvio(limites) {
-        ultimosLimites = limites
+      async aplicarEnvio(limits) {
+        lastLimits = limits
         for (const { fonte, tr } of pubs.values()) {
           if (!tr.sender?.track) continue
-          const lim = limites(fonte)
+          const lim = limits(fonte)
           if (lim) await disgalmTransporte.aplicarParametrosSender(tr.sender, lim, log)
         }
       },
 
       stats: async () => pc ? [{ pessoa: 'sfu', relatorio: await pc.getStats() }] : [],
 
-      relatarUso() { for (const mid of bytes.keys()) relatar(mid) },
+      relatarUso() { for (const mid of bytes.keys()) report(mid) },
 
       // The SFU API does not document ICE restart. Relay connections rebuild the
       // session with the new credential; direct connections only replace the list.
-      async atualizarIce(servidores) {
+      async atualizarIce(servers) {
         if (!pc) return 0
-        try { disgalmTransporte.trocarIce(pc, servidores) } catch (e) { log(`setConfiguration: ${e.message}`); return 0 }
-        if (!disgalmTransporte.temTurn(servidores) || !await disgalmTransporte.usaRelay(pc)) return 0
-        reconstruir('credencial')
+        try { disgalmTransporte.trocarIce(pc, servers) } catch (e) { log(`setConfiguration: ${e.message}`); return 0 }
+        if (!disgalmTransporte.temTurn(servers) || !await disgalmTransporte.usaRelay(pc)) return 0
+        rebuild('credencial')
         return 1
       },
 

@@ -3,7 +3,7 @@
 // The Workers free plan lacks Logpush, so this module sends the logs itself.
 // Galm rule: never include names, emails, tokens, TURN credentials or raw IPs;
 // connection id and sub (UUID) are allowed.
-export async function enviarLogs(env, linhas) {
+export async function sendLogs(env, linhas) {
   if (!linhas.length) return
   for (const l of linhas) console.log(JSON.stringify(l))
   if (!env?.BETTERSTACK_TOKEN || !env?.BETTERSTACK_HOST) return
@@ -17,5 +17,5 @@ export async function enviarLogs(env, linhas) {
   } catch (e) { console.log('Better Stack failed:', e.message) }
 }
 
-export const linhaWorker = (evento, campos) =>
-  ({ dt: new Date().toISOString(), message: evento, origem: 'worker', evento, ...campos })
+export const workerLine = (evento, fields) =>
+  ({ dt: new Date().toISOString(), message: evento, origem: 'worker', evento, ...fields })

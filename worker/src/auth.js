@@ -1,6 +1,6 @@
 // The Worker validates auth.galm.ai access tokens before issuing TURN
 // credentials or opening signaling. No auth secret is stored here.
-import { lerCorpo } from './corpo.js'
+import { readBody } from './corpo.js'
 
 const ISSUER = 'https://auth.galm.ai'
 const AUDIENCE = 'disgalm'
@@ -133,7 +133,7 @@ export async function session(request, url) {
   if (url.pathname === '/auth/code') {
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
       return new Response('conteúdo inválido', { status: 415 })
-    const corpo = await lerCorpo(request, MAX_CODE).catch(() => '')
+    const corpo = await readBody(request, MAX_CODE).catch(() => '')
     if (corpo === null) return fail(413, 'Resposta do login inválida. Tente novamente.')
     let body = null
     try { body = JSON.parse(corpo) } catch {}

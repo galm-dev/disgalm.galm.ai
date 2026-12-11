@@ -9,16 +9,16 @@
 // beyond ALVO + FOLGA is discarded at once. In the VM, starting at 40 ms, the
 // queue ran dry three times in the first 5 min and settled at 100 ms, so start
 // at 80 ms.
-const ALVO_MS = 80
-const PASSO_MS = 20
-const TETO_MS = 160
-const FOLGA_MS = 160
-const AJUSTE_MAX = 0.003
+const TARGET_MS = 80
+const STEP_MS = 20
+const CEILING_MS = 160
+const SLACK_MS = 160
+const MAX_ADJUSTMENT = 0.003
 // Adjust for relative queue error: with 0.1% drift the queue settles 10%
 // below target (with gain 0.003 it settled 33% below).
-const GANHO = 0.01
+const GAIN = 0.01
 // Queue moving average per 128-frame block (~0.7 s time constant).
-const SUAVE = 0.004
+const SMOOTH = 0.004
 
 class Pcm extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
@@ -27,7 +27,7 @@ class Pcm extends AudioWorkletProcessor {
     this.canais = canais
     this.taxa = taxa
     this.ms = n => Math.round(taxa * n / 1000)
-    this.alvo = this.ms(ALVO_MS)
+    this.alvo = this.ms(TARGET_MS)
     this.cap = taxa // 1 s
     this.buf = Array.from({ length: canais }, () => new Float32Array(this.cap))
     this.ler = 0
@@ -52,28 +52,28 @@ class Pcm extends AudioWorkletProcessor {
       for (let k = 0; k < c; k++) this.buf[k][j] = pcm[i * c + k]
       this.n++
     }
-    if (this.n > this.alvo + this.ms(FOLGA_MS)) {
-      const sobra = this.n - this.alvo
-      this.ler = (this.ler + sobra) % this.cap
-      this.n -= sobra
+    if (this.n > this.alvo + this.ms(SLACK_MS)) {
+      const leftover = this.n - this.alvo
+      this.ler = (this.ler + leftover) % this.cap
+      this.n -= leftover
       this.media = this.alvo
     }
   }
 
-  process(_entradas, saidas) {
+  process(_inputs, saidas) {
     const saida = saidas[0]
     const quadros = saida[0].length
     if (!this.tocando && this.n >= this.alvo) this.tocando = true
     if (this.tocando) {
-      this.media += (this.n - this.media) * SUAVE
+      this.media += (this.n - this.media) * SMOOTH
       const erro = (this.media - this.alvo) / this.alvo
-      this.passo = 1 + Math.max(-AJUSTE_MAX, Math.min(AJUSTE_MAX, erro * GANHO))
+      this.passo = 1 + Math.max(-MAX_ADJUSTMENT, Math.min(MAX_ADJUSTMENT, erro * GAIN))
       for (let i = 0; i < quadros; i++) {
         // Interpolation reads the current sample and the next one.
         if (this.n < 2) {
           this.tocando = false
           this.engasgos++
-          this.alvo = Math.min(this.alvo + this.ms(PASSO_MS), this.ms(TETO_MS))
+          this.alvo = Math.min(this.alvo + this.ms(STEP_MS), this.ms(CEILING_MS))
           this.media = this.alvo
           this.port.postMessage({ engasgo: currentTime, alvoMs: Math.round(this.alvo * 1000 / this.taxa) })
           break

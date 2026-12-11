@@ -18,27 +18,27 @@ const { Reamostrador } = require('./reamostrar.js')
 
 const TAXA = 48000
 const CANAIS = 2
-const MAX_FILA = TAXA / 5          // 200 ms per source; discard oldest beyond that
-const MAX_FONTES = 16
+const MAX_QUEUE = TAXA / 5          // 200 ms per source; discard oldest beyond that
+const MAX_SOURCES = 16
 
-const capturas = new Map()
-const avisar = (id, tipo, valor) => process.parentPort.postMessage({ id, tipo, valor })
+const captures = new Map()
+const warn = (id, tipo, valor) => process.parentPort.postMessage({ id, tipo, valor })
 
 // Queue of interleaved frames from one source.
-class Fila {
+class Queue {
   constructor() { this.pedacos = []; this.n = 0 }
   empurrar(f32) {
     this.pedacos.push({ dados: f32, ini: 0 })
     this.n += f32.length / CANAIS
-    while (this.n > MAX_FILA) this.tirar(this.n - MAX_FILA, null, 0)
+    while (this.n > MAX_QUEUE) this.tirar(this.n - MAX_QUEUE, null, 0)
   }
   // Add up to `quadros` frames to `saida` from `pos` (discard if saida is null).
   tirar(quadros, saida, pos) {
     let falta = quadros
     while (falta > 0 && this.pedacos.length) {
       const p = this.pedacos[0]
-      const disp = (p.dados.length - p.ini) / CANAIS
-      const usar = Math.min(disp, falta)
+      const available = (p.dados.length - p.ini) / CANAIS
+      const usar = Math.min(available, falta)
       if (saida) for (let i = 0; i < usar * CANAIS; i++) saida[(pos + quadros - falta) * CANAIS + i] += p.dados[p.ini + i]
       p.ini += usar * CANAIS
       falta -= usar
@@ -50,10 +50,10 @@ class Fila {
 
 function abrir(id, excluir, pidApp, porta) {
   const c = { porta, fontes: new Map(), relogios: [], fechada: false, resumo: '' }
-  capturas.set(id, c)
+  captures.set(id, c)
 
-  const abrirFonte = pid => {
-    const fila = new Fila()
+  const openSource = pid => {
+    const fila = new Queue()
     const f = { fila, nativa: null }
     f.nativa = new nativo.Captura(pid, true, (tipo, valor) => {
       if (tipo === 'dados') fila.empurrar(valor)
@@ -66,17 +66,17 @@ function abrir(id, excluir, pidApp, porta) {
     c.fontes.set(pid, f)
   }
 
-  const conferir = () => {
+  const rescan = () => {
     if (c.fechada) return
     const procs = nativo.listarProcessos()
     const nomes = new Map(procs.map(p => [p.pid, p.nome]))
-    const querido = planejarInclusoes(procs, nativo.sessoesDeAudio(), { pidApp, nomes: excluir }).slice(0, MAX_FONTES)
+    const querido = planejarInclusoes(procs, nativo.sessoesDeAudio(), { pidApp, nomes: excluir }).slice(0, MAX_SOURCES)
     for (const [pid, f] of c.fontes) if (!querido.includes(pid)) { f.nativa.parar(); c.fontes.delete(pid) }
-    for (const pid of querido) if (!c.fontes.has(pid)) abrirFonte(pid)
+    for (const pid of querido) if (!c.fontes.has(pid)) openSource(pid)
     const resumo = querido.map(pid => nomes.get(pid) || pid).join(', ')
     if (resumo !== c.resumo) {
       c.resumo = resumo
-      avisar(id, 'alvo', { nome: excluir.concat('o próprio Disgalm').join(', '), pid: pidApp,
+      warn(id, 'alvo', { nome: excluir.concat('o próprio Disgalm').join(', '), pid: pidApp,
         incluidos: resumo || 'nenhum programa tocando' })
     }
   }
@@ -84,65 +84,65 @@ function abrir(id, excluir, pidApp, porta) {
   // Mixing clock: deliver according to wall time in ~10 ms blocks. Start 40 ms
   // behind so each source has slack for packet delivery jitter; a source with
   // no data becomes silence.
-  const FOLGA_MS = 40
-  let t0 = performance.now() + FOLGA_MS
-  let entregues = 0
-  const misturar = () => {
+  const SLACK_MS = 40
+  let t0 = performance.now() + SLACK_MS
+  let deliveredFrames = 0
+  const mix = () => {
     if (c.fechada) return
-    const devidos = Math.round((performance.now() - t0) * TAXA / 1000) - entregues
-    if (devidos <= 0) return
+    const due = Math.round((performance.now() - t0) * TAXA / 1000) - deliveredFrames
+    if (due <= 0) return
     // After a long event-loop stall, restart instead of dumping seconds of audio.
-    const quadros = Math.min(devidos, TAXA / 10)
-    if (devidos > TAXA / 10) { t0 = performance.now() + FOLGA_MS; entregues = 0; return }
-    entregues += quadros
+    const quadros = Math.min(due, TAXA / 10)
+    if (due > TAXA / 10) { t0 = performance.now() + SLACK_MS; deliveredFrames = 0; return }
+    deliveredFrames += quadros
     const saida = new Float32Array(quadros * CANAIS)
     for (const f of c.fontes.values()) f.fila.tirar(quadros, saida, 0)
     porta.postMessage(saida)
   }
 
   porta.start()
-  conferir()
-  avisar(id, 'inicio', 'mistura de programas')
-  c.relogios.push(setInterval(conferir, 1000), setInterval(misturar, 10))
+  rescan()
+  warn(id, 'inicio', 'mistura de programas')
+  c.relogios.push(setInterval(rescan, 1000), setInterval(mix, 10))
 }
 
 // macOS: one tap accepts the exclusion list (Disgalm itself and Discord).
 // A process that starts playing later gets a new audio object: rebuild the list
 // every second and replace it while capture is running.
-function abrirMac(id, pidApp, porta) {
-  const conferir = () => objetosParaExcluir(nativo.listarProcessos(), nativo.processosDeAudio(), { pidApp })
-  const reamostra = new Reamostrador(TAXA)
-  let excluidos = conferir()
-  const nativa = new nativo.CapturaMac(excluidos, (tipo, valor, taxa) => {
-    if (tipo === 'dados') porta.postMessage(reamostra.processar(valor, taxa))
-    else avisar(id, tipo, valor)
+function openMac(id, pidApp, porta) {
+  const rescan = () => objetosParaExcluir(nativo.listarProcessos(), nativo.processosDeAudio(), { pidApp })
+  const resample = new Reamostrador(TAXA)
+  let excludedIds = rescan()
+  const nativa = new nativo.CapturaMac(excludedIds, (tipo, valor, taxa) => {
+    if (tipo === 'dados') porta.postMessage(resample.processar(valor, taxa))
+    else warn(id, tipo, valor)
   })
   const c = { porta, fontes: new Map(), relogios: [], fechada: false, nativa }
-  capturas.set(id, c)
-  avisar(id, 'alvo', { nome: 'o Discord e o próprio Disgalm', pid: pidApp, incluidos: 'todo o resto do sistema' })
+  captures.set(id, c)
+  warn(id, 'alvo', { nome: 'o Discord e o próprio Disgalm', pid: pidApp, incluidos: 'todo o resto do sistema' })
   c.relogios.push(setInterval(() => {
-    const novos = conferir()
-    if (novos.join() === excluidos.join()) return
-    excluidos = novos
-    if (!nativa.excluir(novos)) avisar(id, 'erro', 'não deu para atualizar a lista de processos excluídos')
+    const novos = rescan()
+    if (novos.join() === excludedIds.join()) return
+    excludedIds = novos
+    if (!nativa.excluir(novos)) warn(id, 'erro', 'não deu para atualizar a lista de processos excluídos')
   }, 1000))
   porta.start()
 }
 
 function fechar(id) {
-  const c = capturas.get(id)
+  const c = captures.get(id)
   if (!c) return
   c.fechada = true
   for (const r of c.relogios) clearInterval(r)
   for (const f of c.fontes.values()) f.nativa.parar()
   c.nativa?.parar()
   c.porta.close()
-  capturas.delete(id)
+  captures.delete(id)
 }
 
 process.parentPort.on('message', e => {
   const m = e.data
-  if (m.abrir && process.platform === 'darwin') abrirMac(m.abrir, m.pidApp, e.ports[0])
+  if (m.abrir && process.platform === 'darwin') openMac(m.abrir, m.pidApp, e.ports[0])
   else if (m.abrir) abrir(m.abrir, m.excluir, m.pidApp, e.ports[0])
   else if (m.fechar) fechar(m.fechar)
 })

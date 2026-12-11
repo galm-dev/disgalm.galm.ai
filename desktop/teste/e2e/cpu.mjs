@@ -18,17 +18,17 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const opt = (n, d) => process.argv.find(a => a.startsWith(`--${n}=`))?.split('=').slice(1).join('=') ?? d
-const SEGUNDOS = Number(opt('segundos', 60))
-const AQUECER = Number(opt('aquecer', 15))
-const NAVEGADOR = opt('navegador', '/usr/bin/google-chrome-stable')
+const SECONDS = Number(opt('segundos', 60))
+const WARMUP = Number(opt('aquecer', 15))
+const BROWSER = opt('navegador', '/usr/bin/google-chrome-stable')
 const SAIDA = opt('saida', '')
 // With a compositor (WAYLAND_DISPLAY), the window is real: composition and GPU
 // count as in a call. Without one, run headless.
-const JANELA = opt('janela', process.env.WAYLAND_DISPLAY ? '1' : '0') === '1'
+const WINDOW = opt('janela', process.env.WAYLAND_DISPLAY ? '1' : '0') === '1'
 const REPO = resolve(import.meta.dirname, '..', '..', '..')
 const WRANGLER = process.env.WRANGLER || join(REPO, 'worker', 'node_modules', '.bin', 'wrangler')
-const PORTA = Number(opt('porta', 8799))
-const ORIGEM = `http://127.0.0.1:${PORTA}`
+const PORT = Number(opt('porta', 8799))
+const ORIGIN = `http://127.0.0.1:${PORT}`
 const SALA = `cpu-${Date.now().toString(36)}`
 const TICK = 100 // CLK_TCK do Linux
 const esperar = ms => new Promise(r => setTimeout(r, ms))
@@ -39,7 +39,7 @@ function log(...a) { console.error(new Date().toISOString().slice(11, 19), ...a)
 
 // Each scenario starts from the same state: RNNoise filter, no screen or camera.
 // `a` runs on sender A; B only watches.
-const CENARIOS = {
+const SCENARIOS = {
   'base':            { ruido: 'rnnoise' },
   'sem-filtro':      { ruido: 'desligado' },
   'filtro-navegador':{ ruido: 'navegador' },
@@ -56,7 +56,7 @@ const CENARIOS = {
   // Silence on both sides: neither speaking ring lights up.
   'mudo':            { ruido: 'rnnoise', js: 'micStream.getAudioTracks().forEach(t => t.enabled = false)' },
 }
-const NOMES = opt('cenarios', Object.keys(CENARIOS).join(',')).split(',')
+const NAMES = opt('cenarios', Object.keys(SCENARIOS).join(',')).split(',')
 
 function iniciar(cmd, args, opts = {}) {
   const p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'], detached: true, ...opts })
@@ -65,20 +65,20 @@ function iniciar(cmd, args, opts = {}) {
   return p
 }
 
-async function ate(cond, ms, oque) {
+async function ate(cond, ms, what) {
   const fim = Date.now() + ms
   for (;;) {
     try { const v = await cond(); if (v) return v } catch {}
-    if (Date.now() > fim) throw new Error(`timed out: ${oque}`)
+    if (Date.now() > fim) throw new Error(`timed out: ${what}`)
     await esperar(500)
   }
 }
 
 // ---------- CDP ----------
 
-async function pagina(porta) {
+async function openPage(porta) {
   const alvos = await (await fetch(`http://127.0.0.1:${porta}/json`)).json()
-  const alvo = alvos.find(a => a.type === 'page' && a.url.startsWith(ORIGEM))
+  const alvo = alvos.find(a => a.type === 'page' && a.url.startsWith(ORIGIN))
   if (!alvo) throw new Error('page has not opened yet')
   const ws = new WebSocket(alvo.webSocketDebuggerUrl)
   await new Promise((ok, erro) => { ws.onopen = ok; ws.onerror = erro })
@@ -115,38 +115,38 @@ function wav(amostras, taxa) {
   return Buffer.concat([h, dados])
 }
 
-function falaSintetica(arquivo) {
+function syntheticSpeech(file) {
   const taxa = 48000, ms = n => Math.round(n * taxa / 1000), saida = []
-  const silencio = n => { for (let i = 0; i < ms(n); i++) saida.push(0) }
+  const silence = n => { for (let i = 0; i < ms(n); i++) saida.push(0) }
   let fase = 0
-  for (let frase = 0; frase < 6; frase++) {
-    for (let palavra = 0; palavra < 4; palavra++) {
-      for (let silaba = 0; silaba < 3; silaba++) {
-        const n = ms(160), f0 = 120 + 40 * Math.sin(frase + palavra + silaba)
+  for (let phrase = 0; phrase < 6; phrase++) {
+    for (let word = 0; word < 4; word++) {
+      for (let syllable = 0; syllable < 3; syllable++) {
+        const n = ms(160), f0 = 120 + 40 * Math.sin(phrase + word + syllable)
         for (let i = 0; i < n; i++) {
           fase += 2 * Math.PI * f0 / taxa
           let v = 0
           for (let h = 1; h <= 12; h++) v += Math.sin(h * fase) / h
           saida.push(0.25 * v * Math.sin(Math.PI * i / n))
         }
-        silencio(60)
+        silence(60)
       }
-      silencio(150)
+      silence(150)
     }
-    silencio(700)
+    silence(700)
   }
-  writeFileSync(arquivo, wav(saida, taxa))
-  return arquivo
+  writeFileSync(file, wav(saida, taxa))
+  return file
 }
 
 function navegador(nome, porta) {
-  const voz = VOZ === 'sintetica' ? [`--use-file-for-fake-audio-capture=${falaSintetica(join(tmp, 'fala.wav'))}`] : []
-  return iniciar(NAVEGADOR, [
-    ...(JANELA ? ['--ozone-platform=wayland'] : ['--headless=new']), '--disable-extensions', '--password-store=basic', `--user-data-dir=${join(tmp, nome)}`, `--remote-debugging-port=${porta}`,
+  const voz = VOZ === 'sintetica' ? [`--use-file-for-fake-audio-capture=${syntheticSpeech(join(tmp, 'fala.wav'))}`] : []
+  return iniciar(BROWSER, [
+    ...(WINDOW ? ['--ozone-platform=wayland'] : ['--headless=new']), '--disable-extensions', '--password-store=basic', `--user-data-dir=${join(tmp, nome)}`, `--remote-debugging-port=${porta}`,
     '--no-first-run', '--no-default-browser-check', '--use-fake-ui-for-media-stream',
     '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...voz,
     '--auto-accept-this-tab-capture', '--mute-audio', '--window-size=1600,900',
-    `${ORIGEM}/?sala=${SALA}&nome=${nome}`])
+    `${ORIGIN}/?sala=${SALA}&nome=${nome}`])
 }
 
 // ---------- /proc ----------
@@ -163,16 +163,16 @@ function stat(caminho) {
 }
 
 function descendentes(raiz) {
-  const filhosDe = new Map()
+  const childrenOf = new Map()
   for (const d of readdirSync('/proc')) {
     if (!/^\d+$/.test(d)) continue
     const s = stat(`/proc/${d}/stat`)
     if (!s) continue
-    if (!filhosDe.has(s.ppid)) filhosDe.set(s.ppid, [])
-    filhosDe.get(s.ppid).push(+d)
+    if (!childrenOf.has(s.ppid)) childrenOf.set(s.ppid, [])
+    childrenOf.get(s.ppid).push(+d)
   }
   const todos = [], fila = [raiz]
-  while (fila.length) { const p = fila.shift(); todos.push(p); fila.push(...(filhosDe.get(p) || [])) }
+  while (fila.length) { const p = fila.shift(); todos.push(p); fila.push(...(childrenOf.get(p) || [])) }
   return todos
 }
 
@@ -187,7 +187,7 @@ function tipo(pid) {
 }
 
 // Threads with trailing numbers (ThreadPoolForegroundWorker, WebRTC_W_1…) are summed together.
-function amostra(raiz) {
+function sample(raiz) {
   const r = { processos: {}, threads: {} }
   for (const pid of descendentes(raiz)) {
     const t = tipo(pid)
@@ -205,7 +205,7 @@ function amostra(raiz) {
 }
 
 // Percentage of one core over the interval (100 = one full core).
-function diferenca(a, b, segundos) {
+function difference(a, b, segundos) {
   const pct = (x, y) => {
     const o = {}
     for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
@@ -221,7 +221,7 @@ function diferenca(a, b, segundos) {
 
 // ---------- page scenario ----------
 
-const PREPARAR = c => `(async () => {
+const PREPARE = c => `(async () => {
   pararTelas?.()
   if (camStream) pararCam()
   if (disgalmRuido.modo() !== ${JSON.stringify(c.ruido)}) await trocarFiltroMic(${JSON.stringify(c.ruido)})
@@ -245,7 +245,7 @@ const VIDEO = `(async () => {
 })()`
 
 // Tile class changes per second (speaking ring turns on or off).
-const TROCAS_ZERAR = `(() => {
+const RESET_SWAPS = `(() => {
   window.__trocas = 0
   if (!window.__observador) {
     window.__observador = new MutationObserver(ms => {
@@ -256,16 +256,16 @@ const TROCAS_ZERAR = `(() => {
   return true
 })()`
 
-async function principal() {
-  log('wrangler dev at', ORIGEM)
+async function main() {
+  log('wrangler dev at', ORIGIN)
   iniciar(WRANGLER, ['dev', '-c', join(REPO, 'desktop', 'teste', 'e2e', 'wrangler.toml'),
-    '--ip', '127.0.0.1', '--port', String(PORTA), '--persist-to', join(tmp, 'wrangler')],
+    '--ip', '127.0.0.1', '--port', String(PORT), '--persist-to', join(tmp, 'wrangler')],
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } })
-  await ate(async () => (await fetch(ORIGEM + '/')).ok, 60000, 'wrangler dev')
+  await ate(async () => (await fetch(ORIGIN + '/')).ok, 60000, 'wrangler dev')
 
   const navA = navegador('A', 9301), navB = navegador('B', 9302)
-  const a = await ate(() => pagina(9301), 60000, 'page A')
-  const b = await ate(() => pagina(9302), 60000, 'page B')
+  const a = await ate(() => openPage(9301), 60000, 'page A')
+  const b = await ate(() => openPage(9302), 60000, 'page B')
   const conectado = 'typeof pares !== "undefined" && [...pares.values()].some(p => p.pc.connectionState === "connected")'
   try {
     await ate(() => a(conectado), 60000, 'A conectado')
@@ -277,30 +277,30 @@ async function principal() {
   }
   log('paired in room', SALA)
 
-  const resultado = { sha: process.env.SHA || null, navegador: NAVEGADOR, janela: JANELA, voz: VOZ, segundos: SEGUNDOS,
-                      aquecer: AQUECER, nucleos: (ler('/proc/cpuinfo').match(/^processor/gm) || []).length,
+  const resultado = { sha: process.env.SHA || null, navegador: BROWSER, janela: WINDOW, voz: VOZ, segundos: SECONDS,
+                      aquecer: WARMUP, nucleos: (ler('/proc/cpuinfo').match(/^processor/gm) || []).length,
                       cenarios: [] }
-  for (const nome of NOMES) {
-    const c = CENARIOS[nome]
+  for (const nome of NAMES) {
+    const c = SCENARIOS[nome]
     if (!c) throw new Error(`unknown scenario: ${nome}`)
     if (c.js) { await a(c.js); await b(c.js) }
-    const estado = await a(PREPARAR(c))
+    const estado = await a(PREPARE(c))
     log(nome, JSON.stringify(estado))
-    await esperar(AQUECER * 1000)
+    await esperar(WARMUP * 1000)
     const inicio = new Date()
-    await a(TROCAS_ZERAR); await b(TROCAS_ZERAR)
+    await a(RESET_SWAPS); await b(RESET_SWAPS)
     const v0A = await a(VIDEO), v0B = await b(VIDEO)
-    const a0 = amostra(navA.pid), b0 = amostra(navB.pid), t0 = performance.now()
-    await esperar(SEGUNDOS * 1000)
-    const a1 = amostra(navA.pid), b1 = amostra(navB.pid), dt = (performance.now() - t0) / 1000
+    const a0 = sample(navA.pid), b0 = sample(navB.pid), t0 = performance.now()
+    await esperar(SECONDS * 1000)
+    const a1 = sample(navA.pid), b1 = sample(navB.pid), dt = (performance.now() - t0) / 1000
     const v1A = await a(VIDEO), v1B = await b(VIDEO)
     const trocas = { A: +((await a('__trocas')) / dt).toFixed(1), B: +((await b('__trocas')) / dt).toFixed(1) }
-    const pressao = ler('/proc/pressure/cpu')?.split('\n')[0]
+    const pressure = ler('/proc/pressure/cpu')?.split('\n')[0]
     const r = { nome, cenario: c, estado, inicio: inicio.toISOString(), segundos: +dt.toFixed(1),
-      A: diferenca(a0, a1, dt), B: diferenca(b0, b1, dt),
+      A: difference(a0, a1, dt), B: difference(b0, b1, dt),
       video: { A: { ...v1A, fpsEnviado: +(((v1A.enviados || 0) - (v0A.enviados || 0)) / dt).toFixed(1) },
                B: { ...v1B, fpsRecebido: +(((v1B.recebidos || 0) - (v0B.recebidos || 0)) / dt).toFixed(1) } },
-      trocasAnelPorSegundo: trocas, carga: ler('/proc/loadavg').trim(), pressaoCpu: pressao }
+      trocasAnelPorSegundo: trocas, carga: ler('/proc/loadavg').trim(), pressaoCpu: pressure }
     log(nome, 'A', r.A.total, '% B', r.B.total, '% changes', JSON.stringify(trocas), JSON.stringify(r.video))
     resultado.cenarios.push(r)
   }
@@ -309,7 +309,7 @@ async function principal() {
 
 let saida
 try {
-  saida = await principal()
+  saida = await main()
 } catch (e) {
   console.error('FAILED', e.stack || e)
   process.exitCode = 1

@@ -28,18 +28,18 @@ function tom(hz) {
   return f
 }
 
-const tocar = f => `while :; do pw-play '${f}'; done`
+const play = f => `while :; do pw-play '${f}'; done`
 const filhos = []
 const iniciar = (cmd, args) => { const p = spawn(cmd, args, { stdio: 'ignore', detached: true }); filhos.push(p); return p }
 
 // The "app": a bash whose tree plays 700 Hz.
-const app = iniciar('bash', ['-c', tocar(tom(700))])
+const app = iniciar('bash', ['-c', play(tom(700))])
 // The "Discord": bash copy with that name, playing 440 Hz in a child.
 const discord = join(tmp, 'Discord')
 copyFileSync('/bin/bash', discord)
 execFileSync('chmod', ['+x', discord])
-iniciar(discord, ['-c', tocar(tom(440))])
-iniciar('bash', ['-c', tocar(tom(1000))])
+iniciar(discord, ['-c', play(tom(440))])
+iniciar('bash', ['-c', play(tom(1000))])
 
 const avisos = []
 // Real Disgalm, if open in a room, plays others' audio (they hear these tones

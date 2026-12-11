@@ -1,36 +1,36 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { lerPublico } from './cliente.js'
+import { readPublic } from './cliente.js'
 
-async function observar(imagens) {
-  let pixel, fechados = 0
-  const leitor = {
+async function observe(images) {
+  let pixel, closedOnes = 0
+  const reader = {
     async read() {
-      if (!imagens.length) return { done: true }
-      return { value: { pixel: imagens.shift(), close() { fechados++ } } }
+      if (!images.length) return { done: true }
+      return { value: { pixel: images.shift(), close() { closedOnes++ } } }
     },
     async cancel() {}, releaseLock() {},
   }
   const ctx = {
     clearTimeout, setTimeout, performance,
-    MediaStreamTrackProcessor: class { readable = { getReader: () => leitor } },
+    MediaStreamTrackProcessor: class { readable = { getReader: () => reader } },
     OffscreenCanvas: class {
       getContext() { return { drawImage(q) { pixel = q.pixel }, getImageData: () => ({ data: [pixel] }) } }
     },
   }
-  runInNewContext(lerPublico('quadros-tela.js'), ctx)
-  const amostra = await ctx.observarQuadrosTela({}, 1500)
-  assert.equal(fechados, amostra.quadrosObservados)
-  return amostra
+  runInNewContext(readPublic('quadros-tela.js'), ctx)
+  const sample = await ctx.observarQuadrosTela({}, 1500)
+  assert.equal(closedOnes, sample.quadrosObservados)
+  return sample
 }
 
 test('counts transitions between consecutive images and releases each frame', async () => {
-  for (const [sequencia, esperado] of [
+  for (const [sequence, esperado] of [
     [[0, 1, 2, 3, 0, 1], 5], [[0, 0, 0, 1, 1, 1], 1], [[0, 0, 0], 0], [[0], 0], [[], 0],
   ]) {
-    const n = sequencia.length
-    const r = await observar(sequencia)
+    const n = sequence.length
+    const r = await observe(sequence)
     assert.equal(r.mudancas, esperado)
     assert.equal(r.quadrosObservados, n)
     assert.equal(r.comparacoes, Math.max(0, n - 1))
@@ -39,7 +39,7 @@ test('counts transitions between consecutive images and releases each frame', as
 
 test('unavailable capture is distinct from a static image', async () => {
   const ctx = {}
-  runInNewContext(lerPublico('quadros-tela.js'), ctx)
+  runInNewContext(readPublic('quadros-tela.js'), ctx)
   const r = await ctx.observarQuadrosTela({}, 1500)
   assert.equal(r.observacao, 'indisponivel')
   assert.equal(r.mudancas, undefined)
@@ -48,7 +48,7 @@ test('unavailable capture is distinct from a static image', async () => {
 test('send stats measure per-packet queue and only concurrent load on the same transport', async () => {
   const ctx = { setTimeout: f => f(), document: { visibilityState: 'visible' },
     resumoTransporte: () => null, resumoEnvio: () => ({}) }
-  runInNewContext(lerPublico('quadros-tela.js'), ctx)
+  runInNewContext(readPublic('quadros-tela.js'), ctx)
   const tela = { tipo: 'tela-video', track: { id: 'track', getSettings: () => ({}) },
     stream: { id: 'stream' } }
   const fontes = { lista: () => [tela], porId: () => tela }
@@ -64,48 +64,48 @@ test('send stats measure per-packet queue and only concurrent load on the same t
     ]
     return new Map(linhas.map(r => [r.id, r]))
   }
-  async function enviar(antes, depois) {
-    const relatorios = [antes, depois]
+  async function send(antes, depois) {
+    const reports = [antes, depois]
     let envio
     await ctx.medirQuadrosTela(fontes, new Map(), {
-      stats: async () => [{ pessoa: 'par', relatorio: relatorios.shift() }],
-    }, () => true, (evento, campos) => { if (evento === 'envio_tela') envio = campos })
+      stats: async () => [{ pessoa: 'par', relatorio: reports.shift() }],
+    }, () => true, (evento, fields) => { if (evento === 'envio_tela') envio = fields })
     return envio
   }
   const antes = snapshot(0), depois = snapshot(1)
-  const envio = await enviar(antes, depois)
+  const envio = await send(antes, depois)
   assert.deepEqual({ ...envio.cargaConcorrente }, { audioKbps: 160, outroVideoKbps: 200 })
   assert.equal(envio.filaEnvioMsPorPacote, 20)
   depois.delete('mic')
   depois.get('tela').packetsSent = antes.get('tela').packetsSent
-  const incompleto = await enviar(antes, depois)
-  assert.equal(incompleto.cargaConcorrente, undefined)
-  assert.equal(incompleto.filaEnvioMsPorPacote, undefined)
+  const incomplete = await send(antes, depois)
+  assert.equal(incomplete.cargaConcorrente, undefined)
+  assert.equal(incomplete.filaEnvioMsPorPacote, undefined)
 })
 
 test('intervaloMinMs limits GPU readbacks while closing every frame', async () => {
-  const imagens = [1, 2, 3, 4, 5, 6]
-  let pixel, fechados = 0, leituras = 0, relogio = 0
-  const tempos = [0, 20, 40, 110, 130, 220]
-  const leitor = {
+  const images = [1, 2, 3, 4, 5, 6]
+  let pixel, closedOnes = 0, readings = 0, relogio = 0
+  const times = [0, 20, 40, 110, 130, 220]
+  const reader = {
     async read() {
-      if (!imagens.length) return { done: true }
-      relogio = tempos.shift()
-      return { value: { pixel: imagens.shift(), close() { fechados++ } } }
+      if (!images.length) return { done: true }
+      relogio = times.shift()
+      return { value: { pixel: images.shift(), close() { closedOnes++ } } }
     },
     async cancel() {}, releaseLock() {},
   }
   const ctx = {
     clearTimeout, setTimeout, performance: { now: () => relogio },
-    MediaStreamTrackProcessor: class { readable = { getReader: () => leitor } },
+    MediaStreamTrackProcessor: class { readable = { getReader: () => reader } },
     OffscreenCanvas: class {
-      getContext() { return { drawImage(q) { pixel = q.pixel }, getImageData: () => { leituras++; return { data: [pixel] } } } }
+      getContext() { return { drawImage(q) { pixel = q.pixel }, getImageData: () => { readings++; return { data: [pixel] } } } }
     },
   }
-  runInNewContext(lerPublico('quadros-tela.js'), ctx)
+  runInNewContext(readPublic('quadros-tela.js'), ctx)
   const r = await ctx.observarQuadrosTela({}, 1500, 100)
-  assert.equal(fechados, 6)
-  assert.equal(leituras, 3)
+  assert.equal(closedOnes, 6)
+  assert.equal(readings, 3)
   assert.equal(r.quadrosObservados, 3)
   assert.equal(r.mudancas, 2)
 })

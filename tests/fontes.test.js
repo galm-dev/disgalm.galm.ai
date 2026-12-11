@@ -1,32 +1,32 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { lerPublico, rodarCliente } from './cliente.js'
+import { readPublic, runClient } from './cliente.js'
 
-const simples = x => JSON.parse(JSON.stringify(x))
+const plain = x => JSON.parse(JSON.stringify(x))
 
-function registro() {
+function registry() {
   const ctx = {}
-  runInNewContext(lerPublico('fontes.js'), ctx)
+  runInNewContext(readPublic('fontes.js'), ctx)
   return { ctx, r: runInNewContext('disgalmFontes.criarRegistro()', ctx) }
 }
 
 test('a source has logical id, type, owner and generation; replacing the track keeps its id', () => {
-  const { ctx, r } = registro()
-  assert.deepEqual(simples(ctx.disgalmFontes.TIPOS), ['mic', 'camera', 'tela-video', 'tela-audio'])
+  const { ctx, r } = registry()
+  assert.deepEqual(plain(ctx.disgalmFontes.TIPOS), ['mic', 'camera', 'tela-video', 'tela-audio'])
   const voz = { id: 'voz' }, t1 = { id: 't1' }, t2 = { id: 't2' }
   const mic = r.abrir('mic', t1, voz)
-  assert.deepEqual(simples(mic), { id: 'mic-1', tipo: 'mic', dono: null, geracao: 1, track: t1, stream: voz })
+  assert.deepEqual(plain(mic), { id: 'mic-1', tipo: 'mic', dono: null, geracao: 1, track: t1, stream: voz })
 
   r.definirDono('aaaa0001')
   assert.equal(mic.dono, 'aaaa0001')
   assert.equal(r.abrir('camera', { id: 'c' }, { id: 'cs' }).dono, 'aaaa0001')
 
-  const outroStream = { id: 'voz2' }
-  assert.equal(r.substituir(mic, t2, outroStream), mic)
+  const otherStream = { id: 'voz2' }
+  assert.equal(r.substituir(mic, t2, otherStream), mic)
   assert.equal(mic.id, 'mic-1')
   assert.equal(mic.geracao, 2)
-  assert.equal(mic.stream, outroStream)
+  assert.equal(mic.stream, otherStream)
   assert.equal(r.porTrack(t2), mic)
   assert.equal(r.porTrack(t1), null)
 
@@ -38,33 +38,33 @@ test('a source has logical id, type, owner and generation; replacing the track k
 })
 
 test('video and audio from the same screen are associated by screen id', () => {
-  const { r } = registro()
+  const { r } = registry()
   const s1 = { id: 's1' }, s2 = { id: 's2' }
-  const tela1 = r.novaTela(), tela2 = r.novaTela()
-  assert.notEqual(tela1, tela2)
-  const v1 = r.abrir('tela-video', { id: 'v1' }, s1, { tela: tela1 })
-  const a1 = r.abrir('tela-audio', { id: 'a1' }, s1, { tela: tela1 })
-  const v2 = r.abrir('tela-video', { id: 'v2' }, s2, { tela: tela2 })
-  assert.equal(v1.tela, tela1)
-  assert.equal(a1.tela, tela1)
+  const screen1 = r.novaTela(), screen2 = r.novaTela()
+  assert.notEqual(screen1, screen2)
+  const v1 = r.abrir('tela-video', { id: 'v1' }, s1, { tela: screen1 })
+  const a1 = r.abrir('tela-audio', { id: 'a1' }, s1, { tela: screen1 })
+  const v2 = r.abrir('tela-video', { id: 'v2' }, s2, { tela: screen2 })
+  assert.equal(v1.tela, screen1)
+  assert.equal(a1.tela, screen1)
   assert.equal(r.associada(v1), a1)
   assert.equal(r.associada(a1), v1)
   assert.equal(r.associada(v2), null)              // screen without audio
-  assert.deepEqual(simples(r.daTela(tela1)), simples({ video: v1, audio: a1 }))
-  assert.deepEqual(simples(r.doStream(s1).map(f => f.id)), [v1.id, a1.id])
+  assert.deepEqual(plain(r.daTela(screen1)), plain({ video: v1, audio: a1 }))
+  assert.deepEqual(plain(r.doStream(s1).map(f => f.id)), [v1.id, a1.id])
   assert.equal(r.associada(r.abrir('mic', { id: 'm' }, { id: 'ms' })), null)
 })
 
 test('list orders voice, screens and camera; catalog carries neither track nor owner', () => {
-  const { r } = registro()
+  const { r } = registry()
   r.definirDono('eu')
   const tela = r.novaTela()
   r.abrir('camera', { id: 'c' }, { id: 'cs' })
   r.abrir('tela-video', { id: 'v' }, { id: 'ts' }, { tela })
   r.abrir('mic', { id: 'm' }, { id: 'ms' })
   r.abrir('tela-audio', { id: 'a' }, { id: 'ts' }, { tela })
-  assert.deepEqual(simples(r.lista().map(f => f.tipo)), ['mic', 'tela-video', 'tela-audio', 'camera'])
-  assert.deepEqual(simples(r.catalogo()), [
+  assert.deepEqual(plain(r.lista().map(f => f.tipo)), ['mic', 'tela-video', 'tela-audio', 'camera'])
+  assert.deepEqual(plain(r.catalogo()), [
     { id: 'mic-3', tipo: 'mic', geracao: 1, stream: 'ms' },
     { id: `${tela}/video`, tipo: 'tela-video', geracao: 1, stream: 'ts', tela },
     { id: `${tela}/audio`, tipo: 'tela-audio', geracao: 1, stream: 'ts', tela },
@@ -73,7 +73,7 @@ test('list orders voice, screens and camera; catalog carries neither track nor o
 })
 
 test('registry rejects an unknown type, a source without track and a screen without id', () => {
-  const { r } = registro()
+  const { r } = registry()
   assert.throws(() => r.abrir('tela', { id: 't' }, {}), /tipo de fonte desconhecido: tela/)
   assert.throws(() => r.abrir('mic', null, {}), /fonte mic sem track/)
   assert.throws(() => r.abrir('tela-video', { id: 't' }, {}), /tela-video sem id de tela/)
@@ -108,7 +108,7 @@ class PC {
   close() { this.connectionState = 'closed' }
 }
 
-function pagina() {
+function openPage() {
   const elements = new Map()
   const $ = id => {
     if (!elements.has(id))
@@ -123,7 +123,7 @@ function pagina() {
     RTCPeerConnection: PC, MediaStream: Stream,
     navigator: { mediaDevices: { getDisplayMedia: async () => captura() } },
   }
-  rodarCliente(state)
+  runClient(state)
   for (const f of ['desenharTile', 'focar', 'atualizarBotoesTela', 'aplicarQualidade', 'atualizarParticipantes', 'classificar', 'classificarVideo'])
     state[f] = () => {}
   const run = code => runInNewContext(code, state)
@@ -135,7 +135,7 @@ function pagina() {
 }
 
 test('a shared screen becomes video and audio sources announced with existing fields', async () => {
-  const p = pagina()
+  const p = openPage()
   const v = faixa('video'), a = faixa('audio')
   p.capturar(() => new Stream([v, a]))
   await p.run('adicionarTela()')
@@ -156,7 +156,7 @@ test('a shared screen becomes video and audio sources announced with existing fi
 })
 
 test('recapture replaces tracks without changing source id and increments generation', async () => {
-  const p = pagina()
+  const p = openPage()
   const v = faixa('video'), a = faixa('audio')
   p.capturar(() => new Stream([v, a]))
   await p.run('adicionarTela()')
@@ -165,8 +165,8 @@ test('recapture replaces tracks without changing source id and increments genera
   p.capturar(() => new Stream([v2, a2]))
   await p.run('recapturar()')
   const depois = p.run('fontes.lista()')
-  assert.deepEqual(simples(depois.map(f => f.id)), simples(ids))
-  assert.deepEqual(simples(depois.map(f => f.geracao)), [2, 2])
+  assert.deepEqual(plain(depois.map(f => f.id)), plain(ids))
+  assert.deepEqual(plain(depois.map(f => f.geracao)), [2, 2])
   assert.deepEqual([...depois.map(f => f.track)], [v2, a2])
   assert.deepEqual(p.pc().senders.map(s => s.track), [v2, a2])
   assert.equal(v.parada, true)
@@ -175,18 +175,18 @@ test('recapture replaces tracks without changing source id and increments genera
 })
 
 test('stopping the screen removes both sources from transport and announcement', async () => {
-  const p = pagina()
+  const p = openPage()
   p.capturar(() => new Stream([faixa('video'), faixa('audio')]))
   await p.run('adicionarTela()')
   p.capturar(() => new Stream([faixa('video')]))
   await p.run('adicionarTela()')
   assert.equal(p.run('fontes.lista()').length, 3)
   p.run('pararTela(telas[0])')
-  const restante = p.run('fontes.lista()')
-  assert.deepEqual(simples(restante.map(f => f.tipo)), ['tela-video'])
-  assert.deepEqual(p.pc().senders.map(s => s.track?.id ?? null).filter(Boolean), [restante[0].track.id])
+  const remaining = p.run('fontes.lista()')
+  assert.deepEqual(plain(remaining.map(f => f.tipo)), ['tela-video'])
+  assert.deepEqual(p.pc().senders.map(s => s.track?.id ?? null).filter(Boolean), [remaining[0].track.id])
   const est = p.anuncios().at(-1)
-  assert.deepEqual(est.fontes.map(f => f.id), [restante[0].id])
+  assert.deepEqual(est.fontes.map(f => f.id), [remaining[0].id])
   assert.deepEqual(est.idsTelas, [p.run('telas[0].id')])
 })
 
@@ -199,7 +199,7 @@ function receptor() {
     addEventListener() {}, setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
     RTCPeerConnection: PC, MediaStream: Stream,
   }
-  rodarCliente(state)
+  runClient(state)
   for (const f of ['desenharTile', 'focar', 'atualizarParticipantes', 'aplicarQualidade']) state[f] = () => {}
   const run = code => runInNewContext(code, state)
   run("novaPessoa('bbbb0002', 'B')")
@@ -292,24 +292,24 @@ test('a new person starts without the previous connection’s video history', as
 // receiver.track, and the readmitted track can arrive before the announcement.
 for (const [fonte, anunciar] of [['tela', on => ({ compartilhando: on, idsTelas: on ? ['S'] : [] })],
                                  ['câmera', on => ({ idCam: on ? 'S' : null })]]) {
-  const exibida = (r, t) => fonte === 'tela' ? r.pessoa().telas.get('S')?.getVideoTracks()[0] === t
+  const shown = (r, t) => fonte === 'tela' ? r.pessoa().telas.get('S')?.getVideoTracks()[0] === t
                                              : r.pessoa().cam.getVideoTracks()[0] === t
-  const semTile = r => fonte === 'tela' ? r.pessoa().telas.size === 0 : r.pessoa().cam.getVideoTracks().length === 0
+  const noTile = r => fonte === 'tela' ? r.pessoa().telas.size === 0 : r.pessoa().cam.getVideoTracks().length === 0
 
   test(`${fonte} readmitted with the same id: track before announcement reappears without stop()`, async () => {
     const r = receptor()
     await r.anuncio(anunciar(true))
     const t = r.video('S')
-    assert.ok(exibida(r, t))
+    assert.ok(shown(r, t))
     await r.anuncio(anunciar(false))
-    assert.ok(semTile(r))
+    assert.ok(noTile(r))
     assert.equal(r.pessoa().videos.has('S'), false)
     // Readmission: the same track arrives again before the announcement.
     r.video('S', t)
-    assert.ok(semTile(r))
+    assert.ok(noTile(r))
     assert.equal(r.pessoa().videos.has('S'), false)
     await r.anuncio(anunciar(true))
-    assert.ok(exibida(r, t))
+    assert.ok(shown(r, t))
     assert.equal(t.paradas, 0)
     assert.equal(t.readyState, 'live')
   })
@@ -319,14 +319,14 @@ for (const [fonte, anunciar] of [['tela', on => ({ compartilhando: on, idsTelas:
     await r.anuncio(anunciar(true))
     const t = r.video('S')
     await r.anuncio(anunciar(false))
-    assert.ok(semTile(r))
+    assert.ok(noTile(r))
     // Without a new track event, the announcement alone promotes the saved track.
     await r.anuncio(anunciar(true))
-    assert.ok(exibida(r, t))
+    assert.ok(shown(r, t))
     await r.anuncio(anunciar(false))
     await r.anuncio(anunciar(true))
     r.video('S', t)
-    assert.ok(exibida(r, t))
+    assert.ok(shown(r, t))
     assert.equal(t.paradas, 0)
   })
 }
@@ -355,22 +355,22 @@ test('a saved track disappears when ended and when the same track returns with a
 // One association per track: a reused transceiver can deliver the same track
 // with another stream before the announcement removes the previous one.
 test('a track arriving with another stream before removal does not leave the old stream as an alias', async () => {
-  for (const [antigo, ehCam] of [['S1', false], ['C1', true]]) {
+  for (const [old, isCam] of [['S1', false], ['C1', true]]) {
     const r = receptor()
     const outra = { compartilhando: true, idsTelas: ['S3'] }
-    await r.anuncio(ehCam ? { ...outra, idCam: antigo } : { compartilhando: true, idsTelas: [antigo, 'S3'] })
-    const t = r.video(antigo), u = r.video('S3')
+    await r.anuncio(isCam ? { ...outra, idCam: old } : { compartilhando: true, idsTelas: [old, 'S3'] })
+    const t = r.video(old), u = r.video('S3')
     r.video('S2', t)                                     // before announcement removes the old one
-    assert.deepEqual([...r.pessoa().videos.keys()].sort(), ['S2', 'S3'], antigo)
+    assert.deepEqual([...r.pessoa().videos.keys()].sort(), ['S2', 'S3'], old)
     await r.anuncio({ compartilhando: true, idsTelas: ['S2', 'S3'] })
-    assert.equal(r.pessoa().videosRetirados.has(antigo), false, antigo)
+    assert.equal(r.pessoa().videosRetirados.has(old), false, old)
     // Readmitting the old stream does not resurrect the same track in two places.
-    await r.anuncio(ehCam ? { compartilhando: true, idsTelas: ['S2', 'S3'], idCam: antigo }
-                          : { compartilhando: true, idsTelas: [antigo, 'S2', 'S3'] })
-    assert.equal(r.pessoa().telas.has(antigo), false, antigo)
-    assert.equal(r.pessoa().cam.getVideoTracks().length, 0, antigo)
-    assert.equal(r.pessoa().telas.get('S2').getVideoTracks()[0], t, antigo)
-    assert.equal(r.pessoa().telas.get('S3').getVideoTracks()[0], u, antigo)  // a independente fica
+    await r.anuncio(isCam ? { compartilhando: true, idsTelas: ['S2', 'S3'], idCam: old }
+                          : { compartilhando: true, idsTelas: [old, 'S2', 'S3'] })
+    assert.equal(r.pessoa().telas.has(old), false, old)
+    assert.equal(r.pessoa().cam.getVideoTracks().length, 0, old)
+    assert.equal(r.pessoa().telas.get('S2').getVideoTracks()[0], t, old)
+    assert.equal(r.pessoa().telas.get('S3').getVideoTracks()[0], u, old)  // a independente fica
   }
 })
 

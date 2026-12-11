@@ -1,29 +1,29 @@
 import { test } from 'node:test'
-import { carregarWorker } from './worker.js'
+import { loadWorker } from './worker.js'
 import assert from 'node:assert/strict'
 
-const { default: worker } = await carregarWorker()
+const { default: worker } = await loadWorker()
 
 const env = { CF_ACCOUNT_ID: 'conta-1', CF_ANALYTICS_TOKEN: 'segredo-analytics',
   BETTERSTACK_TOKEN: 'segredo-bs', BETTERSTACK_HOST: 'logs.example' }
-const grupo = (hora, egressBytes, ingressBytes) =>
+const group = (hora, egressBytes, ingressBytes) =>
   ({ dimensions: { datetimeHour: hora }, sum: { egressBytes, ingressBytes } })
 
 // Run cron with mocked fetch and return calls and log lines.
-async function cron(agora, respostaGraphql, envTeste = env,
-  respostaSfu = () => Response.json({ data: { viewer: { accounts: [{ callsUsageAdaptiveGroups: [] }] } } })) {
+async function cron(agora, graphqlResponse, testEnv = env,
+  sfuResponse = () => Response.json({ data: { viewer: { accounts: [{ callsUsageAdaptiveGroups: [] }] } } })) {
   const chamadas = []
   const originalFetch = globalThis.fetch, originalLog = console.log
   globalThis.fetch = async (url, init) => {
     chamadas.push({ url, init })
     if (url === 'https://api.cloudflare.com/client/v4/graphql')
-      return JSON.parse(init.body).query.includes('callsUsageAdaptiveGroups') ? respostaSfu() : respostaGraphql()
+      return JSON.parse(init.body).query.includes('callsUsageAdaptiveGroups') ? sfuResponse() : graphqlResponse()
     return new Response(null, { status: 202 })
   }
   console.log = () => {}
   try {
     const pendentes = []
-    await worker.scheduled({ scheduledTime: Date.parse(agora), cron: '10 * * * *' }, envTeste,
+    await worker.scheduled({ scheduledTime: Date.parse(agora), cron: '10 * * * *' }, testEnv,
       { waitUntil: p => pendentes.push(p) })
     await Promise.all(pendentes)
   } finally {
@@ -38,9 +38,9 @@ async function cron(agora, respostaGraphql, envTeste = env,
 test('cron queries the month hourly and sends period and cumulative usage to Better Stack', async () => {
   const { graphql, logs, chamadas } = await cron('2026-10-02T15:10:00Z', () => Response.json({ data: { viewer: {
     accounts: [{ callsTurnUsageAdaptiveGroups: [
-      grupo('2026-10-01T08:00:00Z', 300e9, 1e9),
-      grupo('2026-10-02T14:00:00Z', 2e9, 5e8),
-      grupo('2026-10-02T15:00:00Z', 1e9, 0),
+      group('2026-10-01T08:00:00Z', 300e9, 1e9),
+      group('2026-10-02T14:00:00Z', 2e9, 5e8),
+      group('2026-10-02T15:00:00Z', 1e9, 0),
     ] }],
   } } }))
 
@@ -67,8 +67,8 @@ test('cron queries the month hourly and sends period and cumulative usage to Bet
 test('at month rollover the period is the previous month’s last hour, outside the cumulative total', async () => {
   const { graphql, logs } = await cron('2026-11-01T00:10:00Z', () => Response.json({ data: { viewer: {
     accounts: [{ callsTurnUsageAdaptiveGroups: [
-      grupo('2026-10-31T23:00:00Z', 4e9, 1e9),
-      grupo('2026-11-01T00:00:00Z', 1e9, 0),
+      group('2026-10-31T23:00:00Z', 4e9, 1e9),
+      group('2026-11-01T00:00:00Z', 1e9, 0),
     ] }],
   } } }))
   assert.deepEqual(JSON.parse(graphql[0].init.body).variables,

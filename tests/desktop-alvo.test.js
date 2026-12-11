@@ -3,49 +3,49 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 
 const { raizesDe } = createRequire(import.meta.url)('../desktop/alvo.js')
-const NOMES = ['Discord.exe', 'DiscordPTB.exe', 'DiscordCanary.exe']
+const NAMES = ['Discord.exe', 'DiscordPTB.exe', 'DiscordCanary.exe']
 const p = (pid, ppid, nome = 'Discord.exe') => ({ pid, ppid, nome })
-const semData = () => null
+const withoutDate = () => null
 
 // Tree measured in the VM: Update.exe (already exited) → Discord.exe → 5 children.
 const discord = [p(5016, 7092), p(10600, 5016), p(564, 5016), p(4372, 5016), p(7640, 5016), p(1452, 5016)]
 
 test('the root is Discord.exe whose parent is not Discord, and counts the whole tree', () => {
-  assert.deepEqual(raizesDe([...discord, p(1, 0, 'explorer.exe')], NOMES, semData),
+  assert.deepEqual(raizesDe([...discord, p(1, 0, 'explorer.exe')], NAMES, withoutDate),
     [{ pid: 5016, nome: 'Discord.exe', descendentes: 5 }])
 })
 
 test('names are case-insensitive and include PTB/Canary', () => {
-  const r = raizesDe([p(10, 1, 'discordptb.EXE'), p(11, 10, 'DiscordPTB.exe')], NOMES, semData)
+  const r = raizesDe([p(10, 1, 'discordptb.EXE'), p(11, 10, 'DiscordPTB.exe')], NAMES, withoutDate)
   assert.deepEqual(r.map(x => [x.pid, x.descendentes]), [[10, 1]])
 })
 
 test('with two roots, the one with more descendants comes first', () => {
-  const r = raizesDe([p(900, 1), ...discord], NOMES, semData)
+  const r = raizesDe([p(900, 1), ...discord], NAMES, withoutDate)
   assert.deepEqual(r.map(x => x.pid), [5016, 900])
 })
 
 test('a parent with reused PID created after the child does not count as parent', () => {
-  const nasc = { 20: 2000, 30: 1000, 31: 1500 }
+  const births = { 20: 2000, 30: 1000, 31: 1500 }
   const procs = [p(20, 1), p(30, 20), p(31, 30)]
-  assert.deepEqual(raizesDe(procs, NOMES, pid => nasc[pid] ?? null).map(x => [x.pid, x.descendentes]),
+  assert.deepEqual(raizesDe(procs, NAMES, pid => births[pid] ?? null).map(x => [x.pid, x.descendentes]),
     [[30, 1], [20, 0]])
 })
 
 test('a ppid cycle from reused PIDs does not stall counting', () => {
-  const nasc = { 40: 1000, 41: 500 }
+  const births = { 40: 1000, 41: 500 }
   const procs = [p(40, 41), p(41, 40), p(42, 40)]
   // 41 was created before 40: it is the real parent, and 41 → 40 → 41 stops.
-  assert.deepEqual(raizesDe(procs, NOMES, pid => nasc[pid] ?? null).map(x => [x.pid, x.descendentes]), [[41, 2]])
+  assert.deepEqual(raizesDe(procs, NAMES, pid => births[pid] ?? null).map(x => [x.pid, x.descendentes]), [[41, 2]])
 })
 
 test('without Discord, the list is empty', () => {
-  assert.deepEqual(raizesDe([p(1, 0, 'explorer.exe')], NOMES, semData), [])
+  assert.deepEqual(raizesDe([p(1, 0, 'explorer.exe')], NAMES, withoutDate), [])
 })
 
 const { planejarInclusoes } = createRequire(import.meta.url)('../desktop/alvo.js')
 const sessao = pid => ({ pid, ativa: true })
-const arvore = [
+const tree = [
   p(1, 0, 'System'), p(100, 1, 'explorer.exe'),
   p(200, 100, 'Disgalm.exe'), p(201, 200, 'Disgalm.exe'),        // app and its audio service
   ...discord,                                                     // Discord 5016 and children
@@ -55,14 +55,14 @@ const arvore = [
 
 test('includes playing processes except the Disgalm and Discord trees', () => {
   const sessoes = [sessao(201), sessao(1452), sessao(301), sessao(400), sessao(0)]
-  assert.deepEqual(planejarInclusoes(arvore, sessoes, { pidApp: 200, nomes: NOMES }), [301, 400])
+  assert.deepEqual(planejarInclusoes(tree, sessoes, { pidApp: 200, nomes: NAMES }), [301, 400])
 })
 
 test('when parent and child play, capturing the parent suffices', () => {
   const sessoes = [sessao(300), sessao(301)]
-  assert.deepEqual(planejarInclusoes(arvore, sessoes, { pidApp: 200, nomes: NOMES }), [300])
+  assert.deepEqual(planejarInclusoes(tree, sessoes, { pidApp: 200, nomes: NAMES }), [300])
 })
 
 test('a session PID that has exited is excluded', () => {
-  assert.deepEqual(planejarInclusoes(arvore, [sessao(999)], { pidApp: 200, nomes: NOMES }), [])
+  assert.deepEqual(planejarInclusoes(tree, [sessao(999)], { pidApp: 200, nomes: NAMES }), [])
 })

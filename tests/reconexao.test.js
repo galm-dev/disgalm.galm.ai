@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { rodarCliente } from './cliente.js'
+import { runClient } from './cliente.js'
 
 
 class PC {
@@ -46,7 +46,7 @@ function fixture() {
     sessionStorage: { getItem: k => sessao.get(k) ?? null, setItem: (k, v) => sessao.set(k, v) },
     crypto: { randomUUID: () => `aba-${++uuid}` }, alert() {},
   }
-  rodarCliente(state)
+  runClient(state)
   for (const f of ['desenharTile', 'focar', 'classificar', 'classificarVideo', 'atualizarParticipantes', 'aplicarQualidade'])
     state[f] = () => {}
   const run = code => runInNewContext(code, state)
@@ -81,9 +81,9 @@ test('reconnection requests the same id and tab; resumption preserves connection
   f.chega({ t: 'welcome', id: 'aaaa0001', retomada: true, peers: [{ id: 'bbbb0002', name: 'B' }] })
 
   assert.equal(f.run("pares.get('bbbb0002')"), par)
-  const reenviada = f.sinais('bbbb0002').find(d => d.description)
-  assert.equal(reenviada.description.type, 'offer')
-  assert.equal(reenviada.de, par.conexao)
+  const resent = f.sinais('bbbb0002').find(d => d.description)
+  assert.equal(resent.description.type, 'offer')
+  assert.equal(resent.de, par.conexao)
   assert.ok(f.sinais('bbbb0002').some(d => d.estado))
   assert.equal(f.$('connection-alert').hidden, true)
 })
@@ -209,13 +209,13 @@ test('heartbeat pings; 45 s of silence discards the socket and reconnects immedi
 test('reconnect backs off up to 15 s and resets on join; a full room stops retries', () => {
   const f = fixture()
   f.entrar('aaaa0001')
-  const esperas = []
+  const waits = []
   for (let i = 0; i < 6; i++) {
     f.ws().onclose({ code: 1006, reason: '', wasClean: false })
-    esperas.push(f.timers.at(-1).ms)
+    waits.push(f.timers.at(-1).ms)
     f.timers.at(-1).f()
   }
-  assert.deepEqual(esperas, [1000, 2000, 4000, 8000, 15000, 15000])
+  assert.deepEqual(waits, [1000, 2000, 4000, 8000, 15000, 15000])
   f.abrir()
   f.chega({ t: 'welcome', id: 'aaaa0001', peers: [] })
   f.ws().onclose({ code: 1006, reason: '', wasClean: false })
@@ -285,8 +285,8 @@ test('telemetry identifies peers by id, never by name', () => {
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'Beltrana' }])
   f.chega({ t: 'peer-join', id: 'cccc0003', name: 'Ciclana' })
   const eventos = JSON.parse(f.run('JSON.stringify(filaTelemetria)'))
-  const criados = eventos.filter(e => e.evento === 'par_criado').map(e => e.par)
-  assert.deepEqual(criados, ['bbbb0002', 'cccc0003'])
+  const created = eventos.filter(e => e.evento === 'par_criado').map(e => e.par)
+  assert.deepEqual(created, ['bbbb0002', 'cccc0003'])
   assert.equal(eventos.at(-1).eu, 'aaaa0001')
   const texto = JSON.stringify(eventos)
   for (const nome of ['Fulana', 'Beltrana', 'Ciclana']) assert.ok(!texto.includes(nome), nome)
@@ -361,39 +361,39 @@ test('welcome selects transport: SFU only when the server says so, and client an
 test('TURN credential renews one minute before expiry; relay denial warns once without retrying', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
-  const respostas = [], pedidos = []
+  const responses = [], pedidos = []
   f.state.fetch = async (url, init) => {
     pedidos.push({ url, auth: init.headers.authorization })
-    const r = respostas.shift()
+    const r = responses.shift()
     if (r instanceof Error) throw r
     return { ok: true, json: async () => r.lista, headers: { get: n => r.cabecalhos[n] ?? null } }
   }
-  const atualizadas = []
-  f.run('transporte').atualizarIce = async lista => { atualizadas.push(lista); return 1 }
+  const updatedOnes = []
+  f.run('transporte').atualizarIce = async lista => { updatedOnes.push(lista); return 1 }
   const turn = [{ urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username: 'u', credential: 'c' }]
-  const ultimoTimer = () => f.timers.at(-1)
+  const lastTimer = () => f.timers.at(-1)
 
   f.run('agendarIce(300)')
-  assert.equal(ultimoTimer().ms, 240_000)
-  respostas.push({ lista: turn, cabecalhos: { 'x-disgalm-ice-validade': '300' } })
-  await ultimoTimer().f()
+  assert.equal(lastTimer().ms, 240_000)
+  responses.push({ lista: turn, cabecalhos: { 'x-disgalm-ice-validade': '300' } })
+  await lastTimer().f()
   assert.deepEqual(pedidos.at(-1), { url: '/ice?sala=galm', auth: 'Bearer teste' })
   assert.equal(f.run('ice'), turn)
-  assert.deepEqual(atualizadas, [turn])
-  assert.equal(ultimoTimer().ms, 240_000)
+  assert.deepEqual(updatedOnes, [turn])
+  assert.equal(lastTimer().ms, 240_000)
 
   // Network down: retry in 20 s without warning.
-  respostas.push(new Error('offline'))
-  await ultimoTimer().f()
-  assert.equal(ultimoTimer().ms, 20_000)
+  responses.push(new Error('offline'))
+  await lastTimer().f()
+  assert.equal(lastTimer().ms, 20_000)
   assert.equal(f.$('ui-notice').textContent, '')
 
   // Budget denied: STUN only, one warning, next query in 9 min.
   const stun = [{ urls: 'stun:stun.cloudflare.com:3478' }]
   for (let i = 0; i < 2; i++) {
-    respostas.push({ lista: stun, cabecalhos: { 'x-disgalm-ice-validade': '600', 'x-disgalm-relay': 'negado;limite' } })
-    await ultimoTimer().f()
-    assert.equal(ultimoTimer().ms, 540_000)
+    responses.push({ lista: stun, cabecalhos: { 'x-disgalm-ice-validade': '600', 'x-disgalm-relay': 'negado;limite' } })
+    await lastTimer().f()
+    assert.equal(lastTimer().ms, 540_000)
   }
   assert.match(f.$('ui-notice').textContent, /^Relay indisponível: cota gratuita reservada/)
   const fila = JSON.parse(f.run('JSON.stringify(filaTelemetria)'))
@@ -406,7 +406,7 @@ test('TURN credential renews one minute before expiry; relay denial warns once w
   // Left the room: pending renewal does not run.
   f.run('sala = null')
   const antes = pedidos.length
-  await ultimoTimer().f()
+  await lastTimer().f()
   assert.equal(pedidos.length, antes)
 })
 

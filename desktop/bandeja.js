@@ -18,22 +18,22 @@ function desenho({ mic, tela, px = 64, margem = 0, simbolo, diametro = 46, brilh
   c.width = c.height = px
   const g = c.getContext('2d')
   const s = (px - 2 * margem) / 64
-  const espaco = ctx => { ctx.setTransform(s, 0, 0, s, margem, margem) }
-  espaco(g)
+  const space = ctx => { ctx.setTransform(s, 0, 0, s, margem, margem) }
+  space(g)
   g.fillStyle = '#07080b'
   g.beginPath(); g.roundRect(4, 4, 56, 56, 14); g.fill()
   if (brilho) {
-    const luz = g.createRadialGradient(20, 10, 0, 20, 10, 44)
-    luz.addColorStop(0, 'rgba(180, 190, 203, 0.12)')
-    luz.addColorStop(1, 'rgba(180, 190, 203, 0)')
-    g.fillStyle = luz
+    const light = g.createRadialGradient(20, 10, 0, 20, 10, 44)
+    light.addColorStop(0, 'rgba(180, 190, 203, 0.12)')
+    light.addColorStop(1, 'rgba(180, 190, 203, 0)')
+    g.fillStyle = light
     g.beginPath(); g.roundRect(4, 4, 56, 56, 14); g.fill()
   }
   // The cutout (destination-out) affects only the symbol canvas, not the square.
   const m = document.createElement('canvas')
   m.width = m.height = px
   const h = m.getContext('2d')
-  espaco(h)
+  space(h)
   const k = diametro / (2 * simbolo.raio)
   h.transform(k, 0, 0, k, 32 - 50 * k, 32 - 50 * k)
   h.fillStyle = '#edeef2'
@@ -44,22 +44,22 @@ function desenho({ mic, tela, px = 64, margem = 0, simbolo, diametro = 46, brilh
   for (const d of simbolo.estrelas) h.fill(new Path2D(d))
   g.setTransform(1, 0, 0, 1, 0, 0)
   g.drawImage(m, 0, 0)
-  espaco(g)
-  const selo = (x, y, cor, forma) => {
+  space(g)
+  const badge = (x, y, color, shape) => {
     g.fillStyle = '#07080b'
-    g.beginPath(); forma === 'circulo' ? g.arc(x, y, 15, 0, 7) : g.roundRect(x - 15, y - 12, 30, 24, 6); g.fill()
-    g.fillStyle = cor
-    g.beginPath(); forma === 'circulo' ? g.arc(x, y, 11, 0, 7) : g.roundRect(x - 11, y - 8, 22, 16, 4); g.fill()
+    g.beginPath(); shape === 'circulo' ? g.arc(x, y, 15, 0, 7) : g.roundRect(x - 15, y - 12, 30, 24, 6); g.fill()
+    g.fillStyle = color
+    g.beginPath(); shape === 'circulo' ? g.arc(x, y, 11, 0, 7) : g.roundRect(x - 11, y - 8, 22, 16, 4); g.fill()
   }
-  if (mic) selo(49, 15, '#f04444', 'circulo')
-  if (tela) selo(48, 50, '#3ddc84', 'retangulo')
+  if (mic) badge(49, 15, '#f04444', 'circulo')
+  if (tela) badge(48, 50, '#3ddc84', 'retangulo')
   return c.toDataURL('image/png')
 }
 
-async function desenharIcones() {
+async function drawIcons() {
   const w = new BrowserWindow({ show: false, width: 64, height: 64, webPreferences: { offscreen: true } })
   await w.loadURL('data:text/html,<meta charset="utf-8"><body></body>')
-  const icones = {}
+  const icons = {}
   for (const mic of [false, true]) for (const tela of [false, true]) {
     const url = await w.webContents.executeJavaScript(`(${desenho})(${JSON.stringify({ mic, tela, simbolo: simplificado })})`)
     const grande = nativeImage.createFromDataURL(url)
@@ -69,19 +69,19 @@ async function desenharIcones() {
     img.addRepresentation({ scaleFactor: 1, width: base, height: base, dataURL: grande.resize({ width: base }).toDataURL() })
     img.addRepresentation({ scaleFactor: 2, width: base * 2, height: base * 2,
       dataURL: grande.resize({ width: base * 2 }).toDataURL() })
-    icones[`${+mic}${+tela}`] = img
+    icons[`${+mic}${+tela}`] = img
   }
   w.destroy()
-  return icones
+  return icons
 }
 
 // Last source chosen in the picker, for the tray menu.
-const arquivo = () => path.join(app.getPath('userData'), 'ultima-tela.json')
+const file = () => path.join(app.getPath('userData'), 'ultima-tela.json')
 function lerUltima() {
-  try { return JSON.parse(fs.readFileSync(arquivo(), 'utf8')) } catch { return null }
+  try { return JSON.parse(fs.readFileSync(file(), 'utf8')) } catch { return null }
 }
 function gravarUltima(fonte) {
-  try { fs.writeFileSync(arquivo(), JSON.stringify({ id: fonte.id, nome: fonte.nome, tipo: fonte.tipo })) } catch {}
+  try { fs.writeFileSync(file(), JSON.stringify({ id: fonte.id, nome: fonte.nome, tipo: fonte.tipo })) } catch {}
 }
 
 // Screens keep their id between sessions; windows get a new id each time, so
@@ -93,11 +93,11 @@ function acharUltima(fontes, ultima) {
 }
 
 async function criarBandeja({ janela, comando, sair, atualizacao }) {
-  const icones = await desenharIcones()
-  const tray = new Tray(icones['00'])
+  const icons = await drawIcons()
+  const tray = new Tray(icons['00'])
   let estado = { sala: null, mic: false, telas: 0 }
 
-  const rotuloUltima = () => {
+  const lastLabel = () => {
     const u = lerUltima()
     if (process.platform === 'linux') return 'Compartilhar tela…'
     if (!u) return 'Compartilhar tela…'
@@ -105,18 +105,18 @@ async function criarBandeja({ janela, comando, sair, atualizacao }) {
   }
 
   function atualizar() {
-    tray.setImage(icones[`${+estado.mic}${+(estado.telas > 0)}`])
-    const partes = ['Disgalm']
-    if (estado.sala) partes.push(`sala ${estado.sala}`)
-    if (estado.mic) partes.push('microfone aberto')
-    if (estado.telas) partes.push(estado.telas > 1 ? `${estado.telas} telas compartilhadas` : 'tela compartilhada')
-    tray.setToolTip(partes.join(' · '))
+    tray.setImage(icons[`${+estado.mic}${+(estado.telas > 0)}`])
+    const pieces = ['Disgalm']
+    if (estado.sala) pieces.push(`sala ${estado.sala}`)
+    if (estado.mic) pieces.push('microfone aberto')
+    if (estado.telas) pieces.push(estado.telas > 1 ? `${estado.telas} telas compartilhadas` : 'tela compartilhada')
+    tray.setToolTip(pieces.join(' · '))
     const naSala = !!estado.sala
     tray.setContextMenu(Menu.buildFromTemplate([
-      ...itensDeAtualizacao(),
+      ...updateItems(),
       { label: estado.sala ? `Na sala ${estado.sala}` : 'Fora da sala', enabled: false },
       { type: 'separator' },
-      { label: rotuloUltima(), enabled: naSala, click: () => comando('tela') },
+      { label: lastLabel(), enabled: naSala, click: () => comando('tela') },
       { label: 'Parar de compartilhar', enabled: naSala && estado.telas > 0, click: () => comando('parar') },
       { label: estado.mic ? 'Silenciar microfone' : 'Ativar microfone', enabled: naSala, click: () => comando('mic') },
       { type: 'separator' },
@@ -126,27 +126,27 @@ async function criarBandeja({ janela, comando, sair, atualizacao }) {
   }
 
   // Version, channel and update. Without support (dev, Linux outside AppImage), only version.
-  function itensDeAtualizacao() {
+  function updateItems() {
     const a = atualizacao?.estado
     const versao = { label: `Disgalm ${app.getVersion()}`, enabled: false }
     if (!a?.suportado) return [versao, { type: 'separator' }]
-    const itens = [versao]
+    const items = [versao]
     if (a.situacao === 'pronta') {
-      const emChamada = estado.sala && (estado.mic || estado.telas)
-      itens.push({ label: `Reiniciar e atualizar para ${a.nova}${emChamada ? ' (sai da chamada)' : ''}`,
+      const inCall = estado.sala && (estado.mic || estado.telas)
+      items.push({ label: `Reiniciar e atualizar para ${a.nova}${inCall ? ' (sai da chamada)' : ''}`,
         click: () => atualizacao.instalar() })
-    } else if (a.situacao === 'baixando') itens.push({ label: `Baixando ${a.nova}… ${a.progresso}%`, enabled: false })
-    itens.push({
+    } else if (a.situacao === 'baixando') items.push({ label: `Baixando ${a.nova}… ${a.progresso}%`, enabled: false })
+    items.push({
       label: 'Canal de atualização',
       submenu: [['stable', 'Stable'], ['nightly', 'Nightly']].map(([id, nome]) => ({
         label: nome, type: 'radio', checked: a.canal === id, click: () => atualizacao.trocarCanal(id),
       })),
     })
-    itens.push({ label: a.situacao === 'procurando' ? 'Procurando atualizações…' : 'Procurar atualizações',
+    items.push({ label: a.situacao === 'procurando' ? 'Procurando atualizações…' : 'Procurar atualizações',
       enabled: a.situacao !== 'procurando' && a.situacao !== 'baixando', click: () => atualizacao.procurar() })
-    if (a.situacao === 'erro') itens.push({ label: `Erro na atualização: ${a.erro}`.slice(0, 80), enabled: false })
-    itens.push({ type: 'separator' })
-    return itens
+    if (a.situacao === 'erro') items.push({ label: `Erro na atualização: ${a.erro}`.slice(0, 80), enabled: false })
+    items.push({ type: 'separator' })
+    return items
   }
 
   function mostrar() {

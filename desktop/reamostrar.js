@@ -14,12 +14,12 @@ class Reamostrador {
     const passo = origem / this.destino
     const quadros = pcm.length / 2
     const saida = []
-    const amostra = (i, c) => (i < 0 ? this.ultimo[c] : pcm[i * 2 + c])
+    const sample = (i, c) => (i < 0 ? this.ultimo[c] : pcm[i * 2 + c])
     let t = this.fase
     while (t < quadros - 1) {
       const i = Math.floor(t), f = t - i
-      saida.push(amostra(i, 0) + (amostra(i + 1, 0) - amostra(i, 0)) * f)
-      saida.push(amostra(i, 1) + (amostra(i + 1, 1) - amostra(i, 1)) * f)
+      saida.push(sample(i, 0) + (sample(i + 1, 0) - sample(i, 0)) * f)
+      saida.push(sample(i, 1) + (sample(i + 1, 1) - sample(i, 1)) * f)
       t += passo
     }
     // The next packet continues here; the last frame becomes index -1.

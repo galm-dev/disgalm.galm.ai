@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-export async function carregarWorker() {
+export async function loadWorker() {
   const pasta = mkdtempSync(join(tmpdir(), 'disgalm-worker-'))
   const src = new URL('../worker/src/', import.meta.url)
   for (const nome of readdirSync(src).filter(n => n.endsWith('.js'))) {
@@ -18,7 +18,7 @@ export async function carregarWorker() {
 }
 
 // Storage that clones on write and read, like the runtime.
-export function criarStorage() {
+export function createStorage() {
   const saved = new Map()
   return { saved, alarmAt: null,
     async get(k) { return structuredClone(saved.get(k)) }, async put(k, v) { saved.set(k, structuredClone(v)) },
@@ -27,20 +27,20 @@ export function criarStorage() {
 }
 
 // Freshly collected current-month usage snapshot.
-export const retrato = (campos = {}) => {
+export const makeSnapshot = (fields = {}) => {
   const agora = Date.now()
   const hora = new Date(agora); hora.setUTCMinutes(0, 0, 0)
   return { mes: new Date(agora).toISOString().slice(0, 7), coletado_em: agora, medido_ate: +hora - 3600_000,
-    completo: true, turn_bytes: 0, turn_bytes_sfu: 0, sfu_bytes: 0, sfu_fonte: 'graphql', ...campos }
+    completo: true, turn_bytes: 0, turn_bytes_sfu: 0, sfu_bytes: 0, sfu_fonte: 'graphql', ...fields }
 }
 
 // ORCAMENTO binding with the real object and in-memory storage. RPC becomes a
 // direct method call. Default to measured mode (with analytics secrets) without
 // on-demand collection, which would use the network; semMedicao: true removes
 // secrets, coletar: true permits collection (with test-mocked fetch).
-export function criarOrcamento(Orcamento, { snapshot = retrato(), env, semMedicao = false, coletar = false } = {}) {
+export function createBudget(Orcamento, { snapshot = makeSnapshot(), env, semMedicao = false, coletar = false } = {}) {
   env ??= semMedicao ? {} : { CF_ACCOUNT_ID: 'conta-teste', CF_ANALYTICS_TOKEN: 'token-teste' }
-  const storage = criarStorage()
+  const storage = createStorage()
   if (snapshot) storage.saved.set('snapshot', structuredClone(snapshot))
   if (!coletar) storage.saved.set('coleta_tentativa', Date.now())
   const tarefas = []

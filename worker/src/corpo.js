@@ -2,11 +2,11 @@
 // read everything before checking size; here a declared content-length above
 // the limit is rejected without reading, and reading stops at the first chunk
 // over the limit. null means too large.
-export async function lerCorpo(req, max) {
+export async function readBody(req, max) {
   if (Number(req.headers.get('content-length')) > max) return null
   if (!req.body) return ''
   const reader = req.body.getReader()
-  const partes = []
+  const pieces = []
   let total = 0
   for (;;) {
     const { done, value } = await reader.read()
@@ -16,10 +16,10 @@ export async function lerCorpo(req, max) {
       reader.cancel().catch(() => {})
       return null
     }
-    partes.push(value)
+    pieces.push(value)
   }
   const bytes = new Uint8Array(total)
   let pos = 0
-  for (const p of partes) { bytes.set(p, pos); pos += p.byteLength }
+  for (const p of pieces) { bytes.set(p, pos); pos += p.byteLength }
   return new TextDecoder().decode(bytes)
 }

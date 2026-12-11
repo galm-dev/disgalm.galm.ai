@@ -4,7 +4,7 @@
 // Loaded only in the app by preload; Shadow DOM isolates page styles.
 const d = window.disgalmDesktop
 
-const ESTILO = `
+const STYLE = `
 :host { all: initial }
 .fundo { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center;
   background: rgba(0, 0, 0, .62); backdrop-filter: blur(3px); font-family: var(--body, system-ui, sans-serif);
@@ -55,9 +55,9 @@ function fechar(id) {
   d.tela.escolher(pedido, id)
 }
 
-function desenhar() {
+function draw() {
   const { raiz, fontes, aba, escolhida } = aberto
-  const daAba = fontes.filter(f => f.tipo === aba)
+  const fromTab = fontes.filter(f => f.tipo === aba)
   for (const b of raiz.querySelectorAll('.aba')) {
     const n = fontes.filter(f => f.tipo === b.dataset.aba).length
     b.setAttribute('aria-selected', String(b.dataset.aba === aba))
@@ -67,7 +67,7 @@ function desenhar() {
   // Reuse existing cards: replacing only the image avoids flicker and preserves
   // keyboard focus when thumbnails refresh.
   const vistos = new Set()
-  for (const f of daAba) {
+  for (const f of fromTab) {
     vistos.add(f.id)
     let c = grade.querySelector(`[data-id="${CSS.escape(f.id)}"]`)
     if (!c) {
@@ -76,7 +76,7 @@ function desenhar() {
       c.dataset.id = f.id
       c.setAttribute('role', 'radio')
       c.innerHTML = '<div class="quadro"></div><div class="rotulo"><span></span></div>'
-      c.onclick = () => { aberto.escolhida = f.id; desenhar() }
+      c.onclick = () => { aberto.escolhida = f.id; draw() }
       c.ondblclick = () => fechar(f.id)
       grade.append(c)
     }
@@ -86,19 +86,19 @@ function desenhar() {
     if (f.icone && !icone) { icone = document.createElement('img'); rotulo.prepend(icone) }
     if (icone) icone.src = f.icone || ''
     rotulo.querySelector('span').textContent = f.tipo === 'tela' && /^(Entire screen|Screen \d+)$/i.test(f.nome)
-      ? `Tela ${daAba.indexOf(f) + 1}` : f.nome
+      ? `Tela ${fromTab.indexOf(f) + 1}` : f.nome
     c.title = f.nome
     c.setAttribute('aria-checked', String(f.id === escolhida))
   }
   for (const c of grade.querySelectorAll('.fonte')) if (!vistos.has(c.dataset.id)) c.remove()
   let vazio = grade.querySelector('.vazio')
-  if (!daAba.length && !vazio) {
+  if (!fromTab.length && !vazio) {
     vazio = document.createElement('div')
     vazio.className = 'vazio'
     grade.append(vazio)
   }
   if (vazio) {
-    if (daAba.length) vazio.remove()
+    if (fromTab.length) vazio.remove()
     else vazio.textContent = aba === 'tela' ? 'Nenhuma tela encontrada.' : 'Nenhuma janela aberta para compartilhar.'
   }
   raiz.querySelector('.forte').disabled = !fontes.some(f => f.id === escolhida)
@@ -108,7 +108,7 @@ function abrir({ pedido, fontes }) {
   if (aberto) fechar(null)
   const hospedeiro = document.createElement('div')
   const raiz = hospedeiro.attachShadow({ mode: 'closed' })
-  raiz.innerHTML = `<style>${ESTILO}</style>
+  raiz.innerHTML = `<style>${STYLE}</style>
     <div class="fundo"><div class="caixa" role="dialog" aria-modal="true" aria-labelledby="t">
       <header><h2 id="t">Compartilhar tela</h2><p>Escolha uma tela inteira ou uma janela.</p>
         <div class="abas" role="tablist">
@@ -120,7 +120,7 @@ function abrir({ pedido, fontes }) {
     </div></div>`
   const telas = fontes.filter(f => f.tipo === 'tela')
   aberto = { pedido, hospedeiro, raiz, fontes, aba: 'tela', escolhida: telas.length === 1 ? telas[0].id : null }
-  for (const b of raiz.querySelectorAll('.aba')) b.onclick = () => { aberto.aba = b.dataset.aba; desenhar() }
+  for (const b of raiz.querySelectorAll('.aba')) b.onclick = () => { aberto.aba = b.dataset.aba; draw() }
   raiz.querySelector('.fraco').onclick = () => fechar(null)
   raiz.querySelector('.forte').onclick = () => fechar(aberto.escolhida)
   raiz.querySelector('.fundo').onclick = e => { if (e.target === e.currentTarget) fechar(null) }
@@ -130,7 +130,7 @@ function abrir({ pedido, fontes }) {
   }
   addEventListener('keydown', aberto.teclas, true)
   document.body.append(hospedeiro)
-  desenhar()
+  draw()
   raiz.querySelector('.fonte')?.focus()
 }
 
@@ -138,5 +138,5 @@ d?.tela?.aoEscolher(abrir)
 d?.tela?.aoAtualizar(({ pedido, fontes }) => {
   if (!aberto || aberto.pedido !== pedido) return
   aberto.fontes = fontes
-  desenhar()
+  draw()
 })

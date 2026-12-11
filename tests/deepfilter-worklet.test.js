@@ -54,17 +54,17 @@ test('an invalid module produces an error message rather than an exception', () 
 
 test('noise without speech becomes silence and WASM memory does not grow', () => {
   const { p } = processador()
-  let semente = 12345
+  let seed = 12345
   const ruido = () => {
-    semente = (Math.imul(semente, 1664525) + 1013904223) >>> 0
-    return (semente / 2 ** 32 * 2 - 1) * 0.05
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return (seed / 2 ** 32 * 2 - 1) * 0.05
   }
   const saida = rodar(p, ruido, 1500)
   assert.ok(saida.slice(0, 480).every(v => v === 0))
   assert.ok(saida.every(Number.isFinite))
-  const memoria = p.wasm.memory.buffer.byteLength
+  const memory = p.wasm.memory.buffer.byteLength
   rodar(p, ruido, 3000)
-  assert.equal(p.wasm.memory.buffer.byteLength, memoria)
+  assert.equal(p.wasm.memory.buffer.byteLength, memory)
   assert.ok(energia(saida.slice(-24000)) < 1e-8)
 })
 

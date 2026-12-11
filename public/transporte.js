@@ -49,17 +49,17 @@
     'trackRecebida', 'conexaoMudou', 'amostrar', 'relayUsado',
   ]
 
-  const faltando = (obj, nomes) => nomes.filter(n => typeof obj?.[n] !== 'function')
+  const missing = (obj, nomes) => nomes.filter(n => typeof obj?.[n] !== 'function')
 
   // An incomplete transport fails at creation, not during a call.
   function validar(t) {
-    const f = faltando(t, METODOS)
+    const f = missing(t, METODOS)
     if (f.length) throw new TypeError(`transporte ${t?.nome ?? '?'} sem ${f.join(', ')}`)
     return t
   }
 
   function conferirGanchos(app) {
-    const f = faltando(app, GANCHOS)
+    const f = missing(app, GANCHOS)
     if (typeof app?.fontes?.lista !== 'function') f.push('fontes')
     if (f.length) throw new TypeError(`sala sem os ganchos ${f.join(', ')}`)
     return app
@@ -70,7 +70,7 @@
   // the next candidate gathering, so relay connections must restart ICE with
   // the new credential before then.
   // https://developers.cloudflare.com/realtime/turn/faq/
-  const temTurn = servidores => (servidores || []).some(s => [s.urls].flat().some(u => /^turns?:/.test(u)))
+  const temTurn = servers => (servers || []).some(s => [s.urls].flat().some(u => /^turns?:/.test(u)))
   async function usaRelay(pc) {
     let st
     try { st = await pc.getStats() } catch { return false }
@@ -79,8 +79,8 @@
     if (!par) st.forEach(r => { if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) par = r })
     return st.get(par?.localCandidateId)?.candidateType === 'relay'
   }
-  function trocarIce(pc, servidores) {
-    pc.setConfiguration({ ...pc.getConfiguration(), iceServers: servidores })
+  function trocarIce(pc, servers) {
+    pc.setConfiguration({ ...pc.getConfiguration(), iceServers: servers })
   }
 
   // ---------- shared media (Opus profiles, video codecs, sender) ----------
@@ -95,20 +95,20 @@
     estereo: { stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000', useinbandfec: '1' },
   }
 
-  function mesclarFmtp(existente, perfil) {
-    const mapa = new Map()
-    if (existente) {
-      for (const parte of existente.split(';')) {
-        const p = parte.trim()
+  function mergeFmtp(existing, perfil) {
+    const map = new Map()
+    if (existing) {
+      for (const param of existing.split(';')) {
+        const p = param.trim()
         if (!p) continue
         const eq = p.indexOf('=')
-        if (eq > 0) mapa.set(p.slice(0, eq).trim().toLowerCase(), p.slice(eq + 1).trim())
-        else mapa.set(p.toLowerCase(), null)
+        if (eq > 0) map.set(p.slice(0, eq).trim().toLowerCase(), p.slice(eq + 1).trim())
+        else map.set(p.toLowerCase(), null)
       }
     }
-    if (perfil === OPUS_PERFIS.estereo) mapa.delete('usedtx')
-    for (const [k, v] of Object.entries(perfil)) mapa.set(k, v)
-    return [...mapa].map(([k, v]) => v === null ? k : `${k}=${v}`).join(';')
+    if (perfil === OPUS_PERFIS.estereo) map.delete('usedtx')
+    for (const [k, v] of Object.entries(perfil)) map.set(k, v)
+    return [...map].map(([k, v]) => v === null ? k : `${k}=${v}`).join(';')
   }
 
   // Adjust Opus per m=audio section. perfisPorMid maps mid → 'voz' | 'estereo'.
@@ -116,47 +116,47 @@
   // a=msid:<stream> <trackId> identifies mic or tela-audio through fontes.
   // Without a match, use 'estereo' to avoid degrading screen audio from older
   // clients or the SFU.
-  function ajustarOpus(sdp, perfisPorMid = null, fontes = null) {
+  function ajustarOpus(sdp, profilesByMid = null, fontes = null) {
     if (typeof sdp !== 'string' || !sdp) return sdp
-    const porTrackId = fontes?.lista ? new Map(fontes.lista().filter(f => f?.track?.id).map(f => [f.track.id, f.tipo])) : null
-    const lerPerfil = (mid, linhas) => {
-      if (perfisPorMid && mid !== null) {
-        const p = perfisPorMid instanceof Map ? perfisPorMid.get(mid) : perfisPorMid[mid]
+    const byTrackId = fontes?.lista ? new Map(fontes.lista().filter(f => f?.track?.id).map(f => [f.track.id, f.tipo])) : null
+    const readProfile = (mid, linhas) => {
+      if (profilesByMid && mid !== null) {
+        const p = profilesByMid instanceof Map ? profilesByMid.get(mid) : profilesByMid[mid]
         if (p === 'voz' || p === 'estereo') return p
       }
-      if (porTrackId?.size) {
+      if (byTrackId?.size) {
         for (const l of linhas) {
           const m = l.match(/^a=msid:\S+\s+(\S+)/)
           if (!m) continue
-          const tipo = porTrackId.get(m[1])
+          const tipo = byTrackId.get(m[1])
           if (tipo === 'mic') return 'voz'
           if (tipo === 'tela-audio') return 'estereo'
         }
       }
       return 'estereo'
     }
-    const secoes = sdp.split(/\r\n|\n/).reduce((acc, l) => {
+    const sections = sdp.split(/\r\n|\n/).reduce((acc, l) => {
       if (l.startsWith('m=') || !acc.length) acc.push([])
       acc.at(-1).push(l)
       return acc
     }, [])
-    for (const linhas of secoes) {
+    for (const linhas of sections) {
       const pts = linhas.flatMap(l => l.match(/^a=rtpmap:(\d+) opus\/48000\/2$/i)?.[1] ?? [])
       if (!pts.length) continue
       const mid = linhas.find(l => l.startsWith('a=mid:'))?.slice(6).trim() ?? null
-      const perfil = OPUS_PERFIS[lerPerfil(mid, linhas)]
+      const perfil = OPUS_PERFIS[readProfile(mid, linhas)]
       for (const pt of pts) {
         const prefixo = `a=fmtp:${pt} `
         const i = linhas.findIndex(l => l.startsWith(prefixo))
         if (i >= 0) {
-          linhas[i] = prefixo + mesclarFmtp(linhas[i].slice(prefixo.length), perfil)
+          linhas[i] = prefixo + mergeFmtp(linhas[i].slice(prefixo.length), perfil)
         } else {
           const j = linhas.findIndex(l => l.startsWith(`a=rtpmap:${pt} `))
-          linhas.splice(j + 1, 0, prefixo + mesclarFmtp('', perfil))
+          linhas.splice(j + 1, 0, prefixo + mergeFmtp('', perfil))
         }
       }
     }
-    return secoes.flat().join('\r\n')
+    return sections.flat().join('\r\n')
   }
 
   // Determine each mid's audio profile: first check whether remote SDP explicitly
@@ -164,16 +164,16 @@
   // in that section. In Unified Plan a sendrecv transceiver can carry mic one
   // way and screen audio the other, and the answer must not downgrade remote
   // stereo. Then use local transceivers (fontes.js).
-  function perfisOpusDoPc(pc, fontes, sdpRemoto = null) {
-    const perfis = new Map()
+  function perfisOpusDoPc(pc, fontes, remoteSdp = null) {
+    const profiles = new Map()
     const remoto = new Map()
-    if (typeof sdpRemoto === 'string' && sdpRemoto) {
-      const secoes = sdpRemoto.split(/\r\n|\n/).reduce((acc, l) => {
+    if (typeof remoteSdp === 'string' && remoteSdp) {
+      const sections = remoteSdp.split(/\r\n|\n/).reduce((acc, l) => {
         if (l.startsWith('m=') || !acc.length) acc.push([])
         acc.at(-1).push(l)
         return acc
       }, [])
-      for (const linhas of secoes) {
+      for (const linhas of sections) {
         if (!linhas[0]?.startsWith('m=audio')) continue
         const mid = linhas.find(l => l.startsWith('a=mid:'))?.slice(6).trim()
         if (!mid) continue
@@ -184,13 +184,13 @@
     for (const tr of pc?.getTransceivers?.() ?? []) {
       if (tr?.mid === null || tr?.mid === undefined) continue
       const mid = String(tr.mid)
-      if (remoto.get(mid) === 'estereo') { perfis.set(mid, 'estereo'); continue }
+      if (remoto.get(mid) === 'estereo') { profiles.set(mid, 'estereo'); continue }
       const f = tr.sender?.track && fontes?.porTrack?.(tr.sender.track)
-      if (f?.tipo === 'mic') perfis.set(mid, 'voz')
-      else if (f?.tipo === 'tela-audio') perfis.set(mid, 'estereo')
+      if (f?.tipo === 'mic') profiles.set(mid, 'voz')
+      else if (f?.tipo === 'tela-audio') profiles.set(mid, 'estereo')
     }
-    for (const [mid, p] of remoto) if (!perfis.has(mid)) perfis.set(mid, p)
-    return perfis
+    for (const [mid, p] of remoto) if (!profiles.has(mid)) profiles.set(mid, p)
+    return profiles
   }
 
   // Screen video codec order: AV1 and VP9 deliver 3–5× as many frames at
@@ -198,7 +198,7 @@
   // proprietary_codecs dependency. H.264 is last for compatibility; retain
   // RTX/RED/ULPFEC to avoid breaking NACK/FEC.
   const CODECS_VIDEO_PADRAO = ['video/av1', 'video/vp9', 'video/vp8', 'video/h264']
-  const AUXILIARES_VIDEO = new Set(['video/rtx', 'video/red', 'video/ulpfec', 'video/flexfec-03'])
+  const VIDEO_HELPERS = new Set(['video/rtx', 'video/red', 'video/ulpfec', 'video/flexfec-03'])
 
   function ordenarCodecsVideo(codecs, ordem = CODECS_VIDEO_PADRAO) {
     if (!Array.isArray(codecs) || !codecs.length) return []
@@ -207,21 +207,21 @@
     for (const c of codecs) {
       const m = (c?.mimeType || '').toLowerCase()
       if (!m) continue
-      if (AUXILIARES_VIDEO.has(m)) aux.push(c)
+      if (VIDEO_HELPERS.has(m)) aux.push(c)
       else midia.push(c)
     }
-    const ordenados = []
+    const sorted = []
     for (const alvo of lista) {
-      const grupo = midia.filter(c => c.mimeType.toLowerCase() === alvo)
+      const group = midia.filter(c => c.mimeType.toLowerCase() === alvo)
       // VP9 profile-id=0 (8-bit 4:2:0) has broader hardware compatibility.
       if (alvo === 'video/vp9') {
-        grupo.sort((a, b) => Number(!/profile-id=0\b/.test(a.sdpFmtpLine || '')) - Number(!/profile-id=0\b/.test(b.sdpFmtpLine || '')))
+        group.sort((a, b) => Number(!/profile-id=0\b/.test(a.sdpFmtpLine || '')) - Number(!/profile-id=0\b/.test(b.sdpFmtpLine || '')))
       }
-      ordenados.push(...grupo)
+      sorted.push(...group)
     }
-    for (const c of midia) if (!ordenados.includes(c)) ordenados.push(c)
-    ordenados.push(...aux)
-    return ordenados
+    for (const c of midia) if (!sorted.includes(c)) sorted.push(c)
+    sorted.push(...aux)
+    return sorted
   }
 
   function aplicarPreferenciaCodec(pc, ordem = CODECS_VIDEO_PADRAO) {
@@ -246,7 +246,7 @@
   async function aplicarParametrosSender(sender, lim, log = () => {}) {
     const kind = sender?.track?.kind
     if (!lim || (kind !== 'video' && !(kind === 'audio' && lim.audio))) return false
-    const montar = comExtras => {
+    const montar = withExtras => {
       const par = sender.getParameters()
       par.encodings = par.encodings?.length ? par.encodings : [{}]
       if (lim.maxBitrate !== undefined) par.encodings[0].maxBitrate = lim.maxBitrate
@@ -254,26 +254,26 @@
         if (lim.maxFramerate !== undefined) par.encodings[0].maxFramerate = lim.maxFramerate
         if (lim.degradacao) par.degradationPreference = lim.degradacao
       }
-      if (comExtras) {
+      if (withExtras) {
         if (lim.networkPriority) par.encodings[0].networkPriority = lim.networkPriority
         if (kind === 'video' && lim.scalabilityMode) par.encodings[0].scalabilityMode = lim.scalabilityMode
       }
       return par
     }
-    const temExtras = !!(lim.networkPriority || (kind === 'video' && lim.scalabilityMode))
+    const hasExtras = !!(lim.networkPriority || (kind === 'video' && lim.scalabilityMode))
     try {
-      await sender.setParameters(montar(temExtras))
+      await sender.setParameters(montar(hasExtras))
     } catch (e) {
-      if (temExtras) {
+      if (hasExtras) {
         await sender.setParameters(montar(false)).catch(e2 => log('setParameters:', e2.message))
       } else {
         log('setParameters:', e.message)
       }
     }
     if (kind === 'video' && lim.degradacao) {
-      const aplicada = sender.getParameters().degradationPreference
-      if (aplicada !== lim.degradacao)
-        log(`navegador não aplicou ${lim.degradacao} na tela (ficou ${aplicada ?? 'sem valor'})`)
+      const applied = sender.getParameters().degradationPreference
+      if (applied !== lim.degradacao)
+        log(`navegador não aplicou ${lim.degradacao} na tela (ficou ${applied ?? 'sem valor'})`)
     }
     return true
   }

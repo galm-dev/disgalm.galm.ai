@@ -16,10 +16,10 @@ const require = createRequire((process.env.PLAYWRIGHT_CORE || process.cwd()).rep
 const { chromium } = require('playwright-core')
 
 const SALA = process.argv[2]
-const ORIGEM = process.argv[3] || 'http://127.0.0.1:8788'
+const ORIGIN = process.argv[3] || 'http://127.0.0.1:8788'
 const SAIDA = process.argv[4] || '/tmp/disgalm-sfu.json'
 if (!SALA) throw new Error('falta a sala do ensaio (a mesma de SFU_SALAS)')
-const FORA = 'fora-' + Date.now().toString(36)
+const OUTSIDE = 'fora-' + Date.now().toString(36)
 const cache = process.env.HOME + '/Library/Caches/ms-playwright/'
 const exe = process.env.CHROME || cache + readdirSync(cache).filter(d => d.startsWith('chromium-')).sort().pop() +
   '/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
@@ -34,7 +34,7 @@ const passo = (nome, ok, dados) => {
 
 // Fake screen (animated canvas) with stereo system audio: 440 Hz only left,
 // 660 Hz only right.
-const falsos = () => {
+const installFakeMedia = () => {
   localStorage.setItem('disgalm.ruido', 'navegador')
   navigator.mediaDevices.getDisplayMedia = async c => {
     const cv = document.createElement('canvas'); cv.width = 640; cv.height = 360
@@ -52,7 +52,7 @@ const falsos = () => {
   }
 }
 
-const LER = `(() => ({
+const READ = `(() => ({
   eu: meuId, transporte: transporte.nome, pares: pares.size,
   sfu: transporte.estado ? transporte.estado() : null,
   pessoas: [...pessoas].map(([id, p]) => ({ id, nome: p.nome,
@@ -63,7 +63,7 @@ const LER = `(() => ({
 }))()`
 
 // Receiver L/R separation: spectrum of each screen <audio> channel.
-const ESTEREO = de => `(async () => {
+const STEREO = de => `(async () => {
   const p = pessoas.get('${de}')
   const a = [...p.audios.values()].find(a => a.tipo === 'tela')
   if (!a) return null
@@ -91,36 +91,36 @@ const browser = await chromium.launch({ executablePath: exe, headless: true,
 const sessoes = new Set()
 async function aba(nome, sala = SALA) {
   const ctx = await browser.newContext({ permissions: ['microphone', 'camera'] })
-  await ctx.addInitScript(falsos)
+  await ctx.addInitScript(installFakeMedia)
   const page = await ctx.newPage()
   const erros = [], eventos = []
   page.on('request', r => { if (r.url().includes('/telemetria')) try { eventos.push(...JSON.parse(r.postData()).eventos) } catch {} })
   page.on('pageerror', e => erros.push(e.message))
-  await page.goto(`${ORIGEM}/?sala=${sala}&nome=${nome}`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`${ORIGIN}/?sala=${sala}&nome=${nome}`, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => typeof meuId !== 'undefined' && meuId, null, { timeout: 30000 })
   const X = { nome, ctx, page, erros, eventos, run: code => page.evaluate(code) }
   abas.push(X)
-  X.ler = async () => { const l = await page.evaluate(LER); if (l.sfu?.sessao) sessoes.add(l.sfu.sessao); return l }
+  X.ler = async () => { const l = await page.evaluate(READ); if (l.sfu?.sessao) sessoes.add(l.sfu.sessao); return l }
   // Telemetry still queued on the page, plus what was already sent.
   X.todos = async () => [...eventos, ...await page.evaluate('filaTelemetria')]
   return X
 }
 
-async function ate(fn, ms = 25000, passoMs = 400) {
+async function ate(fn, ms = 25000, stepMs = 400) {
   const fim = Date.now() + ms
   let ultimo
-  while (Date.now() < fim) { ultimo = await fn(); if (ultimo?.ok) return ultimo; await espera(passoMs) }
+  while (Date.now() < fim) { ultimo = await fn(); if (ultimo?.ok) return ultimo; await espera(stepMs) }
   return ultimo
 }
-const visto = (quem, de, cond, ms) => ate(async () => {
+const seen = (quem, de, cond, ms) => ate(async () => {
   const l = await quem.ler()
   const p = l.pessoas.find(p => p.id === de)
   return { ok: !!p && cond(p), p }
 }, ms)
-const contar = (evs, nome, filtro = () => true) => evs.filter(e => e.evento === nome && filtro(e)).length
+const count = (evs, nome, filtro = () => true) => evs.filter(e => e.evento === nome && filtro(e)).length
 
 try {
-  const prep = await fetch(`${ORIGEM}/_e2e/orcamento?ler=1`).then(r => r.json())
+  const prep = await fetch(`${ORIGIN}/_e2e/orcamento?ler=1`).then(r => r.json())
   passo('orçamento local libera o SFU', prep.ok, { modo: prep.modo, uso: prep.uso_protegido_pct })
 
   // 1. 2 clients
@@ -131,19 +131,19 @@ try {
     return { ok: ls.every(l => l.transporte === 'sfu' && l.pares === 0 && l.sfu?.conexao === 'connected'), ls: ls.map(l => [l.transporte, l.sfu?.conexao]) }
   })
   passo('2 clientes em SFU, uma conexão cada, conectada', r.ok, r.ls)
-  r = await visto(B, idA, p => p.audios.includes('voz'))
+  r = await seen(B, idA, p => p.audios.includes('voz'))
   passo('B ouve a voz de A pelo SFU', r.ok, r.p)
 
   // 2. camera + screen simultaneously
   await Promise.all([A.run('adicionarTela()'), A.run('alternarCam()')])
-  r = await visto(B, idA, p => p.telasVivas === 1 && p.cam === 1 && p.audios.includes('tela') && p.audios.includes('voz'))
+  r = await seen(B, idA, p => p.telasVivas === 1 && p.cam === 1 && p.audios.includes('tela') && p.audios.includes('voz'))
   passo('câmera e tela juntas: B vê tela, câmera, voz e som de tela separados', r.ok, r.p)
   const evA = await A.todos()
   passo('sem 409 nem erro do SFU em A', !evA.some(e => e.evento === 'sfu_erro'), evA.filter(e => e.evento === 'sfu_erro'))
 
   // 3. stereo L/R
   await espera(2000)
-  const est = await B.run(ESTEREO(idA))
+  const est = await B.run(STEREO(idA))
   const separacao = est && { L: est.L440 - est.L660, R: est.R660 - est.R440 }
   passo('estéreo: 440 Hz só em L e 660 Hz só em R no receptor (separação ≥ 20 dB)',
     !!est && separacao.L >= 20 && separacao.R >= 20, { ...est, separacao })
@@ -151,43 +151,43 @@ try {
   // 4. late join: 2 → 4
   const C = await aba('Caio'), D = await aba('Duda')
   for (const X of [C, D]) {
-    r = await visto(X, idA, p => p.telasVivas === 1 && p.cam === 1 && p.audios.includes('tela') && p.audios.includes('voz'), 30000)
+    r = await seen(X, idA, p => p.telasVivas === 1 && p.cam === 1 && p.audios.includes('tela') && p.audios.includes('voz'), 30000)
     passo(`${X.nome} entra tarde e recebe tela, câmera, voz e som de A`, r.ok, r.p)
   }
-  const pubA = contar(await A.todos(), 'sfu_publicou', e => e.ok)
+  const pubA = count(await A.todos(), 'sfu_publicou', e => e.ok)
   passo('A publicou cada fonte uma vez só (mic, tela vídeo, tela áudio, câmera), com 4 na sala', pubA === 4, { pubA, estado: (await A.ler()).sfu })
-  const lsTodos = await Promise.all([A, B, C, D].map(x => x.ler()))
-  passo('4 clientes, uma conexão cada', lsTodos.every(l => l.transporte === 'sfu' && l.pares === 0 && l.sfu.conexao === 'connected'),
-    lsTodos.map(l => [l.eu, l.sfu.conexao, l.sfu.assinadas.length, l.sfu.transceivers]))
+  const lsAll = await Promise.all([A, B, C, D].map(x => x.ler()))
+  passo('4 clientes, uma conexão cada', lsAll.every(l => l.transporte === 'sfu' && l.pares === 0 && l.sfu.conexao === 'connected'),
+    lsAll.map(l => [l.eu, l.sfu.conexao, l.sfu.assinadas.length, l.sfu.transceivers]))
 
   // 5. publish, replace and stop camera 20 times and recapture screen 20 times
   await A.run('pararCam()')
-  r = await visto(B, idA, p => p.cam === 0)
+  r = await seen(B, idA, p => p.cam === 0)
   let falhas = 0
   for (let i = 0; i < 20; i++) {
     await A.run('alternarCam()')
-    const on = await visto(B, idA, p => p.cam === 1, 15000)
+    const on = await seen(B, idA, p => p.cam === 1, 15000)
     await A.run('recapturar()')
     await A.run('pararCam()')
-    const off = await visto(B, idA, p => p.cam === 0, 15000)
+    const off = await seen(B, idA, p => p.cam === 0, 15000)
     if (!on?.ok || !off?.ok) falhas++
   }
   await espera(3000)
   const fim = await Promise.all([A, B, C, D].map(x => x.ler()))
-  const telaViva = await visto(B, idA, p => p.telasVivas === 1 && p.audios.includes('tela'))
-  passo('20 ciclos de câmera e 20 recapturas: todos os ciclos vistos por B, tela segue viva', falhas === 0 && telaViva.ok, { falhas, p: telaViva.p })
+  const liveScreen = await seen(B, idA, p => p.telasVivas === 1 && p.audios.includes('tela'))
+  passo('20 ciclos de câmera e 20 recapturas: todos os ciclos vistos por B, tela segue viva', falhas === 0 && liveScreen.ok, { falhas, p: liveScreen.p })
   // Live transceiver = published source or subscription; stopped ones leave
   // the connection. SFU sometimes repeats a closed track's section in an offer,
   // which the browser retains as 'inactive' without media: count separately and
   // ensure it does not grow.
-  const sobras = await Promise.all([A, B, C, D].map(async (X, i) => {
+  const leftovers = await Promise.all([A, B, C, D].map(async (X, i) => {
     const d = await X.run('transporte.estado().detalhe()')
     const ativos = d.filter(t => t[2] !== 'inactive')
     const esperado = fim[i].sfu.publicadas.length + fim[i].sfu.assinadas.length
     return { nome: X.nome, ativos: ativos.length, inativos: d.length - ativos.length, esperado, ...(ativos.length !== esperado && { d }) }
   }))
   passo('sem transceiver sobrando depois dos ciclos (ativos = publicadas + assinadas; inativos ≤ 2)',
-    sobras.every(x => x.ativos === x.esperado && x.inativos <= 2), sobras)
+    leftovers.every(x => x.ativos === x.esperado && x.inativos <= 2), leftovers)
   passo('assinaturas de B, C e D voltam ao conjunto sem câmera', fim.slice(1).every(l => l.sfu.assinadas.filter(s => s.dono === idA).length === 3),
     fim.slice(1).map(l => l.sfu.assinadas.map(s => s.fonte)))
   const erros = (await Promise.all([A, B, C, D].map(x => x.todos()))).flat().filter(e => e.evento === 'sfu_erro')
@@ -197,20 +197,20 @@ try {
   passo('relay forçado (não testável aqui: sem credencial TURN local)', null)
 
   // 7. room outside the list remains in mesh
-  const E = await aba('Eva', FORA), F = await aba('Fabi', FORA)
+  const E = await aba('Eva', OUTSIDE), F = await aba('Fabi', OUTSIDE)
   r = await ate(async () => {
     const ls = await Promise.all([E, F].map(x => x.ler()))
     return { ok: ls.every(l => l.transporte === 'mesh' && l.pares === 1 && !l.sfu), ls: ls.map(l => [l.transporte, l.pares]) }
   })
   passo('sala fora da lista: malha, sem SFU', r.ok, r.ls)
   const idE = (await E.ler()).eu
-  r = await visto(F, idE, p => p.audios.includes('voz'))
+  r = await seen(F, idE, p => p.audios.includes('voz'))
   passo('na malha, F ouve E', r.ok, r.p)
   await E.run('adicionarTela()')
-  await visto(F, idE, p => p.audios.includes('tela'))
+  await seen(F, idE, p => p.audios.includes('tela'))
   await espera(2000)
-  const estMalha = await F.run(ESTEREO(idE))
-  passo('referência: o mesmo estéreo pela malha', !!estMalha && estMalha.L440 - estMalha.L660 >= 20 && estMalha.R660 - estMalha.R440 >= 20, estMalha)
+  const meshEst = await F.run(STEREO(idE))
+  passo('referência: o mesmo estéreo pela malha', !!meshEst && meshEst.L440 - meshEst.L660 >= 20 && meshEst.R660 - meshEst.R440 >= 20, meshEst)
 
   // 8. everyone leaves: nothing remains in SFU
   for (const X of [A, B, C, D, E, F]) await X.ler()
@@ -231,12 +231,12 @@ try {
 
   // 9. budget: without analytics secrets mode is unmeasured and SFU total comes
   // only from subscriptions authorized in this round.
-  const orc = await fetch(`${ORIGEM}/_e2e/orcamento?ler=1`).then(r => r.json())
+  const orc = await fetch(`${ORIGIN}/_e2e/orcamento?ler=1`).then(r => r.json())
   passo('orçamento em modo sem medição, com o SFU do mês contado pelas assinaturas', orc.modo === 'sem_medicao' && orc.reservas > 0,
     { modo: orc.modo, uso_protegido_pct: orc.uso_protegido_pct, reservas: orc.reservas })
 
-  const errosPagina = [A, B, C, D, E, F].flatMap(x => x.erros.map(m => `${x.nome}: ${m}`))
-  passo('sem erro de página', errosPagina.length === 0, errosPagina.slice(0, 5))
+  const pageErrors = [A, B, C, D, E, F].flatMap(x => x.erros.map(m => `${x.nome}: ${m}`))
+  passo('sem erro de página', pageErrors.length === 0, pageErrors.slice(0, 5))
 } catch (e) {
   passo('roteiro interrompido', false, e.stack)
 } finally {

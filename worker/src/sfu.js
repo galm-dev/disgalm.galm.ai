@@ -18,41 +18,41 @@
 
 const API = 'https://rtc.live.cloudflare.com/v1'
 
-export const CAPACIDADE = 'sfu1'
+export const CAPACITY = 'sfu1'
 export const OPS = ['sessao', 'publicar', 'assinar', 'renegociar', 'fechar', 'encerrar']
 export const MAX_PEDIDO = 128 * 1024
 
-const LIMITES = { sessoesPorPessoa: 2, fontesPorPessoa: 8, assinaturasPorSessao: 32, lote: 16, sdp: 96 * 1024 }
+const LIMITS = { sessoesPorPessoa: 2, fontesPorPessoa: 8, assinaturasPorSessao: 32, lote: 16, sdp: 96 * 1024 }
 // An operation in progress or an SFU offer awaiting an answer holds the session.
 // Its deadline is checked on the next operation, without a timer, so a client
 // that disappears cannot hold the session forever.
-const PRAZO_MS = 15_000
+const DEADLINE_MS = 15_000
 
-export const salasSfu = env => new Set(String(env?.SFU_SALAS || '')
+export const sfuRooms = env => new Set(String(env?.SFU_SALAS || '')
   .split(/[\s,]+/).map(s => s.trim().toLowerCase()).filter(Boolean))
-export const sfuConfigurado = env => !!(env?.SFU_APP_ID && env?.SFU_APP_SECRET)
-export const salaEmEnsaio = (env, sala) => sfuConfigurado(env) && salasSfu(env).has(sala)
+export const sfuConfigured = env => !!(env?.SFU_APP_ID && env?.SFU_APP_SECRET)
+export const rehearsalRoom = (env, sala) => sfuConfigured(env) && sfuRooms(env).has(sala)
 
 // ---------- browser input validation ----------
 
-const RE_FONTE = /^(?:(mic|camera)-\d{1,6}|(tela-\d{1,6})\/(video|audio))$/
+const RE_SOURCE = /^(?:(mic|camera)-\d{1,6}|(tela-\d{1,6})\/(video|audio))$/
 const RE_ID = /^[0-9a-f]{8}$/
 const RE_MID = /^\d{1,4}$/
 const RE_STREAM = /^[\w{}.-]{1,80}$/
-const RE_SESSAO = /^[\w-]{8,64}$/
+const RE_SESSION = /^[\w-]{8,64}$/
 
 // Type comes from the id, not the client's claim: fontes.js constructs both together.
-function lerFonte(id) {
-  const m = RE_FONTE.exec(id || '')
+function readSource(id) {
+  const m = RE_SOURCE.exec(id || '')
   if (!m) return null
   return m[1] ? { tipo: m[1] } : { tipo: `tela-${m[3]}`, tela: m[2] }
 }
 
-const sdpValido = (sdp, tipo) => sdp && typeof sdp === 'object' && sdp.type === tipo &&
-  typeof sdp.sdp === 'string' && sdp.sdp.length > 0 && sdp.sdp.length <= LIMITES.sdp
+const validSdp = (sdp, tipo) => sdp && typeof sdp === 'object' && sdp.type === tipo &&
+  typeof sdp.sdp === 'string' && sdp.sdp.length > 0 && sdp.sdp.length <= LIMITS.sdp
 
 import { TAXAS } from './orcamento.js'
-import { lerCorpo } from './corpo.js'
+import { readBody } from './corpo.js'
 
 const resposta = (status, corpo) => ({ status, corpo })
 const erro = (status, motivo, extra) => resposta(status, { erro: motivo, ...extra })
@@ -77,7 +77,7 @@ export const catalogo = est => Object.values(est?.pubs || {}).map(p => ({
 
 // ---------- API call ----------
 
-export async function chamarApi(env, metodo, caminho, corpo) {
+export async function callApi(env, metodo, caminho, corpo) {
   try {
     const r = await fetch(`${API}/apps/${encodeURIComponent(env.SFU_APP_ID)}${caminho}`, {
       method: metodo,
@@ -93,7 +93,7 @@ export async function chamarApi(env, metodo, caminho, corpo) {
 }
 
 // Force-close known session tracks: someone who left no longer responds.
-async function fecharAForca(c, sid, mids, motivo) {
+async function forceClose(c, sid, mids, motivo) {
   if (!mids.length) return
   const r = await c.api('PUT', `/sessions/${sid}/tracks/close`, { tracks: mids.map(mid => ({ mid })), force: true })
   // 410 session_error: the SFU session already ended (browser closed the
@@ -111,10 +111,10 @@ export async function operar(c, op, corpo) {
   if (!OPS.includes(op)) return erro(400, 'operação desconhecida')
   const est = await c.carregar()
   if (est?.modo !== 'sfu') return erro(409, 'sala sem SFU')
-  if (op === 'sessao') return criarSessao(c, est)
+  if (op === 'sessao') return createSession(c, est)
 
   const sid = corpo?.sessao
-  if (typeof sid !== 'string' || !RE_SESSAO.test(sid)) return erro(400, 'sessão inválida')
+  if (typeof sid !== 'string' || !RE_SESSION.test(sid)) return erro(400, 'sessão inválida')
   // Missing sessions and other people's sessions return the same response, so
   // the requester cannot discover others' ids.
   const s = est.sessoes[sid]
@@ -133,8 +133,8 @@ export async function operar(c, op, corpo) {
 
 // Mark the session busy before the external call and return reloaded state
 // afterward. null means the session disappeared in the meantime (person left).
-async function segurar(c, est, sid, op) {
-  est.sessoes[sid].ocupada = { op, ate: c.agora() + PRAZO_MS }
+async function hold(c, est, sid, op) {
+  est.sessoes[sid].ocupada = { op, ate: c.agora() + DEADLINE_MS }
   await c.salvar(est)
 }
 async function soltar(c, sid) {
@@ -144,23 +144,23 @@ async function soltar(c, sid) {
   return { est, s }
 }
 
-async function desistir(c, sid, r) {
+async function giveUp(c, sid, r) {
   const { est, s } = await soltar(c, sid)
   if (s) await c.salvar(est)
   return r
 }
 
-function erroApi(c, op, r) {
+function apiError(c, op, r) {
   c.registrar('sfu_api_erro', { id: c.autor.id, op, status: r.status, codigo: r.json.errorCode ?? null })
   return erro(502, 'SFU recusou', { codigo: r.json.errorCode ?? null })
 }
 
-async function criarSessao(c, est) {
-  const minhas = Object.values(est.sessoes).filter(s => s.dono === c.autor.id).length
-  if (minhas >= LIMITES.sessoesPorPessoa) return erro(429, 'sessões demais')
+async function createSession(c, est) {
+  const mine = Object.values(est.sessoes).filter(s => s.dono === c.autor.id).length
+  if (mine >= LIMITS.sessoesPorPessoa) return erro(429, 'sessões demais')
   const r = await c.api('POST', '/sessions/new')
   const sid = r.json.sessionId
-  if (!r.ok || typeof sid !== 'string' || !RE_SESSAO.test(sid)) return erroApi(c, 'sessao', r)
+  if (!r.ok || typeof sid !== 'string' || !RE_SESSION.test(sid)) return apiError(c, 'sessao', r)
   const depois = await c.carregar()
   // The call ended or the person left while the API responded: the session is
   // orphaned with no tracks and the SFU discards it automatically.
@@ -173,19 +173,19 @@ async function criarSessao(c, est) {
 }
 
 // Budget denial: 503 with the reason, so the client can notify without retrying.
-const negadoPorCota = r => erro(503, 'cota', { motivo: r.motivo, uso_protegido_pct: r.uso_protegido_pct ?? null })
-const refAssinatura = (sid, dono, fonte) => `sfu:${sid}:${dono}/${fonte}`
+const deniedByQuota = r => erro(503, 'cota', { motivo: r.motivo, uso_protegido_pct: r.uso_protegido_pct ?? null })
+const signatureRef = (sid, dono, fonte) => `sfu:${sid}:${dono}/${fonte}`
 
 async function publicar(c, est, sid, corpo) {
-  if (!sdpValido(corpo.sdp, 'offer')) return erro(400, 'oferta inválida')
-  const pedidas = corpo.fontes
-  if (!Array.isArray(pedidas) || !pedidas.length || pedidas.length > LIMITES.lote) return erro(400, 'fontes inválidas')
+  if (!validSdp(corpo.sdp, 'offer')) return erro(400, 'oferta inválida')
+  const requested = corpo.fontes
+  if (!Array.isArray(requested) || !requested.length || requested.length > LIMITS.lote) return erro(400, 'fontes inválidas')
   const s = est.sessoes[sid]
-  const minhas = Object.values(est.pubs).filter(p => p.dono === c.autor.id).length
-  if (minhas + pedidas.length > LIMITES.fontesPorPessoa) return erro(429, 'fontes demais')
+  const mine = Object.values(est.pubs).filter(p => p.dono === c.autor.id).length
+  if (mine + requested.length > LIMITS.fontesPorPessoa) return erro(429, 'fontes demais')
   const novas = [], mids = new Set()
-  for (const f of pedidas) {
-    const lida = lerFonte(f?.fonte)
+  for (const f of requested) {
+    const lida = readSource(f?.fonte)
     if (!lida || !RE_MID.test(f.mid || '') || !RE_STREAM.test(f.stream || '') ||
         !Number.isInteger(f.geracao) || f.geracao < 1 || f.geracao > 1e6) return erro(400, 'fonte inválida')
     if (mids.has(f.mid) || s.mids[f.mid]) return erro(409, 'mid em uso')
@@ -199,20 +199,20 @@ async function publicar(c, est, sid, corpo) {
   // Publishing creates no Cloudflare egress (ingress is free), but enables
   // subscriptions: above the limit, allow no new source. Lock the session
   // before checking, because the check is an external call.
-  await segurar(c, est, sid, 'publicar')
+  await hold(c, est, sid, 'publicar')
   const cota = await c.orcamento.autorizar({ recurso: 'sfu', op: 'publicar' })
-  if (!cota.ok) return desistir(c, sid, negadoPorCota(cota))
+  if (!cota.ok) return giveUp(c, sid, deniedByQuota(cota))
   const r = await c.api('POST', `/sessions/${sid}/tracks/new`, {
     sessionDescription: corpo.sdp,
     tracks: novas.map(n => ({ location: 'local', mid: n.mid, trackName: n.trackName })),
   })
   const { est: depois, s: s2 } = await soltar(c, sid)
   if (!s2) return erro(410, 'sessão encerrada')
-  const itens = Array.isArray(r.json.tracks) ? r.json.tracks : []
+  const items = Array.isArray(r.json.tracks) ? r.json.tracks : []
   const resultado = []
   let mudou = false
   for (const n of novas) {
-    const item = itens.find(t => t.trackName === n.trackName)
+    const item = items.find(t => t.trackName === n.trackName)
     const falha = !item ? (r.json.errorCode || 'sem resultado') : item.errorCode
     if (!falha && c.presentes.has(c.autor.id)) {
       s2.mids[n.mid] = { tipo: 'pub', fonte: n.fonte }
@@ -225,19 +225,19 @@ async function publicar(c, est, sid, corpo) {
   if (mudou) depois.versao++
   await c.salvar(depois)
   if (mudou) c.difundir(depois)
-  if (!r.ok && !itens.length) return erroApi(c, 'publicar', r)
+  if (!r.ok && !items.length) return apiError(c, 'publicar', r)
   return resposta(200, { sdp: r.json.sessionDescription ?? null, fontes: resultado })
 }
 
 async function assinar(c, est, sid, corpo) {
   const alvos = corpo.alvos
-  if (!Array.isArray(alvos) || !alvos.length || alvos.length > LIMITES.lote) return erro(400, 'alvos inválidos')
+  if (!Array.isArray(alvos) || !alvos.length || alvos.length > LIMITS.lote) return erro(400, 'alvos inválidos')
   const s = est.sessoes[sid]
   const assinadas = Object.values(s.mids).filter(m => m.tipo === 'sub')
-  if (assinadas.length + alvos.length > LIMITES.assinaturasPorSessao) return erro(429, 'assinaturas demais')
+  if (assinadas.length + alvos.length > LIMITS.assinaturasPorSessao) return erro(429, 'assinaturas demais')
   const pedidos = []
   for (const a of alvos) {
-    if (!RE_ID.test(a?.dono || '') || !lerFonte(a.fonte)) return erro(400, 'alvo inválido')
+    if (!RE_ID.test(a?.dono || '') || !readSource(a.fonte)) return erro(400, 'alvo inválido')
     if (a.dono === c.autor.id) return erro(400, 'alvo é a própria pessoa')
     const pub = est.pubs[`${a.dono}/${a.fonte}`]
     // Only catalog entries from people currently in the room. A missing source
@@ -248,37 +248,37 @@ async function assinar(c, est, sid, corpo) {
     pedidos.push({ pub })
   }
 
-  await segurar(c, est, sid, 'assinar')
+  await hold(c, est, sid, 'assinar')
   // Each subscription reserves its type's ceiling until closed.
   const cota = await c.orcamento.autorizar({ recurso: 'sfu', op: 'assinar', reservas: pedidos.map(({ pub }) =>
-    ({ ref: refAssinatura(sid, pub.dono, pub.fonte), tipo: 'sfu', bps: TAXAS[pub.tipo] ?? TAXAS['tela-video'] })) })
-  if (!cota.ok) return desistir(c, sid, negadoPorCota(cota))
+    ({ ref: signatureRef(sid, pub.dono, pub.fonte), tipo: 'sfu', bps: TAXAS[pub.tipo] ?? TAXAS['tela-video'] })) })
+  if (!cota.ok) return giveUp(c, sid, deniedByQuota(cota))
   const r = await c.api('POST', `/sessions/${sid}/tracks/new`, {
     tracks: pedidos.map(({ pub }) => ({ location: 'remote', sessionId: pub.sessao, trackName: pub.trackName })),
   })
   const { est: depois, s: s2 } = await soltar(c, sid)
   if (!s2) { await c.orcamento.liberar({ refs: cota.refs ?? [] }); return erro(410, 'sessão encerrada') }
-  const itens = Array.isArray(r.json.tracks) ? r.json.tracks : []
+  const items = Array.isArray(r.json.tracks) ? r.json.tracks : []
   const resultado = [], falhas = []
   for (const { pub } of pedidos) {
-    const item = itens.find(t => t.sessionId === pub.sessao && t.trackName === pub.trackName)
+    const item = items.find(t => t.sessionId === pub.sessao && t.trackName === pub.trackName)
     const falha = !item ? (r.json.errorCode || 'sem resultado') : item.errorCode || (!RE_MID.test(item.mid || '') && 'sem mid')
     if (!falha) s2.mids[item.mid] = { tipo: 'sub', fonte: pub.fonte, dono: pub.dono }
-    else falhas.push(refAssinatura(sid, pub.dono, pub.fonte))
+    else falhas.push(signatureRef(sid, pub.dono, pub.fonte))
     resultado.push({ dono: pub.dono, fonte: pub.fonte, ...(falha ? { erro: String(falha) } : { mid: item.mid }) })
     c.registrar('sfu_assinou', { id: c.autor.id, dono: pub.dono, fonte: pub.fonte, ok: !falha, codigo: falha || null })
   }
-  const renegociar = !!r.json.requiresImmediateRenegotiation && sdpValido(r.json.sessionDescription, 'offer')
-  if (renegociar) s2.pend = { ate: c.agora() + PRAZO_MS }
+  const renegociar = !!r.json.requiresImmediateRenegotiation && validSdp(r.json.sessionDescription, 'offer')
+  if (renegociar) s2.pend = { ate: c.agora() + DEADLINE_MS }
   await c.salvar(depois)
   if (falhas.length) await c.orcamento.liberar({ refs: falhas })
-  if (!r.ok && !itens.length) return erroApi(c, 'assinar', r)
+  if (!r.ok && !items.length) return apiError(c, 'assinar', r)
   return resposta(200, { sdp: renegociar ? r.json.sessionDescription : null, renegociar, alvos: resultado })
 }
 
 async function renegociar(c, est, sid, corpo) {
-  if (!sdpValido(corpo.sdp, 'answer')) return erro(400, 'resposta inválida')
-  await segurar(c, est, sid, 'renegociar')
+  if (!validSdp(corpo.sdp, 'answer')) return erro(400, 'resposta inválida')
+  await hold(c, est, sid, 'renegociar')
   const r = await c.api('PUT', `/sessions/${sid}/renegotiate`, { sessionDescription: corpo.sdp })
   const { est: depois, s: s2 } = await soltar(c, sid)
   if (!s2) return erro(410, 'sessão encerrada')
@@ -286,17 +286,17 @@ async function renegociar(c, est, sid, corpo) {
   // fails after the first succeeds, and the client rebuilds the connection.
   s2.pend = null
   await c.salvar(depois)
-  if (!r.ok) return erroApi(c, 'renegociar', r)
+  if (!r.ok) return apiError(c, 'renegociar', r)
   return resposta(200, {})
 }
 
 async function fechar(c, est, sid, corpo) {
   const mids = corpo.mids
-  if (!Array.isArray(mids) || !mids.length || mids.length > LIMITES.assinaturasPorSessao) return erro(400, 'mids inválidos')
+  if (!Array.isArray(mids) || !mids.length || mids.length > LIMITS.assinaturasPorSessao) return erro(400, 'mids inválidos')
   const s = est.sessoes[sid]
   if (mids.some(m => typeof m !== 'string' || !s.mids[m]) || new Set(mids).size !== mids.length)
     return erro(403, 'mid alheio')
-  if (corpo.sdp !== undefined && !sdpValido(corpo.sdp, 'offer')) return erro(400, 'oferta inválida')
+  if (corpo.sdp !== undefined && !validSdp(corpo.sdp, 'offer')) return erro(400, 'oferta inválida')
 
   // Remove from the catalog before closing so subscribers stop requesting the
   // source even if closing fails.
@@ -309,7 +309,7 @@ async function fechar(c, est, sid, corpo) {
     }
   }
   if (mudou) est.versao++
-  await segurar(c, est, sid, 'fechar')
+  await hold(c, est, sid, 'fechar')
   if (mudou) c.difundir(est)
 
   const r = await c.api('PUT', `/sessions/${sid}/tracks/close`, {
@@ -317,35 +317,35 @@ async function fechar(c, est, sid, corpo) {
   })
   const { est: depois, s: s2 } = await soltar(c, sid)
   if (!s2) return erro(410, 'sessão encerrada')
-  const itens = Array.isArray(r.json.tracks) ? r.json.tracks : []
-  const liberadas = []
+  const items = Array.isArray(r.json.tracks) ? r.json.tracks : []
+  const released = []
   const resultado = mids.map(mid => {
-    const item = itens.find(t => t.mid === mid)
+    const item = items.find(t => t.mid === mid)
     // close_track_error: it no longer exists. This suffices for cleanup.
     const fechado = item && (!item.errorCode || item.errorCode === 'close_track_error')
-    if (fechado && s2.mids[mid]?.tipo === 'sub') liberadas.push(refAssinatura(sid, s2.mids[mid].dono, s2.mids[mid].fonte))
+    if (fechado && s2.mids[mid]?.tipo === 'sub') released.push(signatureRef(sid, s2.mids[mid].dono, s2.mids[mid].fonte))
     if (fechado) delete s2.mids[mid]
     return { mid, ...(!fechado && { erro: String(item?.errorCode || r.json.errorCode || 'sem resultado') }) }
   })
   await c.salvar(depois)
-  if (liberadas.length) await c.orcamento.liberar({ refs: liberadas })
-  if (!r.ok && !itens.length) return erroApi(c, 'fechar', r)
+  if (released.length) await c.orcamento.liberar({ refs: released })
+  if (!r.ok && !items.length) return apiError(c, 'fechar', r)
   return resposta(200, { sdp: r.json.sessionDescription ?? null, mids: resultado })
 }
 
 async function encerrar(c, est, sid) {
   const mids = Object.keys(est.sessoes[sid].mids)
-  tirarSessao(est, sid)
+  removeSession(est, sid)
   est.versao++
   await c.salvar(est)
   c.difundir(est)
   c.registrar('sfu_sessao_fechada', { id: c.autor.id, sessao: sid.slice(0, 8), motivo: 'encerrar', mids: mids.length })
-  await fecharAForca(c, sid, mids, 'encerrar')
+  await forceClose(c, sid, mids, 'encerrar')
   await c.orcamento.liberar({ prefixo: `sfu:${sid}:` })
   return resposta(200, {})
 }
 
-function tirarSessao(est, sid) {
+function removeSession(est, sid) {
   const s = est.sessoes[sid]
   for (const [chave, p] of Object.entries(est.pubs)) if (p.sessao === sid) delete est.pubs[chave]
   delete est.sessoes[sid]
@@ -355,29 +355,29 @@ function tirarSessao(est, sid) {
 // Person left permanently (Sair, F5, expired access, ghost): remove their
 // sources from the catalog and force-close sessions because they will not send
 // a closing offer. An outage expecting resumption does not come through here.
-export async function limparPessoa(c, id, motivo) {
+export async function clearPerson(c, id, motivo) {
   const est = await c.carregar()
   if (est?.modo !== 'sfu') return
   const fechar = []
   for (const [sid, s] of Object.entries(est.sessoes))
-    if (s.dono === id) fechar.push([sid, Object.keys(tirarSessao(est, sid).mids)])
+    if (s.dono === id) fechar.push([sid, Object.keys(removeSession(est, sid).mids)])
   if (!fechar.length) return
   est.versao++
   await c.salvar(est)
   c.difundir(est)
   for (const [sid, mids] of fechar) {
     c.registrar('sfu_sessao_fechada', { id, sessao: sid.slice(0, 8), motivo, mids: mids.length })
-    await fecharAForca(c, sid, mids, motivo)
+    await forceClose(c, sid, mids, motivo)
     await c.orcamento.liberar({ prefixo: `sfu:${sid}:` })
   }
 }
 
 // New call (empty room): force-close what remains from the previous one.
-export async function encerrarChamada(c, est) {
+export async function endCall(c, est) {
   for (const [sid, s] of Object.entries(est?.sessoes || {})) {
     const mids = Object.keys(s.mids)
     c.registrar('sfu_sessao_fechada', { id: s.dono, sessao: sid.slice(0, 8), motivo: 'chamada_nova', mids: mids.length })
-    await fecharAForca(c, sid, mids, 'chamada_nova')
+    await forceClose(c, sid, mids, 'chamada_nova')
     await c.orcamento.liberar({ prefixo: `sfu:${sid}:` })
   }
 }
@@ -389,12 +389,12 @@ export async function encerrarChamada(c, est) {
 export async function rotaSfu(req, env, { sala, mesmaOrigem, identificar, objeto, origem }) {
   if (req.method !== 'POST') return new Response('método inválido', { status: 405 })
   if (!mesmaOrigem) return new Response('origem inválida', { status: 403 })
-  if (!salaEmEnsaio(env, sala)) return new Response('sala sem SFU', { status: 404 })
+  if (!rehearsalRoom(env, sala)) return new Response('sala sem SFU', { status: 404 })
   if (req.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
     return new Response('conteúdo inválido', { status: 415 })
   const chave = req.headers.get('x-disgalm-sfu') || ''
   if (!/^[0-9a-f]{64}$/.test(chave)) return new Response('acesso negado', { status: 401 })
-  const corpo = await lerCorpo(req, MAX_PEDIDO)
+  const corpo = await readBody(req, MAX_PEDIDO)
   if (corpo === null) return new Response('pedido grande demais', { status: 413 })
   const autor = await identificar()
   if (!autor) return new Response('acesso negado', { status: 401 })

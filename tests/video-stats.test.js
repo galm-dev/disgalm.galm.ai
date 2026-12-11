@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { rodarCliente } from './cliente.js'
+import { runClient } from './cliente.js'
 
 const stream = id => ({ getVideoTracks: () => id ? [{ id }] : [] })
 
@@ -18,7 +18,7 @@ function fixture() {
     $, document: { getElementById: $, querySelector: () => $('env') },
     addEventListener() {}, Map, setInterval() {}, clearInterval() {},
   }
-  rodarCliente(state)
+  runClient(state)
   state.pc = pc
   state.p = p
   state.screen = stream('screen')

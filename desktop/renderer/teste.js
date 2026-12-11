@@ -4,8 +4,8 @@
 import { abrirAudioSemDiscord } from '/_desktop/audio-nativo.js'
 
 const q = new URLSearchParams(location.search)
-const SEGUNDOS = Number(q.get('s') || 10)
-const AQUECER = Number(q.get('aquecer') || 2)
+const SECONDS = Number(q.get('s') || 10)
+const WARMUP = Number(q.get('aquecer') || 2)
 const el = id => document.getElementById(id)
 const log = (...a) => { el('log').textContent += a.join(' ') + '\n'; console.log(...a) }
 const d = window.disgalmDesktop
@@ -33,11 +33,11 @@ async function gravar(ctx, track, segundos) {
   g.port.onmessage = e => { pedacos[0].push(e.data[0]); pedacos[1].push(e.data[1] || e.data[0]) }
   await new Promise(r => setTimeout(r, segundos * 1000))
   g.disconnect(); fonte.disconnect()
-  const juntar = ps => { const out = new Float32Array(ps.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of ps) { out.set(p, o); o += p.length } return out }
-  return [juntar(pedacos[0]), juntar(pedacos[1])]
+  const concat = ps => { const out = new Float32Array(ps.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of ps) { out.set(p, o); o += p.length } return out }
+  return [concat(pedacos[0]), concat(pedacos[1])]
 }
 
-async function principal() {
+async function main() {
   // ?proprio=1: the app plays 700 Hz through the speakers, like Disgalm
   // playing a viewer's voice. This sound must not enter the capture.
   if (q.get('proprio')) {
@@ -70,15 +70,15 @@ async function principal() {
   // Chromium decodes remote WebRTC audio only when an element is playing it.
   el('a').srcObject = remoto
   el('v').srcObject = remoto
-  log('WebRTC conectado; aquecendo', AQUECER, 's')
-  await new Promise(r => setTimeout(r, AQUECER * 1000))
+  log('WebRTC conectado; aquecendo', WARMUP, 's')
+  await new Promise(r => setTimeout(r, WARMUP * 1000))
 
   const ctx = new AudioContext({ sampleRate: 48000 })
   await ctx.audioWorklet.addModule('/_desktop/teste-worklet.js')
-  log('gravando', SEGUNDOS, 's')
-  const [gLocal, gRemoto] = await Promise.all([
-    gravar(ctx, audio, SEGUNDOS),
-    gravar(ctx, remoto.getAudioTracks()[0], SEGUNDOS),
+  log('gravando', SECONDS, 's')
+  const [gLocal, gRemote] = await Promise.all([
+    gravar(ctx, audio, SECONDS),
+    gravar(ctx, remoto.getAudioTracks()[0], SECONDS),
   ])
   const st = [...(await b.getStats()).values()]
   const video = st.find(s => s.type === 'inbound-rtp' && s.kind === 'video')
@@ -91,14 +91,14 @@ async function principal() {
   log(JSON.stringify(resumo))
   resumo.log = el('log').textContent.trim().split('\n')
   log('local:', await d.teste.salvar('local.wav', wav(gLocal, ctx.sampleRate)))
-  log('recebida:', await d.teste.salvar('recebida.wav', wav(gRemoto, ctx.sampleRate)))
+  log('recebida:', await d.teste.salvar('recebida.wav', wav(gRemote, ctx.sampleRate)))
   await d.teste.salvar('resumo.json', new TextEncoder().encode(JSON.stringify(resumo, null, 2)))
   audio.stop()
   for (const t of tela.getTracks()) t.stop()
   d.teste.fim(0)
 }
 
-principal().catch(async e => {
+main().catch(async e => {
   log('ERRO', e.stack || e)
   await d.teste.salvar('erro.txt', new TextEncoder().encode(String(e.stack || e) + '\n' + el('log').textContent))
   d.teste.fim(1)
