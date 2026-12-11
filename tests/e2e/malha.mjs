@@ -11,7 +11,7 @@ import { readdirSync, writeFileSync } from 'fs'
 const require = createRequire((process.env.PLAYWRIGHT_CORE || process.cwd()).replace(/\/?$/, '/'))
 const { chromium } = require('playwright-core')
 
-const ORIGEM = process.argv[2] || 'http://127.0.0.1:8787'
+const ORIGIN = process.argv[2] || 'http://127.0.0.1:8787'
 const SAIDA = process.argv[3] || '/tmp/disgalm-malha.json'
 const SALA = 'fase0-' + Date.now().toString(36)
 // Chromium downloaded by Playwright on Mac; CHROME selects another.
@@ -20,11 +20,11 @@ const exe = process.env.CHROME || cache + readdirSync(cache).filter(d => d.start
   '/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
 
 const espera = ms => new Promise(r => setTimeout(r, ms))
-const resultado = { origem: ORIGEM, sala: SALA, passos: [] }
+const resultado = { origem: ORIGIN, sala: SALA, passos: [] }
 const passo = (nome, ok, dados) => { resultado.passos.push({ nome, ok, dados }); console.log(ok ? 'OK ' : 'FALHOU', nome, JSON.stringify(dados ?? '')) }
 
 // Fake screen: animated canvas; stereo system audio with distinct L/R tones.
-const falsos = () => {
+const installFakeMedia = () => {
   // Headless without gesture: the noise worklet is not under test.
   localStorage.setItem('disgalm.ruido', 'navegador')
   navigator.mediaDevices.getDisplayMedia = async c => {
@@ -43,7 +43,7 @@ const falsos = () => {
 }
 
 // Reads that work in the new code (pessoas) and base code (pares).
-const LER = `(() => {
+const READ = `(() => {
   const gente = typeof pessoas !== 'undefined' ? pessoas : pares
   return {
     eu: meuId,
@@ -66,25 +66,25 @@ const browser = await chromium.launch({ executablePath: exe, headless: true,
 
 async function aba(nome) {
   const ctx = await browser.newContext({ permissions: ['microphone', 'camera'] })
-  await ctx.addInitScript(falsos)
+  await ctx.addInitScript(installFakeMedia)
   const page = await ctx.newPage()
   const erros = []
   const enviados = []
   page.on('request', r => { if (r.url().includes('/telemetria')) try { enviados.push(...JSON.parse(r.postData()).eventos.map(e => e.evento)) } catch {} })
   page.on('pageerror', e => erros.push(e.message))
-  await page.goto(`${ORIGEM}/?sala=${SALA}&nome=${nome}`)
+  await page.goto(`${ORIGIN}/?sala=${SALA}&nome=${nome}`)
   await page.waitForFunction(() => typeof meuId !== 'undefined' && meuId, null, { timeout: 30000 })
-  return { nome, ctx, page, erros, enviados, ler: () => page.evaluate(LER), run: code => page.evaluate(code) }
+  return { nome, ctx, page, erros, enviados, ler: () => page.evaluate(READ), run: code => page.evaluate(code) }
 }
 
-async function ate(fn, ms = 20000, passoMs = 300) {
+async function ate(fn, ms = 20000, stepMs = 300) {
   const fim = Date.now() + ms
   let ultimo
-  while (Date.now() < fim) { ultimo = await fn(); if (ultimo?.ok) return ultimo; await espera(passoMs) }
+  while (Date.now() < fim) { ultimo = await fn(); if (ultimo?.ok) return ultimo; await espera(stepMs) }
   return ultimo
 }
 
-const conectados = async (abas, n) => ate(async () => {
+const connected = async (abas, n) => ate(async () => {
   const ls = await Promise.all(abas.map(a => a.ler()))
   return { ok: ls.every(l => l.pares.length === n && l.pares.every(p => p.conexao === 'connected')), estados: ls.map(l => l.pares.map(p => p.conexao)) }
 })
@@ -95,14 +95,14 @@ const transceivers = (X, para) => X.run(`(() => { const p = pares.get('${para}')
 
 // Stuck renegotiation left the sharer in have-local-offer with video lacking a
 // mid: screen never reached late joiners or reloads.
-const negociado = t => t.sinal === 'stable' && t.t.every(([mid, kind]) => kind !== 'video' || mid !== null)
+const negotiated = t => t.sinal === 'stable' && t.t.every(([mid, kind]) => kind !== 'video' || mid !== null)
 // Even with screen live at the receiver, renegotiation may still be in progress.
-const negociadoCom = (X, para) => ate(async () => { const t = await transceivers(X, para); return { ok: negociado(t), t } })
+const negotiatedWith = (X, para) => ate(async () => { const t = await transceivers(X, para); return { ok: negotiated(t), t } })
 const quadros = (X, de) => X.run(`(async () => [...(await pares.get('${de}').pc.getStats()).values()]
   .filter(s => s.type === 'inbound-rtp' && s.kind === 'video').reduce((n, s) => n + (s.framesDecoded || 0), 0))()`)
-const quadrosCrescem = async (X, de) => { const q0 = await quadros(X, de); await espera(1500); const q1 = await quadros(X, de); return { ok: q1 > q0, q0, q1 } }
+const framesGrow = async (X, de) => { const q0 = await quadros(X, de); await espera(1500); const q1 = await quadros(X, de); return { ok: q1 > q0, q0, q1 } }
 
-const visto = async (quem, de, cond, ms) => ate(async () => {
+const seen = async (quem, de, cond, ms) => ate(async () => {
   const l = await quem.ler()
   const p = l.pessoas.find(p => p.id === de)
   return { ok: !!p && cond(p), p }
@@ -111,7 +111,7 @@ const visto = async (quem, de, cond, ms) => ate(async () => {
 try {
   const A = await aba('Ana'), B = await aba('Bia'), C = await aba('Caio')
   const idA = (await A.ler()).eu
-  passo('3 abas conectadas em malha', ...Object.values(await conectados([A, B, C], 2)).slice(0, 1), (await conectados([A, B, C], 2)).estados)
+  passo('3 abas conectadas em malha', ...Object.values(await connected([A, B, C], 2)).slice(0, 1), (await connected([A, B, C], 2)).estados)
   const lB = await B.ler()
   passo('canal de telemetria aberto e papéis simétricos', lB.pares.every(p => p.canal === 'open'), lB.pares)
 
@@ -119,14 +119,14 @@ try {
   await A.run('adicionarTela()')
   await A.run('alternarCam()')
   for (const X of [B, C]) {
-    const r = await visto(X, idA, p => p.telasVivas === 1 && p.cam === 1 && p.audios.includes('tela') && p.audios.includes('voz'))
+    const r = await seen(X, idA, p => p.telasVivas === 1 && p.cam === 1 && p.audios.includes('tela') && p.audios.includes('voz'))
     passo(`${X.nome} recebe tela, câmera, voz e som de Ana`, r.ok, r.p)
   }
   // Base has no source registry: this step applies only to the new mesh.
   const locais = (await A.ler()).fontesLocais
-  const telaDe = tipo => locais?.find(f => f[1] === tipo)?.[0].split('/')[0]
+  const screenOf = tipo => locais?.find(f => f[1] === tipo)?.[0].split('/')[0]
   passo('Ana: fontes com tipo, dono e a mesma tela no vídeo e no áudio', !locais ||
-    (telaDe('tela-video') === telaDe('tela-audio') && locais.every(f => f[3] === idA)), locais)
+    (screenOf('tela-video') === screenOf('tela-audio') && locais.every(f => f[3] === idA)), locais)
 
   // separate volumes
   await B.run(`(() => { const g = typeof pessoas !== 'undefined' ? pessoas : pares; const p = g.get('${idA}'); p.volumes.tela = 0.25; aplicarVolumes('${idA}') })()`)
@@ -152,72 +152,72 @@ try {
 
   // multiple screens
   await A.run('adicionarTela()')
-  let r = await visto(B, idA, p => p.telasVivas === 2)
+  let r = await seen(B, idA, p => p.telasVivas === 2)
   passo('segunda tela chega como outra tela', r.ok, r.p)
 
   // recapture (first screen)
   await espera(2000)
-  const medir = () => B.run(`(async () => { const p = pares.get('${idA}'); return { transceivers: p.pc.getTransceivers().length, sdp: p.pc.remoteDescription?.sdp.length,
+  const measure = () => B.run(`(async () => { const p = pares.get('${idA}'); return { transceivers: p.pc.getTransceivers().length, sdp: p.pc.remoteDescription?.sdp.length,
     quadros: [...(await p.pc.getStats()).values()].filter(s => s.type === 'inbound-rtp' && s.kind === 'video').map(s => s.framesDecoded) } })()`)
-  const antes = await medir()
+  const antes = await measure()
   await A.run('recapturar()')
   await espera(2500)
-  const depois = await medir()
-  r = await visto(B, idA, p => p.telasVivas === 2 && p.audios.includes('tela'))
+  const depois = await measure()
+  r = await seen(B, idA, p => p.telasVivas === 2 && p.audios.includes('tela'))
   passo('recaptura mantém as duas telas e o som, sem renegociar', r.ok && depois.transceivers === antes.transceivers &&
     depois.sdp === antes.sdp && depois.quadros.every((q, i) => q > antes.quadros[i]), { antes, depois, p: r.p })
 
   // stop source
   await A.run('pararTela(telas[0])')
   // Only the first screen carries audio: when stopped, its <audio> is removed rather than becoming voice.
-  r = await visto(B, idA, p => p.telasVivas === 1 && p.audios.join() === 'voz')
+  r = await seen(B, idA, p => p.telasVivas === 1 && p.audios.join() === 'voz')
   passo('parar a primeira tela deixa uma, e o som dela sai', r.ok, r.p)
   await A.run('pararCam()')
-  r = await visto(B, idA, p => p.cam === 0)
+  r = await seen(B, idA, p => p.cam === 0)
   passo('parar câmera tira a câmera', r.ok, r.p)
   const ciclos = []
   for (let i = 0; i < 3; i++) {
     await A.run('adicionarTela()')
-    const liga = await visto(B, idA, p => p.telasVivas === 2 && p.audios.join() === 'tela,voz')
+    const liga = await seen(B, idA, p => p.telasVivas === 2 && p.audios.join() === 'tela,voz')
     await A.run('pararTela(telas.at(-1))')
-    const desliga = await visto(B, idA, p => p.telasVivas === 1 && p.audios.join() === 'voz')
+    const desliga = await seen(B, idA, p => p.telasVivas === 1 && p.audios.join() === 'voz')
     ciclos.push([liga.ok, desliga.ok, desliga.p?.audios])
   }
   passo('ligar e parar a tela com som 3 vezes não acumula áudio', ciclos.every(([l, d]) => l && d), ciclos)
 
   // late join
   const D = await aba('Davi')
-  passo('4 abas conectadas', (await conectados([A, B, C, D], 3)).ok, (await conectados([A, B, C, D], 3)).estados)
-  r = await visto(D, idA, p => p.telasVivas === 1 && p.audios.includes('voz'))
+  passo('4 abas conectadas', (await connected([A, B, C, D], 3)).ok, (await connected([A, B, C, D], 3)).estados)
+  r = await seen(D, idA, p => p.telasVivas === 1 && p.audios.includes('voz'))
   const idD = (await D.ler()).eu
-  let n = await negociadoCom(A, idD), q = await quadrosCrescem(D, idA)
+  let n = await negotiatedWith(A, idD), q = await framesGrow(D, idA)
   passo('quem entra tarde recebe a tela e a voz de quem já compartilhava', r.ok && n.ok && q.ok, { p: r.p, AparaD: n.t, quadros: q })
 
   // offer collision: B and C enable cameras at the same time
   await Promise.all([B.run('alternarCam()'), C.run('alternarCam()')])
   const idB = (await B.ler()).eu, idC = (await C.ler()).eu
-  const rb = await visto(C, idB, p => p.cam === 1), rc = await visto(B, idC, p => p.cam === 1)
+  const rb = await seen(C, idB, p => p.cam === 1), rc = await seen(B, idC, p => p.cam === 1)
   passo('câmeras ligadas ao mesmo tempo chegam dos dois lados', rb.ok && rc.ok, { CvêB: rb.p, BvêC: rc.p })
-  const conflitos = (await Promise.all([B, C].map(X => X.run("filaTelemetria.filter(e => ['oferta_ignorada', 'sinal_erro', 'negociacao_erro'].includes(e.evento)).map(e => e.evento)"))))
-  passo('eventos de colisão (informativo)', true, conflitos)
+  const conflicts = (await Promise.all([B, C].map(X => X.run("filaTelemetria.filter(e => ['oferta_ignorada', 'sinal_erro', 'negociacao_erro'].includes(e.evento)).map(e => e.evento)"))))
+  passo('eventos de colisão (informativo)', true, conflicts)
 
   // WebSocket outage: resume with same id and preserved media
-  const pcAntes = await C.run(`pares.get('${idA}').pc.connectionState`)
+  const pcBefore = await C.run(`pares.get('${idA}').pc.connectionState`)
   await C.run('ws.close()')
   const ret = await ate(async () => {
     const l = await C.ler()
     return { ok: l.eu === (await C.run('meuId')) && (await C.run("ws?.readyState")) === 1, eu: l.eu }
   })
   const idCdepois = await C.run('meuId')
-  r = await visto(C, idA, p => p.telasVivas === 1)
-  passo('queda do WS: volta com o mesmo id e mantém a mídia', ret.ok && idCdepois === idC && r.ok && pcAntes === 'connected', { idC, idCdepois, p: r.p })
+  r = await seen(C, idA, p => p.telasVivas === 1)
+  passo('queda do WS: volta com o mesmo id e mantém a mídia', ret.ok && idCdepois === idC && r.ok && pcBefore === 'connected', { idC, idCdepois, p: r.p })
 
   // B's F5: new id, others recreate the connection
   await B.page.reload()
   await B.page.waitForFunction(() => typeof meuId !== 'undefined' && meuId, null, { timeout: 30000 })
-  passo('depois do F5 todos voltam a se conectar', (await conectados([A, B, C, D], 3)).ok, (await conectados([A, B, C, D], 3)).estados)
-  r = await visto(B, idA, p => p.telasVivas === 1 && p.audios.includes('voz'))
-  n = await negociadoCom(A, (await B.ler()).eu); q = await quadrosCrescem(B, idA)
+  passo('depois do F5 todos voltam a se conectar', (await connected([A, B, C, D], 3)).ok, (await connected([A, B, C, D], 3)).estados)
+  r = await seen(B, idA, p => p.telasVivas === 1 && p.audios.includes('voz'))
+  n = await negotiatedWith(A, (await B.ler()).eu); q = await framesGrow(B, idA)
   passo('quem recarregou recebe a tela de Ana de novo', r.ok && n.ok && q.ok, { p: r.p, AparaB: n.t, quadros: q })
 
   // departure

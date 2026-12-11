@@ -8,10 +8,10 @@ const os = require('node:os')
 const path = require('node:path')
 
 const NOME = 'disgalm'
-const TAMANHOS = [256, 512]
+const SIZES = [256, 512]
 
 // Quote Exec arguments containing spaces or quotes, as required by the spec.
-function argumento(s) {
+function argument(s) {
   return /[\s"'\\$`]/.test(s) ? `"${s.replace(/(["\\$`])/g, '\\$1')}"` : s
 }
 
@@ -22,7 +22,7 @@ function entradaDesktop(appimage) {
     'Name=Disgalm',
     'GenericName=Compartilhamento de tela',
     'Comment=Salas de voz e tela da GALM, com o áudio do sistema sem o Discord',
-    `Exec=${argumento(appimage)} %U`,
+    `Exec=${argument(appimage)} %U`,
     `Icon=${NOME}`,
     'Terminal=false',
     'Categories=Network;',
@@ -35,12 +35,12 @@ function entradaDesktop(appimage) {
 }
 
 // Write only changes to avoid needlessly invalidating the icon cache.
-function gravar(arquivo, conteudo) {
+function gravar(file, content) {
   try {
-    if (fs.readFileSync(arquivo).equals(Buffer.from(conteudo))) return false
+    if (fs.readFileSync(file).equals(Buffer.from(content))) return false
   } catch {}
-  fs.mkdirSync(path.dirname(arquivo), { recursive: true })
-  fs.writeFileSync(arquivo, conteudo)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, content)
   return true
 }
 
@@ -48,11 +48,11 @@ function integrarLinux({ nativeImage, icone, appimage = process.env.APPIMAGE, en
   if (process.platform !== 'linux' || !appimage) return
   const dados = env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share')
   try {
-    const imagem = nativeImage.createFromPath(icone)
+    const image = nativeImage.createFromPath(icone)
     const hicolor = path.join(dados, 'icons', 'hicolor')
     let mudou = false
-    for (const px of TAMANHOS) {
-      const png = imagem.resize({ width: px, height: px, quality: 'best' }).toPNG()
+    for (const px of SIZES) {
+      const png = image.resize({ width: px, height: px, quality: 'best' }).toPNG()
       mudou = gravar(path.join(hicolor, `${px}x${px}`, 'apps', `${NOME}.png`), png) || mudou
     }
     // The theme root's mtime invalidates the icon cache.

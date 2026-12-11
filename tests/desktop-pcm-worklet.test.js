@@ -18,26 +18,26 @@ function processador() {
   const p = new Classe({ processorOptions: { taxa: TAXA, canais: 2 } })
   const porta = {}
   p.port.onmessage({ data: { porta } })
-  return { p, avisos, empurrar: quadros => porta.onmessage({ data: pacote(quadros) }) }
+  return { p, avisos, empurrar: quadros => porta.onmessage({ data: pkg(quadros) }) }
 }
 
 // Interleaved stereo packet with a constant value per channel.
-const pacote = quadros => Float32Array.from({ length: quadros * 2 }, (_, i) => (i % 2 ? -0.5 : 0.5))
+const pkg = quadros => Float32Array.from({ length: quadros * 2 }, (_, i) => (i % 2 ? -0.5 : 0.5))
 
-function bloco(p) {
+function block(p) {
   const out = [new Float32Array(128), new Float32Array(128)]
   assert.equal(p.process([], [out]), true)
   return out
 }
 
-const silencioso = out => out[0].every(v => v === 0)
+const silent = out => out[0].every(v => v === 0)
 
 test('starts playback only with 80 ms queued and plays both channels', () => {
   const { p, empurrar } = processador()
   empurrar(480 * 7)                              // 70 ms
-  assert.ok(silencioso(bloco(p)))
+  assert.ok(silent(block(p)))
   empurrar(480)                                  // 80 ms
-  const out = bloco(p)
+  const out = block(p)
   assert.ok(out[0].every(v => v === 0.5) && out[1].every(v => v === -0.5))
 })
 
@@ -47,7 +47,7 @@ test('an empty queue produces silence and a warning, raising target by 20 ms up 
   // Deliver 10 ms and play four blocks (~10.7 ms): the queue periodically runs dry.
   while (engasgos().length < 5) {
     empurrar(480)
-    for (let i = 0; i < 4; i++) bloco(p)
+    for (let i = 0; i < 4; i++) block(p)
   }
   assert.deepEqual(engasgos().map(a => a.alvoMs), [100, 120, 140, 160, 160])
 })
@@ -62,11 +62,11 @@ test('a healthy queue does not underrun', () => {
   const { p, avisos, empurrar } = processador()
   empurrar(480 * 8)
   // 10 ms arrives every 3.75 blocks of 128: deliver 480 every 375 frames played.
-  let tocado = 0, entregue = 480 * 8
+  let played = 0, delivered = 480 * 8
   for (let i = 0; i < 2000; i++) {
-    bloco(p)
-    tocado += 128
-    while (entregue - tocado < 480 * 2) { empurrar(480); entregue += 480 }
+    block(p)
+    played += 128
+    while (delivered - played < 480 * 2) { empurrar(480); delivered += 480 }
   }
   assert.equal(avisos.filter(a => a.engasgo !== undefined).length, 0)
 })
@@ -75,13 +75,13 @@ test('a healthy queue does not underrun', () => {
 // emptied the queue roughly once per minute). The adjustable step holds it.
 test('0.1% clock drift does not empty the queue in 2 minutes', () => {
   const { p, avisos, empurrar } = processador()
-  const producao = 0.999
-  let tocado = 0, entregue = 0
-  empurrar(480 * 8); entregue = 480 * 8
+  const production = 0.999
+  let played = 0, delivered = 0
+  empurrar(480 * 8); delivered = 480 * 8
   for (let i = 0; i < TAXA * 120 / 128; i++) {
-    bloco(p)
-    tocado += 128
-    while (entregue < (tocado + 480 * 8) * producao) { empurrar(480); entregue += 480 }
+    block(p)
+    played += 128
+    while (delivered < (played + 480 * 8) * production) { empurrar(480); delivered += 480 }
   }
   assert.equal(avisos.filter(a => a.engasgo !== undefined).length, 0)
   const filaMs = p.n * 1000 / TAXA

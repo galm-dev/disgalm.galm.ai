@@ -12,7 +12,7 @@ const { promisify } = require('node:util')
 
 const run = promisify(execFile)
 const SAIDA = 'disgalm_captura'
-const ROTULO = 'Disgalm_SemDiscord'
+const LABEL = 'Disgalm_SemDiscord'
 
 async function pactl(...args) {
   return (await run('pactl', args)).stdout.trim()
@@ -36,15 +36,15 @@ function processos() {
 
 // PIDs of trees to exclude: the app itself and every process named Discord
 // (Discord, DiscordPTB, DiscordCanary), including descendants.
-function excluidos(pidApp, padrao) {
+function excludedIds(pidApp, padrao) {
   const procs = processos()
-  const raizes = new Set([pidApp])
-  for (const [pid, p] of procs) if (padrao.test(p.nome)) raizes.add(pid)
+  const roots = new Set([pidApp])
+  for (const [pid, p] of procs) if (padrao.test(p.nome)) roots.add(pid)
   const fora = new Set()
   for (const [pid] of procs) {
-    for (let atual = pid, passos = 0; atual > 1 && passos < 64; passos++) {
-      if (raizes.has(atual)) { fora.add(pid); break }
-      atual = procs.get(atual)?.ppid ?? 0
+    for (let current = pid, passos = 0; current > 1 && passos < 64; passos++) {
+      if (roots.has(current)) { fora.add(pid); break }
+      current = procs.get(current)?.ppid ?? 0
     }
   }
   return fora
@@ -57,22 +57,22 @@ function planejar(dump, fora, padrao) {
   const nos = dump.filter(o => o.type === 'PipeWire:Interface:Node')
   const alvo = nos.find(o => props(o)['node.name'] === SAIDA)
   if (!alvo) return null
-  const portas = dump.filter(o => o.type === 'PipeWire:Interface:Port')
+  const ports = dump.filter(o => o.type === 'PipeWire:Interface:Port')
   const entradas = {}
-  for (const p of portas)
+  for (const p of ports)
     if (props(p)['node.id'] === alvo.id && props(p)['port.direction'] === 'in') entradas[props(p)['audio.channel']] = p.id
   // Not every node has a PID (pw-play, qemu): use its owning client's PID,
   // populated by the server itself (pipewire.sec.pid).
-  const pidDoCliente = new Map(dump.filter(o => o.type === 'PipeWire:Interface:Client').map(c =>
+  const clientPid = new Map(dump.filter(o => o.type === 'PipeWire:Interface:Client').map(c =>
     [c.id, Number(props(c)['application.process.id'] || props(c)['pipewire.sec.pid'])]))
   const querido = []
   for (const n of nos) {
     const pr = props(n)
     if (pr['media.class'] !== 'Stream/Output/Audio') continue
-    const pid = Number(pr['application.process.id']) || pidDoCliente.get(Number(pr['client.id']))
+    const pid = Number(pr['application.process.id']) || clientPid.get(Number(pr['client.id']))
     if (fora.has(pid) || padrao.test(pr['application.process.binary'] || '') || padrao.test(pr['application.name'] || ''))
       continue
-    for (const p of portas) {
+    for (const p of ports) {
       if (props(p)['node.id'] !== n.id || props(p)['port.direction'] !== 'out') continue
       const canal = props(p)['audio.channel']
       const destinos = canal === 'MONO' ? ['FL', 'FR'] : [canal]
@@ -87,7 +87,7 @@ function planejar(dump, fora, padrao) {
 
 // Capture modules left by a crashed run. Only those named for this app:
 // Sunshine, for example, also uses null sinks.
-async function limparSobras() {
+async function clearLeftovers() {
   for (const l of (await pactl('list', 'short', 'modules')).split('\n')) {
     const [id, , args = ''] = l.split('\t')
     if (args.includes(`sink_name=${SAIDA}`) || args.includes(`source_name=${SAIDA}_fonte`))
@@ -96,51 +96,51 @@ async function limparSobras() {
 }
 
 async function abrir({ pidApp, padrao = /^discord/i, aoAviso = () => {} }) {
-  await limparSobras()
+  await clearLeftovers()
   const antes = await pactl('get-default-sink')
-  const modulos = []
-  modulos.push(await pactl('load-module', 'module-null-sink', `sink_name=${SAIDA}`,
+  const modules = []
+  modules.push(await pactl('load-module', 'module-null-sink', `sink_name=${SAIDA}`,
     `sink_properties=device.description=Disgalm_captura node.passive=true`))
-  modulos.push(await pactl('load-module', 'module-remap-source', `master=${SAIDA}.monitor`,
-    `source_name=${SAIDA}_fonte`, `source_properties=device.description=${ROTULO}`))
+  modules.push(await pactl('load-module', 'module-remap-source', `master=${SAIDA}.monitor`,
+    `source_name=${SAIDA}_fonte`, `source_properties=device.description=${LABEL}`))
   // The virtual output must not become default: system sound would leave the speakers.
   if ((await pactl('get-default-sink')) !== antes) await pactl('set-default-sink', antes)
 
   let parado = false
   const ligadas = new Set()
-  async function sincronizar() {
+  async function sync() {
     const dump = JSON.parse((await run('pw-dump', [], { maxBuffer: 64 << 20 })).stdout)
-    const plano = planejar(dump, excluidos(pidApp, padrao), padrao)
-    if (!plano) return
+    const plan = planejar(dump, excludedIds(pidApp, padrao), padrao)
+    if (!plan) return
     const chave = ([a, b]) => `${a}:${b}`
-    const querido = new Set(plano.querido.map(chave))
-    for (const l of plano.atuais) if (!querido.has(chave(l))) await run('pw-link', ['-d', String(l[0]), String(l[1])]).catch(() => {})
-    const atuais = new Set(plano.atuais.map(chave))
-    for (const l of plano.querido) if (!atuais.has(chave(l))) await run('pw-link', [String(l[0]), String(l[1])]).catch(() => {})
+    const querido = new Set(plan.querido.map(chave))
+    for (const l of plan.atuais) if (!querido.has(chave(l))) await run('pw-link', ['-d', String(l[0]), String(l[1])]).catch(() => {})
+    const atuais = new Set(plan.atuais.map(chave))
+    for (const l of plan.querido) if (!atuais.has(chave(l))) await run('pw-link', [String(l[0]), String(l[1])]).catch(() => {})
     const agora = [...querido].sort().join(',')
     if (agora !== [...ligadas].sort().join(',')) {
       ligadas.clear(); for (const k of querido) ligadas.add(k)
-      aoAviso(`${plano.querido.length} canais ligados à captura`)
+      aoAviso(`${plan.querido.length} canais ligados à captura`)
     }
   }
-  const laco = async () => {
+  const pollLoop = async () => {
     while (!parado) {
-      await sincronizar().catch(e => aoAviso(`PipeWire: ${e.message}`))
+      await sync().catch(e => aoAviso(`PipeWire: ${e.message}`))
       await new Promise(r => setTimeout(r, 1000))
     }
   }
-  laco()
+  pollLoop()
 
   return {
-    rotulo: ROTULO,
+    rotulo: LABEL,
     async fechar() {
       parado = true
-      for (const m of modulos.splice(0).reverse()) await pactl('unload-module', m).catch(() => {})
+      for (const m of modules.splice(0).reverse()) await pactl('unload-module', m).catch(() => {})
     },
     // App exit cannot wait for a promise.
     fecharJa() {
       parado = true
-      for (const m of modulos.splice(0).reverse()) {
+      for (const m of modules.splice(0).reverse()) {
         try { execFileSync('pactl', ['unload-module', m]) } catch {}
       }
     },

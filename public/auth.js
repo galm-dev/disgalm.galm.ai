@@ -19,7 +19,7 @@
   let guestRoom = null
   let guestPending = false
   let profile = null
-  let noNavegador = false
+  let inBrowser = false
   // Desktop app: login opens in the system browser and returns to the app via
   // a local server on 127.0.0.1. State carries the port; the PKCE verifier
   // stays in the app, so the code passing through the browser cannot work alone.
@@ -31,7 +31,7 @@
     const guest = document.getElementById('guest-entry')
     if (!state || !login || !guest) return
     const authenticated = !!tokens
-    state.textContent = authenticated ? 'Conectado com GALM' : noNavegador ?
+    state.textContent = authenticated ? 'Conectado com GALM' : inBrowser ?
       'Continue o login no navegador que abriu. Se não abriu, clique em Entrar de novo.' : guestRoom ?
       `Convite para a sala ${guestRoom} · acesso válido por 24 horas` : guestPending ?
       'Verificando convite…' : error || 'Entre com sua conta GALM ou abra um convite.'
@@ -139,7 +139,7 @@
       code_challenge_method: 'S256' })
     if (!desktop) return location.assign(url.href)
     await desktop.abrir(url.href, state)
-    noNavegador = true
+    inBrowser = true
     showStatus()
   }
 

@@ -286,10 +286,10 @@
     // outage preceded or followed a path change. The whole buffer goes to the report.
     const eventos = []
     const log = (...a) => {
-      const linha = `${new Date().toISOString().slice(11, 23)} ${a.join(' ')}`
-      eventos.push(linha)
+      const line = `${new Date().toISOString().slice(11, 23)} ${a.join(' ')}`
+      eventos.push(line)
       if (eventos.length > 2000) eventos.shift()
-      $('log').textContent += linha + '\n'
+      $('log').textContent += line + '\n'
       $('log').scrollTop = 1e9
     }
 
@@ -297,7 +297,7 @@
     // The log above exists only in the affected tab. These events go to the
     // Worker (/telemetria), which forwards to Better Stack. No name, email, IP,
     // SDP or credential: peers appear by room connection id.
-    const NAVEGADOR = (() => {
+    const BROWSER = (() => {
       const nav = globalThis.navigator, ua = nav?.userAgent || ''
       const nome = nav?.brave ? 'Brave' : /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera'
         : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'outro'
@@ -307,45 +307,45 @@
       return `${nome} ${versao} ${so}`
     })()
     const filaTelemetria = []
-    function telemetria(evento, campos = {}) {
+    function telemetria(evento, fields = {}) {
       const rede = globalThis.navigator?.connection
-      filaTelemetria.push({ dt: new Date().toISOString(), evento, eu: meuId ?? null, nav: NAVEGADOR,
-        rede: rede?.type ?? rede?.effectiveType ?? null, ...campos })
+      filaTelemetria.push({ dt: new Date().toISOString(), evento, eu: meuId ?? null, nav: BROWSER,
+        rede: rede?.type ?? rede?.effectiveType ?? null, ...fields })
       if (filaTelemetria.length > 300) filaTelemetria.splice(0, filaTelemetria.length - 300)
-      if (filaTelemetria.length >= 50) enviarTelemetria()
+      if (filaTelemetria.length >= 50) sendTelemetry()
     }
     // saindo: the page is closing and there is no time to renew the token.
-    async function enviarTelemetria(saindo) {
+    async function sendTelemetry(leaving) {
       if (!filaTelemetria.length || !sala || typeof fetch !== 'function') return
       const cod = sala.cod
       const lote = filaTelemetria.splice(0, 100)
       let token = null
       try {
         if (!disgalmAuth.isGuest(cod))
-          token = saindo ? disgalmAuth.currentToken() : await disgalmAuth.accessToken()
+          token = leaving ? disgalmAuth.currentToken() : await disgalmAuth.accessToken()
       } catch {}
       fetch(`/telemetria?sala=${encodeURIComponent(cod)}`, {
         method: 'POST', keepalive: true, body: JSON.stringify({ eventos: lote }),
         headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
       }).catch(() => {})
     }
-    setInterval(() => enviarTelemetria(), 10_000)
-    let medindoQuadros = false
+    setInterval(() => sendTelemetry(), 10_000)
+    let measuringFrames = false
     setInterval(async () => {
-      if (medindoQuadros || !sala || !telas.length && ![...pessoas.values()].some(p => p.telas.size)) return
-      medindoQuadros = true
-      const chamada = sala, atual = transporte
+      if (measuringFrames || !sala || !telas.length && ![...pessoas.values()].some(p => p.telas.size)) return
+      measuringFrames = true
+      const chamada = sala, current = transporte
       try {
-        await medirQuadrosTela(fontes, pessoas, atual, () => chamada === sala && atual === transporte, telemetria)
+        await medirQuadrosTela(fontes, pessoas, current, () => chamada === sala && current === transporte, telemetria)
       } catch (e) {
-        if (sala === chamada && atual === transporte) telemetria('amostra_tela_falhou', { erro: e.name })
+        if (sala === chamada && current === transporte) telemetria('amostra_tela_falhou', { erro: e.name })
       }
-      finally { medindoQuadros = false }
+      finally { measuringFrames = false }
     }, 15_000)
     addEventListener('pagehide', e => {
-      if (!e?.persisted) encerrarCiclosTela('pagina_fechada')
+      if (!e?.persisted) endScreenCycles('pagina_fechada')
       transporte.relatarUso()
-      enviarTelemetria(true)
+      sendTelemetry(true)
     })
 
     // Screen quality presets. Bitrate deliberately GOES WITH resolution and fps:
@@ -365,8 +365,8 @@
     function bitrateAutomatico(w, h, fps) {
       const pixels = w * h
       const base = pixels >= 3840 * 2160 ? 22000 : pixels >= 2560 * 1440 ? 14000 : pixels >= 1920 * 1080 ? 8000 : 5000
-      const fator = fps <= 10 ? 0.4 : fps <= 30 ? 1 : fps <= 60 ? 1.5 : 2.25
-      return Math.min(35000, Math.max(2500, Math.round(base * fator / 500) * 500))
+      const factor = fps <= 10 ? 0.4 : fps <= 30 ? 1 : fps <= 60 ? 1.5 : 2.25
+      return Math.min(35000, Math.max(2500, Math.round(base * factor / 500) * 500))
     }
 
     const PRESETS = {
@@ -377,18 +377,18 @@
       jogo:     { captura: { w: 2560, h: 1440, fps: 60,  hint: 'motion' }, envio: { kbps: 18000 } },
       max:      { captura: { w: 3840, h: 2160, fps: 60,  hint: 'motion' }, envio: { kbps: 30000 } },
     }
-    const CODECS_OPCOES = {
+    const CODEC_OPTIONS = {
       auto: ['video/av1', 'video/vp9', 'video/vp8', 'video/h264'],
       vp9:  ['video/vp9', 'video/av1', 'video/vp8', 'video/h264'],
       vp8:  ['video/vp8', 'video/vp9', 'video/av1', 'video/h264'],
       h264: ['video/h264', 'video/av1', 'video/vp9', 'video/vp8'],
     }
-    const ordemCodecs = () => CODECS_OPCOES[$('codec')?.value] ?? CODECS_OPCOES.auto
-    const copiarPreset = p => ({ captura: { ...p.captura }, envio: { ...p.envio } })
-    let qualidade = copiarPreset(PRESETS.equil)
+    const ordemCodecs = () => CODEC_OPTIONS[$('codec')?.value] ?? CODEC_OPTIONS.auto
+    const copyPreset = p => ({ captura: { ...p.captura }, envio: { ...p.envio } })
+    let qualidade = copyPreset(PRESETS.equil)
     // Faces move: frames matter more than sharpness and do not need screen bitrate.
     const CAMERA = { captura: { w: 1280, h: 720, fps: 30, hint: 'motion' }, envio: { kbps: 800 } }
-    const AUDIO_ENVIO = {
+    const AUDIO_SEND = {
       mic: { audio: true, maxBitrate: 48_000, networkPriority: 'high' },
       'tela-audio': { audio: true, maxBitrate: 128_000, networkPriority: 'medium' },
     }
@@ -404,14 +404,14 @@
     const perfil = { nome: '', foto: null, conta: '', email: '' }
 
     // No mic is equivalent to muted from a tile viewer's perspective.
-    const estouMudo = () => !micStream || !micStream.getAudioTracks()[0]?.enabled
+    const amMuted = () => !micStream || !micStream.getAudioTracks()[0]?.enabled
 
     // What this tab publishes as logical sources (fontes.js). micStream,
     // camStream and telas remain capture; the transport sees only sources.
     const fontes = disgalmFontes.criarRegistro()
-    let fonteMic = null
+    let micSource = null
 
-    function cicloTela(f, acao, motivo) {
+    function screenCycle(f, acao, motivo) {
       if (!sala || f?.tipo !== 'tela-video') return
       if (acao === 'inicio' || acao === 'recaptura') f.inicioCaptura = Date.now()
       const s = f.track.getSettings?.() || {}
@@ -420,20 +420,20 @@
         largura: s.width, altura: s.height, fpsConfigurado: s.frameRate, fpsPedido: qualidade.captura.fps })
     }
 
-    function encerrarCiclosTela(motivo) {
-      for (const f of fontes.lista()) cicloTela(f, 'fim', motivo)
+    function endScreenCycles(motivo) {
+      for (const f of fontes.lista()) screenCycle(f, 'fim', motivo)
     }
 
     // Room occupants as shown by the interface: name, photo, announced state
     // and received media. Connections belong to the transport, not this map.
     const pessoas = new Map()
-    const nomeDe = id => pessoas.get(id)?.nome ?? nomes.get(id)
+    const nameOf = id => pessoas.get(id)?.nome ?? nomes.get(id)
 
     // Room hooks shared by mesh and SFU. Welcome selects the transport; outside
     // SFU trial rooms, always use mesh.
     const ganchos = {
       meuId: () => meuId,
-      nome: nomeDe,
+      nome: nameOf,
       ice: () => ice,
       soRelay: () => $('sorelay').checked,
       ordemCodecs,
@@ -441,11 +441,11 @@
       sinalizacaoAberta: () => ws?.readyState === 1,
       fontes,
       log: (...a) => log(...a),
-      telemetria: (evento, campos) => telemetria(evento, campos),
+      telemetria: (evento, fields) => telemetria(evento, fields),
       pessoaConectando: (id, nome) => novaPessoa(id, nome),
       pessoaDesconectando: (id, p) => {
         // Departing peers take samples with them; the report still needs them.
-        saidos.push({ ...estadoPar([id, p]), saiuEm: new Date().toISOString() })
+        saidos.push({ ...peerState([id, p]), saiuEm: new Date().toISOString() })
         if (saidos.length > 8) saidos.shift()
         informarRelay(id, p)
       },
@@ -453,9 +453,9 @@
       pessoaReconectada: id => { anunciar(id); redividir() },
       trackRecebida: (id, track, stream) => receberTrack(id, track, stream),
       conexaoMudou: () => limparAusentes(),
-      amostrar: (id, pc, anteriores) => atualizarVideo(id, pc, anteriores),
+      amostrar: (id, pc, previousStats) => atualizarVideo(id, pc, previousStats),
       relayUsado: (id, p) => informarRelay(id, p),
-      aviso: codigo => avisar(codigo),
+      aviso: codigo => warn(codigo),
     }
     let transporte = criarTransporteMesh(ganchos)
     // id → mesh connection map for diagnostics and reporting. Empty in SFU,
@@ -479,7 +479,7 @@
         // video. The sender announces each streamId.
         camera: !!camStream,
         idCam: camStream?.id || null,
-        mudo: estouMudo(),
+        mudo: amMuted(),
         surdo,
         // The Worker knows only the join name; mid-call renames are announced
         // here along with the account photo.
@@ -496,7 +496,7 @@
 
     // ---------- local media ----------
 
-    async function listarLoopback() {
+    async function listLoopback() {
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput')
       $('loopdev').innerHTML = '<option value="">áudio do sistema: nenhum</option>' +
         devs.map(d => `<option value="${d.deviceId}">${d.label || 'sem label'}</option>`).join('')
@@ -506,31 +506,31 @@
 
     // Chromium ids "default" and "communications" duplicate real devices, and
     // the system default is already the first option.
-    async function listarMics() {
+    async function listMics() {
       const devs = (await navigator.mediaDevices.enumerateDevices())
         .filter(d => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId))
       $('micdev').innerHTML = '<option value="">Padrão do sistema</option>' +
         devs.map(d => `<option value="${d.deviceId}">${d.label || 'microfone'}</option>`).join('')
-      const escolhido = disgalmRuido.microfone()
-      $('micdev').value = devs.some(d => d.deviceId === escolhido) ? escolhido : ''
+      const chosen = disgalmRuido.microfone()
+      $('micdev').value = devs.some(d => d.deviceId === chosen) ? chosen : ''
     }
 
-    async function abrirMic() {
+    async function openMic() {
       const aberto = await disgalmRuido.abrir(undefined, e => log(`RNNoise indisponível (${e.name}: ${e.message}) — usando o filtro do navegador`))
       log(`microfone: ${aberto.dispositivo.rotulo || 'sem nome'}, supressão de ruído ${aberto.modo}`)
       return aberto
     }
 
-    function pararMic() {
-      if (fonteMic) { transporte.parar(fonteMic); fontes.fechar(fonteMic) }
-      fonteMic = null
+    function stopMic() {
+      if (micSource) { transporte.parar(micSource); fontes.fechar(micSource) }
+      micSource = null
       mic?.parar()
       mic = null
       micStream = null
     }
 
     // The log shows only the error name; call participants need actionable guidance.
-    function motivoMic(e) {
+    function micReason(e) {
       if (e?.name === 'NotAllowedError')
         return 'O navegador bloqueou o microfone. Libere no ícone à esquerda do endereço (ou em Ajustes do Sistema → Privacidade e Segurança → Microfone) e recarregue a página.'
       if (e?.name === 'NotFoundError') return 'Nenhum microfone encontrado.'
@@ -538,19 +538,19 @@
       return ''
     }
 
-    async function pegarMic() {
+    async function getMic() {
       try {
-        mic = await abrirMic()
+        mic = await openMic()
         micStream = mic.stream
         micStream.getAudioTracks()[0].enabled = !$('b-mic').classList.contains('cortado')
-        fonteMic = fontes.abrir('mic', micStream.getAudioTracks()[0], micStream)
+        micSource = fontes.abrir('mic', micStream.getAudioTracks()[0], micStream)
         $('b-mic').disabled = false
-        medirFala('local', micStream)
+        measureSpeech('local', micStream)
       } catch (e) {
         mic = null
         micStream = null
         log(`microfone indisponível (${e.name}) — entrando sem voz`)
-        if (motivoMic(e)) $('ui-notice').textContent = motivoMic(e)
+        if (micReason(e)) $('ui-notice').textContent = micReason(e)
         $('b-mic').disabled = true
         controle('b-mic', 'Microfone indisponível')
       }
@@ -559,30 +559,30 @@
     // Change filter or microphone during a call without renegotiating, like recapture.
     async function trocarFiltroMic(modo) {
       disgalmRuido.definirModo(modo)
-      await reabrirMic()
+      await reopenMic()
     }
 
-    async function trocarMicrofone(id) {
+    async function switchMicrophone(id) {
       disgalmRuido.definirMicrofone(id)
-      await reabrirMic()
+      await reopenMic()
     }
 
-    async function reabrirMic() {
+    async function reopenMic() {
       if (!micStream) return
-      pararTesteMic()
-      const antigo = mic
-      const novo = await abrirMic()
-      const tAntiga = micStream.getAudioTracks()[0]
-      const tNova = novo.stream.getAudioTracks()[0]
-      tNova.enabled = tAntiga.enabled
-      if (fonteMic) {
-        await transporte.substituir(fonteMic, tNova)
-        fontes.substituir(fonteMic, tNova, novo.stream)
+      stopMicTest()
+      const old = mic
+      const novo = await openMic()
+      const tOld = micStream.getAudioTracks()[0]
+      const tNew = novo.stream.getAudioTracks()[0]
+      tNew.enabled = tOld.enabled
+      if (micSource) {
+        await transporte.substituir(micSource, tNew)
+        fontes.substituir(micSource, tNew, novo.stream)
       }
       mic = novo
       micStream = novo.stream
-      antigo.parar()
-      medirFala('local', micStream)
+      old.parar()
+      measureSpeech('local', micStream)
       $('ruido').value = novo.modo
     }
 
@@ -591,19 +591,19 @@
     // becomes apparent on playback at rest. With a neural filter, record the
     // same segment before and after filtering. It stays in tab memory only.
     let teste = null
-    const urlsTeste = []
+    const testUrls = []
 
-    function formatoGravacao() {
+    function recordingFormat() {
       return ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4']
         .find(t => MediaRecorder.isTypeSupported(t)) || ''
     }
 
-    async function iniciarTesteMic() {
+    async function startMicTest() {
       // Outside a room no mic is open; open one only for the test.
-      const proprio = mic ? null : await abrirMic()
+      const proprio = mic ? null : await openMic()
       const fonte = mic || proprio
       const tap = fonte.tapar()
-      const mimeType = formatoGravacao()
+      const mimeType = recordingFormat()
       const gravar = (stream, nome) => {
         const pedacos = []
         const rec = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 128000 })
@@ -627,21 +627,21 @@
       $('ruido').disabled = true
     }
 
-    async function pararTesteMic() {
+    async function stopMicTest() {
       if (!teste) return
       const { faixas, tap, proprio, relogio } = teste
       teste = null
       clearInterval(relogio)
       for (const f of faixas) if (f.rec.state !== 'inactive') f.rec.stop()
-      const gravadas = await Promise.all(faixas.map(f => f.pronto))
+      const recorded = await Promise.all(faixas.map(f => f.pronto))
       tap.soltar()
       proprio?.parar()
-      for (const u of urlsTeste.splice(0)) URL.revokeObjectURL(u)
-      $('mic-test-result').replaceChildren(...gravadas.map(({ nome, blob }) => {
+      for (const u of testUrls.splice(0)) URL.revokeObjectURL(u)
+      $('mic-test-result').replaceChildren(...recorded.map(({ nome, blob }) => {
         const url = URL.createObjectURL(blob)
-        urlsTeste.push(url)
-        const linha = document.createElement('div')
-        linha.className = 'mic-test-faixa'
+        testUrls.push(url)
+        const line = document.createElement('div')
+        line.className = 'mic-test-faixa'
         const rotulo = document.createElement('span')
         rotulo.textContent = nome
         const audio = document.createElement('audio')
@@ -656,8 +656,8 @@
         }
         // Playing one track pauses the other: comparison needs one at a time.
         audio.onplay = () => { for (const a of $('mic-test-result').querySelectorAll('audio')) if (a !== audio) a.pause() }
-        linha.append(rotulo, audio)
-        return linha
+        line.append(rotulo, audio)
+        return line
       }))
       $('b-gravar').textContent = 'Gravar de novo'
       $('b-gravar').classList.remove('perigo')
@@ -665,7 +665,7 @@
       $('ruido').disabled = false
     }
 
-    async function listarCams() {
+    async function listCams() {
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput')
       $('camdev').innerHTML = devs.map(d => `<option value="${d.deviceId}">${d.label || 'câmera'}</option>`).join('')
       $('camdev').hidden = devs.length < 2      // show picker only when there is a choice
@@ -673,7 +673,7 @@
 
     // Phone camera: 'user' is front and 'environment' is rear. The flip button
     // appears only when the browser reports facing, which desktop does not.
-    let ladoCam = 'user'
+    let camSide = 'user'
 
     async function alternarCam(lado) {
       if (camStream) return pararCam()
@@ -682,7 +682,7 @@
       const c = CAMERA.captura
       camStream = await navigator.mediaDevices.getUserMedia({
         video: {
-          ...(dev ? { deviceId: { exact: dev } } : { facingMode: lado || ladoCam }),
+          ...(dev ? { deviceId: { exact: dev } } : { facingMode: lado || camSide }),
           width: { ideal: c.w }, height: { ideal: c.h }, frameRate: { ideal: c.fps },
         },
       })
@@ -694,10 +694,10 @@
       controle('b-cam', 'Desligar câmera')
       // Labels exist only after permission. If enumeration fails, the camera is
       // already published and still needs to appear and be announced.
-      await listarCams().catch(() => {})
+      await listCams().catch(() => {})
       const cfg = t.getSettings()
       if (cfg.deviceId) $('camdev').value = cfg.deviceId
-      ladoCam = cfg.facingMode || ladoCam
+      camSide = cfg.facingMode || camSide
       $('b-virar').hidden = !cfg.facingMode || $('camdev').options.length < 2
       telemetria('camera', { ligada: true, lado: cfg.facingMode ?? null, res: `${cfg.width}x${cfg.height}`, pares: pessoas.size })
       desenharTile('local')
@@ -718,15 +718,15 @@
       desenharTile('local')
       // With screen, the stage stays local but without the stopped camera in
       // the center or thumbnail. The swap ends too: re-enabling puts it in the corner.
-      if (foco === 'local') { camNoCentro = false; focar(telas.length ? 'local' : proximoComVideo()) }
+      if (foco === 'local') { camNoCentro = false; focar(telas.length ? 'local' : nextWithVideo()) }
       anunciar()
-      atualizarDiag()
+      updateDiag()
     }
 
     // Desktop app (desktop/): system audio may come from native loopback, which
     // excludes Discord. On the web disgalmDesktop is absent and nothing changes.
     const desktop = globalThis.disgalmDesktop
-    const usarSemDiscord = () => !!desktop?.audioSemDiscord?.disponivel && $('semdiscord').checked
+    const useWithoutDiscord = () => !!desktop?.audioSemDiscord?.disponivel && $('semdiscord').checked
     async function audioSemDiscord() {
       try {
         return await (await import('/_desktop/audio-nativo.js')).abrirAudioSemDiscord(log)
@@ -739,13 +739,13 @@
     async function adicionarTela() {
       const q = qualidade.captura
       // Request audio only if no open screen already carries system audio.
-      const comAudio = !telas.some(t => t.getAudioTracks().length)
-      const nativo = comAudio && usarSemDiscord() ? await audioSemDiscord() : null
+      const withAudio = !telas.some(t => t.getAudioTracks().length)
+      const nativo = withAudio && useWithoutDiscord() ? await audioSemDiscord() : null
       let tela
       try {
         tela = await navigator.mediaDevices.getDisplayMedia({
           video: { width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps } },
-          audio: comAudio && !nativo,
+          audio: withAudio && !nativo,
         })
       } catch (e) {
         nativo?.stop()
@@ -753,7 +753,7 @@
       }
       if (nativo) tela.addTrack(nativo)
 
-      if (comAudio && tela.getAudioTracks().length === 0) {
+      if (withAudio && tela.getAudioTracks().length === 0) {
         const dev = $('loopdev').value
         if (dev) {
           const s = await navigator.mediaDevices.getUserMedia({
@@ -770,19 +770,19 @@
 
       for (const t of tela.getTracks()) {
         t.contentHint = t.kind === 'video' ? q.hint : 'music'
-        t.onended = () => pararTelaPeloNavegador(tela)
+        t.onended = () => stopScreenFromBrowser(tela)
       }
       telas.push(tela)
       // Video and audio from the same screen share its logical screen id.
-      const idTela = fontes.novaTela()
+      const screenId = fontes.novaTela()
       for (const t of tela.getTracks()) {
-        const f = fontes.abrir(t.kind === 'video' ? 'tela-video' : 'tela-audio', t, tela, { tela: idTela })
-        cicloTela(f, 'inicio')
+        const f = fontes.abrir(t.kind === 'video' ? 'tela-video' : 'tela-audio', t, tela, { tela: screenId })
+        screenCycle(f, 'inicio')
         transporte.publicar(f)
       }
       atualizarBotoesTela()
       desenharTile('local')
-      telaVista.set('local', tela.id)
+      seenScreen.set('local', tela.id)
       focar('local')
       anunciar()
       aplicarQualidade()
@@ -801,26 +801,26 @@
         audio: tela.getAudioTracks().length > 0 && !nativo,
       })
 
-      const trocar = async (antigo, novoT) => {
-        if (!novoT) return
-        const fonte = antigo && fontes.porTrack(antigo)
+      const trocar = async (old, newT) => {
+        if (!newT) return
+        const fonte = old && fontes.porTrack(old)
         if (fonte) {
-          await transporte.substituir(fonte, novoT)
-          cicloTela(fonte, 'fim', 'recaptura')
-          fontes.substituir(fonte, novoT)
-          cicloTela(fonte, 'recaptura')
+          await transporte.substituir(fonte, newT)
+          screenCycle(fonte, 'fim', 'recaptura')
+          fontes.substituir(fonte, newT)
+          screenCycle(fonte, 'recaptura')
         }
-        if (antigo) { tela.removeTrack(antigo); antigo.stop() }
-        tela.addTrack(novoT)
+        if (old) { tela.removeTrack(old); old.stop() }
+        tela.addTrack(newT)
       }
 
-      const vNovo = novo.getVideoTracks()[0]
-      vNovo.contentHint = q.hint
-      vNovo.onended = () => pararTelaPeloNavegador(tela)
-      await trocar(tela.getVideoTracks()[0], vNovo)
+      const vNew = novo.getVideoTracks()[0]
+      vNew.contentHint = q.hint
+      vNew.onended = () => stopScreenFromBrowser(tela)
+      await trocar(tela.getVideoTracks()[0], vNew)
 
-      const aNovo = novo.getAudioTracks()[0]
-      if (aNovo) { aNovo.contentHint = 'music'; aNovo.onended = () => pararTelaPeloNavegador(tela); await trocar(tela.getAudioTracks()[0], aNovo) }
+      const aNew = novo.getAudioTracks()[0]
+      if (aNew) { aNew.contentHint = 'music'; aNew.onended = () => stopScreenFromBrowser(tela); await trocar(tela.getAudioTracks()[0], aNew) }
 
       atualizarBotoesTela()
       desenharTile('local')
@@ -834,14 +834,14 @@
       if (i < 0) return
       telas.splice(i, 1)
       for (const f of fontes.doStream(tela)) {
-        cicloTela(f, 'fim', motivo)
+        screenCycle(f, 'fim', motivo)
         transporte.parar(f)
         fontes.fechar(f)
       }
       for (const t of tela.getTracks()) t.stop()
       atualizarBotoesTela()
       desenharTile('local')
-      if (foco === 'local') focar(telas.length ? 'local' : proximoComVideo())
+      if (foco === 'local') focar(telas.length ? 'local' : nextWithVideo())
       anunciar()
       if (telas.length) aplicarQualidade()
     }
@@ -850,12 +850,12 @@
     // "Parar de compartilhar" in the browser bar ends the track without the
     // menu; sound comes from here. Video and audio end together, but only the
     // first finds the screen, so sound plays once.
-    const pararTelaPeloNavegador = tela => mexerNasTelas(() => pararTela(tela, 'track_encerrada'))
+    const stopScreenFromBrowser = tela => withScreenChangeSound(() => pararTela(tela, 'track_encerrada'))
 
     // Without its type, "Tela 2" does not identify what to stop. displaySurface
     // gives the type; the track label helps only when it is a name (window
     // title), not an id like "screen:1:0".
-    function rotuloTela(t) {
+    function screenLabel(t) {
       const v = t.getVideoTracks()[0]
       const tipo = { monitor: 'Monitor inteiro', window: 'Janela', browser: 'Aba' }[v?.getSettings?.().displaySurface] || ''
       const nome = /\s/.test(v?.label || '') ? v.label : ''
@@ -871,19 +871,19 @@
       $('b-tela').setAttribute('aria-expanded', String(!$('menu-telas').hidden))
       $('menu-telas').innerHTML = telas.map((t, i) =>
         `<div class="menu-tela"><span><strong>Tela ${i + 1}</strong>` +
-        `${rotuloTela(t) ? `<small>${textoHtml(rotuloTela(t))}</small>` : ''}</span>` +
+        `${screenLabel(t) ? `<small>${htmlText(screenLabel(t))}</small>` : ''}</span>` +
         `<button type="button" data-parar="${i}">Parar</button></div>`).join('') +
         `<button type="button" class="menu-acao" data-acao="adicionar">${svgIcon('plus')} Adicionar tela</button>` +
         (n > 1 ? `<button type="button" class="menu-acao perigo" data-acao="parar-todas">Parar todas</button>` : '')
     }
 
-    function alternarMenuTelas(aberto = $('menu-telas').hidden) {
+    function toggleScreensMenu(aberto = $('menu-telas').hidden) {
       $('menu-telas').hidden = !aberto || !telas.length
       $('b-tela').setAttribute('aria-expanded', String(!$('menu-telas').hidden))
     }
 
     // Transport determines copy count and budget per screen.
-    const planoEnvio = () => transporte.planejarEnvio({
+    const sendPlan = () => transporte.planejarEnvio({
       kbpsTela: qualidade.envio.kbps, orcamentoKbps: +($('orc')?.value || 0), telas: telas.length })
 
     // Apply resolution/fps to capture and bitrate/fps to each source encoder.
@@ -904,9 +904,9 @@
         } catch (e) { log('applyConstraints:', e.message) }
       }
 
-      const { kbpsPorTela } = planoEnvio()
+      const { kbpsPorTela } = sendPlan()
       await transporte.aplicarEnvio(fonte =>
-        AUDIO_ENVIO[fonte.tipo]
+        AUDIO_SEND[fonte.tipo]
         // Camera and screen share an uplink but not a ceiling: 800 kbps is
         // good for a face, leaving the rest for screen.
         ?? (fonte.tipo === 'camera' ? { maxBitrate: CAMERA.envio.kbps * 1000, maxFramerate: CAMERA.captura.fps, networkPriority: 'medium' }
@@ -932,14 +932,14 @@
           log(`a captura está presa em ${Math.round(s.frameRate)}fps — a sessão foi criada nessa taxa. ` +
               `Recapture para subir para ${q.fps}fps.`)
       }
-      atualizarDiag()
+      updateDiag()
     }
 
     // Mesh sends the screen separately to every peer. This determines whether
     // 4K60 fits the link and grows with participant count.
-    function custoUpload() {
+    function uploadCost() {
       if (!telas.length && !camStream) return ''
-      const { copias: n, kbpsPorCopia } = planoEnvio()
+      const { copias: n, kbpsPorCopia } = sendPlan()
       const teto = qualidade.envio.kbps
       const por = (telas.length ? kbpsPorCopia : 0) + (camStream ? CAMERA.envio.kbps : 0)
       const tot = (por * n / 1000).toFixed(1)
@@ -950,10 +950,10 @@
 
     // ---------- tiles and stage ----------
 
-    const inicial = n => ((n || '').trim()[0] || '?').toUpperCase()
+    const initial = n => ((n || '').trim()[0] || '?').toUpperCase()
 
     // Muted mic and headphones, hand-drawn to remain legible at 15px.
-    const ICONES = {
+    const ICONS = {
       mudo: `<svg class="icone" viewBox="0 0 24 24" aria-label="microfone mudo"><title>microfone mudo</title>
         <rect x="9" y="2.5" width="6" height="11" rx="3" fill="currentColor"/>
         <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor"
@@ -967,16 +967,16 @@
         <path d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`,
     }
 
-    function dadosTile(id) {
+    function tileData(id) {
       if (id === 'local') return { nome: perfil.nome || 'Você', foto: perfil.foto, telas, cam: camStream, local: true,
         estado: { compartilhando: telas.length > 0, temAudio: telas.some(t => t.getAudioTracks().length),
-                  camera: !!camStream, mudo: estouMudo(), surdo } }
+                  camera: !!camStream, mudo: amMuted(), surdo } }
       const p = pessoas.get(id)
       return p && { nome: p.nome, foto: p.foto, telas: [...p.telas.values()], cam: p.cam, estado: p.estado, local: false }
     }
 
     function desenharTile(id) {
-      const d = dadosTile(id)
+      const d = tileData(id)
       if (!d) return document.getElementById('t-' + id)?.remove()
 
       let el = document.getElementById('t-' + id)
@@ -992,7 +992,7 @@
           if (ev.key === ' ') { ev.preventDefault(); el.classList.toggle('aberto') }
         }
         el.onclick = ev => {
-          if (ev.target.closest('.tile-maximize')) { focar(id); definirMaximizada(true); return }
+          if (ev.target.closest('.tile-maximize')) { focar(id); setMaximized(true); return }
           if (ev.target.closest('.vols')) return          // volume changes do not switch focus
           if (ev.target.closest('.nome')) el.classList.toggle('aberto')
           else focar(id)
@@ -1002,20 +1002,20 @@
 
       // As in Discord: screen fills the tile and camera becomes a corner thumbnail.
       // Without screen, camera fills the tile; without either, show the initial.
-      const tela = telaEscolhida(id, d)
-      const temTela = !!tela
-      const temCam = !!d.cam?.getVideoTracks().length
-      const temVideo = temTela || temCam
-      el.style.setProperty('--hue', corPessoa(d.nome))
+      const tela = chosenScreen(id, d)
+      const hasScreen = !!tela
+      const hasCam = !!d.cam?.getVideoTracks().length
+      const hasVideo = hasScreen || hasCam
+      el.style.setProperty('--hue', personColor(d.nome))
       el.innerHTML =
-        (temTela ? '<div class="midia"><video class="v-tela" autoplay playsinline muted></video>' +
-            (temCam ? '<video class="v-cam mini" autoplay playsinline muted></video>' : '') + '</div>'
-          : temCam ? '<div class="midia"><video class="v-cam" autoplay playsinline muted></video></div>'
+        (hasScreen ? '<div class="midia"><video class="v-tela" autoplay playsinline muted></video>' +
+            (hasCam ? '<video class="v-cam mini" autoplay playsinline muted></video>' : '') + '</div>'
+          : hasCam ? '<div class="midia"><video class="v-cam" autoplay playsinline muted></video></div>'
           : `<div class="semvideo">${avatar(d.nome, d.foto, 'avatar')}</div>`) +
-        (temVideo ? `<button class="tile-maximize" title="Maximizar vídeo" aria-label="Maximizar vídeo">${svgIcon('maximize')}</button>` : '') +
-        `<div class="env"></div><div class="nome"><span>${textoHtml(d.nome)}${d.local ? ' <span class="muted">(você)</span>' : ''}</span><span class="badges">
-           ${d.estado?.mudo ? ICONES.mudo : ''}
-           ${d.estado?.surdo ? ICONES.surdo : ''}
+        (hasVideo ? `<button class="tile-maximize" title="Maximizar vídeo" aria-label="Maximizar vídeo">${svgIcon('maximize')}</button>` : '') +
+        `<div class="env"></div><div class="nome"><span>${htmlText(d.nome)}${d.local ? ' <span class="muted">(você)</span>' : ''}</span><span class="badges">
+           ${d.estado?.mudo ? ICONS.mudo : ''}
+           ${d.estado?.surdo ? ICONS.surdo : ''}
            ${d.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}
            ${d.estado?.compartilhando && !d.estado?.temAudio ? '<span class="tag semaudio">sem áudio</span>' : ''}
          </span></div>` +
@@ -1025,11 +1025,11 @@
          </div>`)
 
       atualizarParticipantes()
-      if (temTela) el.querySelector('.v-tela').srcObject = tela
-      if (temCam) el.querySelector('.v-cam').srcObject = d.cam
+      if (hasScreen) el.querySelector('.v-tela').srcObject = tela
+      if (hasCam) el.querySelector('.v-cam').srcObject = d.cam
       el.classList.toggle('focado', foco === id)
       el.classList.toggle('eu', !!d.local)
-      el.classList.toggle('traseira', !!d.local && ladoCam === 'environment')
+      el.classList.toggle('traseira', !!d.local && camSide === 'environment')
 
       for (const inp of el.querySelectorAll('.vols input')) {
         const p = pessoas.get(id)
@@ -1048,16 +1048,16 @@
 
     // Multiple-screen sharers send all screens; viewers choose one per person
     // (pessoa → streamId). If the chosen screen stops, return to the first.
-    const telaVista = new Map()
-    const temImagem = s => !!s?.getVideoTracks().length
-    const telasComImagem = d => (d?.telas || []).filter(temImagem)
-    function telaEscolhida(id, d) {
-      const ts = telasComImagem(d)
-      return ts.find(t => t.id === telaVista.get(id)) || ts[0] || null
+    const seenScreen = new Map()
+    const hasImage = s => !!s?.getVideoTracks().length
+    const screensWithImage = d => (d?.telas || []).filter(hasImage)
+    function chosenScreen(id, d) {
+      const ts = screensWithImage(d)
+      return ts.find(t => t.id === seenScreen.get(id)) || ts[0] || null
     }
     function verTela(sid) {
       if (!foco) return
-      telaVista.set(foco, sid)
+      seenScreen.set(foco, sid)
       desenharTile(foco)
       focar(foco)
     }
@@ -1065,25 +1065,25 @@
     function focar(id) {
       if (id !== foco) camNoCentro = false
       foco = id
-      const d = id && dadosTile(id)
-      const tela = telaEscolhida(id, d)
-      const ts = telasComImagem(d)
+      const d = id && tileData(id)
+      const tela = chosenScreen(id, d)
+      const ts = screensWithImage(d)
       $('palco-telas').hidden = ts.length < 2
       $('palco-telas').innerHTML = ts.length < 2 ? '' : ts.map((t, i) =>
-        `<button type="button" data-tela="${textoHtml(t.id)}" aria-pressed="${t === tela}">Tela ${i + 1}</button>`).join('')
+        `<button type="button" data-tela="${htmlText(t.id)}" aria-pressed="${t === tela}">Tela ${i + 1}</button>`).join('')
       const cam = d?.cam?.getVideoTracks().length ? d.cam : null
-      const ambos = !!(tela && cam)
-      const fonte = ambos && camNoCentro ? cam : tela || cam
-      const mini = ambos ? (camNoCentro ? tela : cam) : null
+      const both = !!(tela && cam)
+      const fonte = both && camNoCentro ? cam : tela || cam
+      const mini = both ? (camNoCentro ? tela : cam) : null
       $('v-palco-mini').srcObject = mini
       $('v-palco-mini').hidden = !mini
-      const temVideo = !!fonte
-      $('sala').classList.toggle('sem-foco', !temVideo)
-      if (!temVideo) definirMaximizada(false)
-      atualizarLayout()
+      const hasVideo = !!fonte
+      $('sala').classList.toggle('sem-foco', !hasVideo)
+      if (!hasVideo) setMaximized(false)
+      updateLayout()
       $('v-palco').srcObject = fonte
-      $('v-palco').style.display = temVideo ? '' : 'none'
-      $('vazio').style.display = temVideo ? 'none' : ''
+      $('v-palco').style.display = hasVideo ? '' : 'none'
+      $('vazio').style.display = hasVideo ? 'none' : ''
       $('v-palco').muted = true   // audio comes from <audio> elements, not the stage
       $('palco-nome').textContent = d?.nome || ''
       $('palco-stats').textContent = ''
@@ -1094,14 +1094,14 @@
       for (const el of document.querySelectorAll('.tile')) el.classList.toggle('focado', el.id === 't-' + id)
     }
 
-    function definirMaximizada(ativa) {
+    function setMaximized(ativa) {
       $('sala').classList.toggle('maximizada', ativa)
-      atualizarLayout()
+      updateLayout()
     }
-    function atualizarLayout() {
+    function updateLayout() {
       const sala = $('sala')
       const max = sala.classList.contains('maximizada')
-      const semVideo = sala.classList.contains('sem-foco')
+      const noVideo = sala.classList.contains('sem-foco')
       for (const [id, oculto, nome] of [
         ['b-sidebar', sala.classList.contains('lateral-oculta'), 'barra lateral'],
         ['b-participants', sala.classList.contains('participantes-ocultos'), 'participantes'],
@@ -1110,13 +1110,13 @@
         botao.title = `${oculto ? 'Mostrar' : 'Ocultar'} ${nome}`
         botao.setAttribute('aria-label', botao.title)
         botao.setAttribute('aria-pressed', String(oculto))
-        botao.disabled = max || (id === 'b-participants' && semVideo)
+        botao.disabled = max || (id === 'b-participants' && noVideo)
       }
       controle('b-maximize', max ? 'Restaurar tamanho' : 'Maximizar na janela')
       $('b-maximize').setAttribute('aria-pressed', String(max))
     }
 
-    const proximoComVideo = () =>
+    const nextWithVideo = () =>
       [...pessoas.keys()].find(id => pessoas.get(id).telas.size) ||
       [...pessoas.keys()].find(id => pessoas.get(id).cam.getVideoTracks().length) ||
       (telas.length || camStream ? 'local' : null)
@@ -1134,7 +1134,7 @@
     // announced. Without it, voice and screen are indistinguishable here.
     // A <video> renders only the FIRST video track in a stream. Keep at most one
     // per destination, the newest, or a dead track freezes the frame.
-    function sincroniza(stream, tracks) {
+    function syncTracks(stream, tracks) {
       for (const t of stream.getVideoTracks()) if (!tracks.includes(t)) stream.removeTrack(t)
       for (const t of tracks) if (!stream.getVideoTracks().includes(t)) stream.addTrack(t)
       for (const extra of stream.getVideoTracks().slice(0, -1)) stream.removeTrack(extra)
@@ -1159,33 +1159,33 @@
       const p = pessoas.get(id)
       if (!p) return
       const e = p.estado || {}
-      const sabemos = 'compartilhando' in e     // have we received this peer's announcement?
+      const known = 'compartilhando' in e     // have we received this peer's announcement?
       // Before the first announcement, show everything as screen.
-      const ids = sabemos ? idsTelas(e) : [...p.videos.keys()]
-      const cam = [], porTela = new Map(ids.map(sid => [sid, []]))
+      const ids = known ? idsTelas(e) : [...p.videos.keys()]
+      const cam = [], perScreen = new Map(ids.map(sid => [sid, []]))
       const vistos = p.videosAnunciados ??= new Set()
       const retirados = p.videosRetirados ??= new Map()
-      const anunciado = sid => sabemos && sid === e.idCam || porTela.has(sid)
-      if (sabemos) for (const sid of [...ids, e.idCam].filter(Boolean)) vistos.add(sid)
+      const announced = sid => known && sid === e.idCam || perScreen.has(sid)
+      if (known) for (const sid of [...ids, e.idCam].filter(Boolean)) vistos.add(sid)
       for (const [sid, t] of retirados)
-        if (anunciado(sid)) { if (!p.videos.has(sid)) p.videos.set(sid, t); retirados.delete(sid) }
+        if (announced(sid)) { if (!p.videos.has(sid)) p.videos.set(sid, t); retirados.delete(sid) }
       for (const [sid, t] of p.videos) {
-        if (sabemos && sid === e.idCam) cam.push(t)
-        else if (porTela.has(sid)) porTela.get(sid).push(t)
+        if (known && sid === e.idCam) cam.push(t)
+        else if (perScreen.has(sid)) perScreen.get(sid).push(t)
         else if (vistos.has(sid)) { p.videos.delete(sid); retirados.set(sid, t) }   // removed from announcement
       }
-      sincroniza(p.cam, cam)
+      syncTracks(p.cam, cam)
       // Reuse each screen's MediaStream: changing srcObject flickers video.
-      const telasNovas = new Map()
-      for (const [sid, ts] of porTela) {
+      const newScreens = new Map()
+      for (const [sid, ts] of perScreen) {
         const s = p.telas.get(sid) || new MediaStream()
-        sincroniza(s, ts)
-        if (s.getVideoTracks().length) telasNovas.set(sid, s)
+        syncTracks(s, ts)
+        if (s.getVideoTracks().length) newScreens.set(sid, s)
       }
-      p.telas = telasNovas
+      p.telas = newScreens
       // Changes only: what arrived (streamIds) against what the peer announced.
-      const resumo = { par: id, anunciou: sabemos, camAnunciada: !!e.idCam, telasAnunciadas: ids.length,
-        videosRecebidos: p.videos.size, cam: cam.length > 0, telas: telasNovas.size }
+      const resumo = { par: id, anunciou: known, camAnunciada: !!e.idCam, telasAnunciadas: ids.length,
+        videosRecebidos: p.videos.size, cam: cam.length > 0, telas: newScreens.size }
       const chave = JSON.stringify(resumo)
       if (chave !== p.resumoVideo) { p.resumoVideo = chave; telemetria('video_classificado', resumo) }
       desenharTile(id)
@@ -1208,30 +1208,30 @@
       for (const sid of ids) p.jaTelas.add(sid)
       for (const [sid, a] of p.audios) {
         if (ids.includes(sid)) a.tipo = 'tela'
-        else if (p.jaTelas.has(sid)) { desligarAudio(a.el); p.audios.delete(sid); p.retirados.set(sid, a.track) }
+        else if (p.jaTelas.has(sid)) { turnOffAudio(a.el); p.audios.delete(sid); p.retirados.set(sid, a.track) }
         else a.tipo = 'voz'
       }
       for (const [sid, track] of p.retirados)
-        if (ids.includes(sid)) { p.retirados.delete(sid); tocarAudio(id, p, sid, track, 'tela') }
-      medirVoz(id, p)
+        if (ids.includes(sid)) { p.retirados.delete(sid); playAudio(id, p, sid, track, 'tela') }
+      measureVoice(id, p)
       aplicarVolumes(id)
     }
 
     // Received <audio> elements never enter the DOM: remove() alone does nothing
     // and the element would keep playing the track.
-    function desligarAudio(el) {
+    function turnOffAudio(el) {
       el.pause()
       el.srcObject = null
       el.remove()
     }
 
-    function tocarAudio(id, p, streamId, track, tipo) {
+    function playAudio(id, p, streamId, track, tipo) {
       const el = document.createElement('audio')
       el.autoplay = true
       el.srcObject = new MediaStream([track])   // a media element plays only the first track of each type
       el.play?.().catch(e => { log(`autoplay bloqueado (${e.name}) — clique na página`); telemetria('autoplay_bloqueado', { par: id }) })
       const velho = p.audios.get(streamId)      // track nova no mesmo stream substitui a velha
-      if (velho) desligarAudio(velho.el)
+      if (velho) turnOffAudio(velho.el)
       p.audios.set(streamId, { el, tipo, track })
     }
 
@@ -1239,41 +1239,41 @@
     // same track delivered with another stream no longer belongs to the old one,
     // or readmitting it would play twice. Never stop(): it belongs to the receiver
     // and the new association uses it.
-    function soltarTrack(p, track) {
+    function releaseTrack(p, track) {
       for (const [sid, t] of p.retirados) if (t === track) p.retirados.delete(sid)
-      for (const [sid, a] of p.audios) if (a.track === track) { desligarAudio(a.el); p.audios.delete(sid) }
+      for (const [sid, a] of p.audios) if (a.track === track) { turnOffAudio(a.el); p.audios.delete(sid) }
     }
 
-    const ouvindoFim = new WeakSet()            // tracks that already have an 'ended' listener
+    const listeningEnd = new WeakSet()            // tracks that already have an 'ended' listener
 
-    function receberAudio(id, track, streamId) {
+    function receiveAudio(id, track, streamId) {
       const p = pessoas.get(id)
       if (!p) return
-      if (!ouvindoFim.has(track)) {
-        ouvindoFim.add(track)
+      if (!listeningEnd.has(track)) {
+        listeningEnd.add(track)
         track.addEventListener('ended', () => {
-          const atual = pessoas.get(id)
-          if (!atual) return
-          soltarTrack(atual, track)
+          const current = pessoas.get(id)
+          if (!current) return
+          releaseTrack(current, track)
           classificar(id)
         })
       }
-      soltarTrack(p, track)
+      releaseTrack(p, track)
       p.retirados.delete(streamId)               // track nova no stream substitui a retirada
       if (p.jaTelas.has(streamId) && !idsTelas(p.estado || {}).includes(streamId))
         p.retirados.set(streamId, track)         // screen already withdrawn: retain without playing
       else
-        tocarAudio(id, p, streamId, track, 'voz')
+        playAudio(id, p, streamId, track, 'voz')
       classificar(id)
     }
 
     // The green ring follows voice: the first input classified as voice. If screen
     // arrived first, move the meter to voice when recognized.
-    function medirVoz(id, p) {
+    function measureVoice(id, p) {
       const el = [...p.audios.values()].find(a => a.tipo === 'voz')?.el
       if (p.medidor?.el === el) return
       p.medidor?.parar()
-      p.medidor = el ? { el, parar: medirFala(id, el.srcObject, () => pessoas.get(id) === p) } : null
+      p.medidor = el ? { el, parar: measureSpeech(id, el.srcObject, () => pessoas.get(id) === p) } : null
     }
 
     // Speaking person's green ring, reusing the PoC meter. Return a stop function;
@@ -1284,7 +1284,7 @@
     // CPU of a voice-only call, almost all in the GPU process.
     const MEDIDOR_MS = 100
     const SEGURA_MS = 400
-    function medirFala(id, stream, vale = () => true) {
+    function measureSpeech(id, stream, vale = () => true) {
       const ctx = new AudioContext()
       ctx.resume()
       const an = ctx.createAnalyser()
@@ -1292,11 +1292,11 @@
       const fonte = ctx.createMediaStreamSource(stream)
       fonte.connect(an)
       const buf = new Float32Array(an.fftSize)
-      let proxima = null, parado = false, aceso = false, calado = 0
+      let nextTimer = null, parado = false, lit = false, silentMs = 0
       const parar = () => {
         if (parado) return
         parado = true
-        clearTimeout(proxima)
+        clearTimeout(nextTimer)
         fonte.disconnect()
         ctx.close()
         if (vale()) document.getElementById('t-' + id)?.classList.remove('falando')
@@ -1308,10 +1308,10 @@
         for (const v of buf) s += v * v
         const db = 20 * Math.log10(Math.sqrt(s / buf.length) + 1e-12)
         const fala = db > -50
-        calado = fala ? 0 : calado + MEDIDOR_MS
-        aceso = fala || (aceso && calado < SEGURA_MS)
-        document.getElementById('t-' + id)?.classList.toggle('falando', aceso)
-        proxima = setTimeout(tick, MEDIDOR_MS)
+        silentMs = fala ? 0 : silentMs + MEDIDOR_MS
+        lit = fala || (lit && silentMs < SEGURA_MS)
+        document.getElementById('t-' + id)?.classList.toggle('falando', lit)
+        nextTimer = setTimeout(tick, MEDIDOR_MS)
       }
       tick()
       return parar
@@ -1323,35 +1323,35 @@
     // and stays: the new instance announces before the offer recreating the
     // connection; clearing it here would show an open mic until the next announcement.
     function novaPessoa(id, nome) {
-      const estado = anunciados.get(id) ?? {}
+      const estado = announcedStates.get(id) ?? {}
       nomes.set(id, nome)
-      pessoas.set(id, { nome, foto: fotoValida(estado.foto),
+      pessoas.set(id, { nome, foto: validPhoto(estado.foto),
                         // screen and camera are both video: only announced streamId separates them.
                         videos: new Map(), telas: new Map(), cam: new MediaStream(),
-                        audios: new Map(), volumes: volumesDe.get(chaveVolume(id)) ?? { voz: 1, tela: 1 }, estado,
+                        audios: new Map(), volumes: volumesOf.get(volumeKey(id)) ?? { voz: 1, tela: 1 }, estado,
                         // streams already announced as screen on this connection
                         jaTelas: new Set(idsTelas(estado)), medidor: null,
                         // withdrawn screen audio, silent, awaiting readmission
                         retirados: new Map() })
-      volumesDe.set(chaveVolume(id), pessoas.get(id).volumes)
+      volumesOf.set(volumeKey(id), pessoas.get(id).volumes)
       desenharTile(id)
     }
 
     function removerPessoa(id) {
       const p = pessoas.get(id)
       if (!p) return
-      for (const [, a] of p.audios) desligarAudio(a.el)
+      for (const [, a] of p.audios) turnOffAudio(a.el)
       p.retirados.clear()
       p.medidor?.parar()
       pessoas.delete(id)
       document.getElementById('t-' + id)?.remove()
-      if (foco === id) focar(proximoComVideo())
+      if (foco === id) focar(nextWithVideo())
       redividir()
     }
 
-    function esquecerVideo(p, track) {
-      for (const mapa of [p.videos, p.videosRetirados ?? new Map()])
-        for (const [sid, t] of mapa) if (t === track) mapa.delete(sid)
+    function forgetVideo(p, track) {
+      for (const map of [p.videos, p.videosRetirados ?? new Map()])
+        for (const [sid, t] of map) if (t === track) map.delete(sid)
     }
 
     function receberTrack(id, track, stream) {
@@ -1361,18 +1361,18 @@
       log(`track ${track.kind} de ${p.nome}`)
       telemetria('track', { par: id, tipo: track.kind, temStream: !!stream,
         eCam: sid === p.estado?.idCam, mudo: track.muted })
-      if (track.kind === 'audio') return receberAudio(id, track, sid)
+      if (track.kind === 'audio') return receiveAudio(id, track, sid)
 
       // One association per track, including withdrawn ones: a reused transceiver
       // brings the same track with another stream, sometimes before the old one
       // is removed from announcement. A different track in another stream stays.
-      esquecerVideo(p, track)
+      forgetVideo(p, track)
       p.videos.set(sid, track)
       // One listener per track: it may arrive repeatedly with different streams.
-      const ouvidas = p.videosOuvidos ??= new WeakSet()
-      if (!ouvidas.has(track)) {
-        ouvidas.add(track)
-        track.addEventListener('ended', () => { esquecerVideo(p, track); classificarVideo(id) })
+      const withEndedListener = p.videosOuvidos ??= new WeakSet()
+      if (!withEndedListener.has(track)) {
+        withEndedListener.add(track)
+        track.addEventListener('ended', () => { forgetVideo(p, track); classificarVideo(id) })
       }
       classificarVideo(id)
       if (!foco || foco === 'local' && !telas.length) focar(id)
@@ -1383,22 +1383,22 @@
     // encoder configuration and sender report. The last 150 (5 min) enter the
     // report downloaded from settings.
 
-    const MAX_AMOSTRAS = 150
+    const MAX_SAMPLES = 150
     const saidos = []
-    const emKbps = bps => bps === undefined ? undefined : Math.round(bps * 8 / 1000)
-    const arred = (v, casas = 1) => typeof v === 'number' ? +v.toFixed(casas) : undefined
-    const emMs = s => typeof s === 'number' ? Math.round(s * 1000) : undefined
+    const inKbps = bps => bps === undefined ? undefined : Math.round(bps * 8 / 1000)
+    const roundTo = (v, digits = 1) => typeof v === 'number' ? +v.toFixed(digits) : undefined
+    const inMs = s => typeof s === 'number' ? Math.round(s * 1000) : undefined
 
-    function resumoEnvio(st, r, retorno, taxa) {
+    function resumoEnvio(st, r, remoteInbound, taxa) {
       if (!r) return null
       const fonte = st.get(r.mediaSourceId)
       return {
         res: `${r.frameWidth ?? '?'}x${r.frameHeight ?? '?'}`,
-        fps: arred(taxa(r, 'framesEncoded')),
-        kbps: emKbps(taxa(r, 'bytesSent')),
+        fps: roundTo(taxa(r, 'framesEncoded')),
+        kbps: inKbps(taxa(r, 'bytesSent')),
         alvoKbps: typeof r.targetBitrate === 'number' ? Math.round(r.targetBitrate / 1000) : undefined,
         captura: fonte && `${fonte.width ?? '?'}x${fonte.height ?? '?'}`,
-        fpsCaptura: arred(fonte?.framesPerSecond),
+        fpsCaptura: roundTo(fonte?.framesPerSecond),
         limite: r.qualityLimitationReason,
         tempoLimitado: r.qualityLimitationDurations,
         trocasDeResolucao: r.qualityLimitationResolutionChanges,
@@ -1406,23 +1406,23 @@
         encoder: r.encoderImplementation,
         eficiente: r.powerEfficientEncoder,
         nack: r.nackCount, pli: r.pliCount,
-        perda: retorno?.fractionLost,
-        rttMs: emMs(retorno?.roundTripTime),
+        perda: remoteInbound?.fractionLost,
+        rttMs: inMs(remoteInbound?.roundTripTime),
       }
     }
 
-    function resumoRecebe(st, r, taxa) {
+    function receiveSummary(st, r, taxa) {
       if (!r) return null
-      const perdidos = taxa(r, 'packetsLost'), chegaram = taxa(r, 'packetsReceived')
+      const perdidos = taxa(r, 'packetsLost'), arrived = taxa(r, 'packetsReceived')
       return {
         res: `${r.frameWidth ?? '?'}x${r.frameHeight ?? '?'}`,
-        fps: arred(taxa(r, 'framesDecoded')),
-        kbps: emKbps(taxa(r, 'bytesReceived')),
-        perda: perdidos + chegaram > 0 ? arred(perdidos / (perdidos + chegaram), 3) : undefined,
-        descartadosPorS: arred(taxa(r, 'framesDropped')),
+        fps: roundTo(taxa(r, 'framesDecoded')),
+        kbps: inKbps(taxa(r, 'bytesReceived')),
+        perda: perdidos + arrived > 0 ? roundTo(perdidos / (perdidos + arrived), 3) : undefined,
+        descartadosPorS: roundTo(taxa(r, 'framesDropped')),
         congelamentos: r.freezeCount,
-        congeladoS: arred(r.totalFreezesDuration),
-        jitterMs: emMs(r.jitter),
+        congeladoS: roundTo(r.totalFreezesDuration),
+        jitterMs: inMs(r.jitter),
         bufferMs: r.jitterBufferEmittedCount
           ? Math.round(r.jitterBufferDelay / r.jitterBufferEmittedCount * 1000) : undefined,
         codec: st.get(r.codecId)?.mimeType,
@@ -1433,11 +1433,11 @@
 
     // Classify only the local candidate family without exposing raw IP: helps
     // detect whether ICE preferred VPN/Tailscale (100.64/10, fd7a:115c:) or IPv6.
-    function tipoIp(endereco) {
-      if (typeof endereco !== 'string' || !endereco) return undefined
-      if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(endereco) || /^fd7a:115c:/i.test(endereco)) return 'vpn'
-      if (endereco.includes(':')) return 'ipv6'
-      if (/^\d+\.\d+\.\d+\.\d+$/.test(endereco)) return 'ipv4'
+    function tipoIp(address) {
+      if (typeof address !== 'string' || !address) return undefined
+      if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(address) || /^fd7a:115c:/i.test(address)) return 'vpn'
+      if (address.includes(':')) return 'ipv6'
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(address)) return 'ipv4'
       return undefined
     }
 
@@ -1453,13 +1453,13 @@
         relay: l?.candidateType === 'relay' ? l.url ?? l.address : undefined,
         bweKbps: typeof cp.availableOutgoingBitrate === 'number'
           ? Math.round(cp.availableOutgoingBitrate / 1000) : undefined,
-        rttMs: emMs(cp.currentRoundTripTime),
+        rttMs: inMs(cp.currentRoundTripTime),
       }
     }
 
     // What the encoder actually received, read back from the sender: shows
     // whether the requested ceiling and degradation preference were applied.
-    function configEnvio(pc, track) {
+    function sendConfig(pc, track) {
       const par = track && pc.getSenders?.().find(s => s.track === track)?.getParameters()
       if (!par) return null
       const e = par.encodings?.[0]
@@ -1479,23 +1479,23 @@
       if (env?.limite === 'cpu') return `CPU de ${nome} (encoder ${env.encoder ?? '?'})`
       if (perda > 0.05) return `perda de ${Math.round(perda * 100)}% entre ${nome} e você`
       // Source rate also counts repeated frames.
-      const semQuadros = env?.fps < env?.fpsCaptura * 0.5
+      const noFrames = env?.fps < env?.fpsCaptura * 0.5
       // Latency/jitter spikes with low loss indicate network queueing (congested
       // 2.4 GHz Wi-Fi or bufferbloat), reducing BWE without loss.
-      const rttAlto = Math.max(tr?.rttMs ?? 0, env?.rttMs ?? 0)
-      const filaRede = perda <= 0.05 && ((recebe.jitterMs ?? 0) >= 80 || rttAlto >= 120)
+      const highRtt = Math.max(tr?.rttMs ?? 0, env?.rttMs ?? 0)
+      const networkQueue = perda <= 0.05 && ((recebe.jitterMs ?? 0) >= 80 || highRtt >= 120)
       if (env?.limite === 'bandwidth') {
         if (cfg?.maxKbps && env.alvoKbps >= cfg.maxKbps * 0.9)
           return `teto de ${cfg.maxKbps}kbps configurado por ${nome}`
         const tcp = tr?.caminho?.match(/^relay\/(tcp|tls)/)
-        if (!tcp && filaRede)
-          return `latência/jitter na rede (${recebe.jitterMs ? `jitter ${recebe.jitterMs}ms` : `RTT ${rttAlto}ms`}, sem perda) · estimativa ${tr?.bweKbps ?? '?'}kbps`
+        if (!tcp && networkQueue)
+          return `latência/jitter na rede (${recebe.jitterMs ? `jitter ${recebe.jitterMs}ms` : `RTT ${highRtt}ms`}, sem perda) · estimativa ${tr?.bweKbps ?? '?'}kbps`
         return `banda de ${nome}: estimativa ${tr?.bweKbps ?? '?'}kbps${tcp ? ` via TURN/${tcp[1]}` : ''}` +
-          (semQuadros ? ` · ${env.fps} de ${env.fpsCaptura}fps` : '')
+          (noFrames ? ` · ${env.fps} de ${env.fpsCaptura}fps` : '')
       }
-      if (semQuadros) {
-        if (filaRede)
-          return `latência/jitter na rede (${recebe.jitterMs ? `jitter ${recebe.jitterMs}ms` : `RTT ${rttAlto}ms`}, sem perda) · ${env.fps} de ${env.fpsCaptura}fps`
+      if (noFrames) {
+        if (networkQueue)
+          return `latência/jitter na rede (${recebe.jitterMs ? `jitter ${recebe.jitterMs}ms` : `RTT ${highRtt}ms`}, sem perda) · ${env.fps} de ${env.fpsCaptura}fps`
         return `envio de ${nome}: ${env.fps} fps codificados, ${env.fpsCaptura} fps na captura`
       }
       if (recebe.descartadosPorS > 1) return `seu navegador descarta quadros (decoder ${recebe.decoder ?? '?'})`
@@ -1504,16 +1504,16 @@
     }
 
     // Only transitions enter the log; the rest stays in samples.
-    function registrarMudancas(id, p, a) {
+    function recordChanges(id, p, a) {
       const caminho = a.transporte?.caminho
-      if (caminho && caminho !== p.caminho) log(`caminho com ${nomeDe(id)}: ${caminho}`)
+      if (caminho && caminho !== p.caminho) log(`caminho com ${nameOf(id)}: ${caminho}`)
       p.caminho = caminho ?? p.caminho
       const limite = a.envio?.limite
       if (limite && limite !== p.limite && (limite !== 'none' || p.limite))
-        log(`envio para ${nomeDe(id)}: ${limite === 'none' ? 'sem limitação' : `limitado por ${limite}`} em ` +
+        log(`envio para ${nameOf(id)}: ${limite === 'none' ? 'sem limitação' : `limitado por ${limite}`} em ` +
             `${a.envio.res} ${a.envio.fps ?? '?'}fps, estimativa ${a.transporte?.bweKbps ?? '?'}kbps`)
       p.limite = limite ?? p.limite
-      if (a.causa && a.causa !== p.causa) log(`vídeo de ${nomeDe(id)}: ${a.causa}`)
+      if (a.causa && a.causa !== p.causa) log(`vídeo de ${nameOf(id)}: ${a.causa}`)
       const resumo = JSON.stringify([a.envio?.limite, a.envio?.res, a.recebe?.res, !!a.recebe, !!a.envio, caminho])
       if (resumo !== p.resumoEnvio) {
         p.resumoEnvio = resumo
@@ -1526,7 +1526,7 @@
     // candidate-pair counters are cumulative, so the last value per pair
     // suffices; ICE restart opens another. Count only local relay: the other
     // side's relay appears in its event.
-    function registrarRelay(p, st, cp) {
+    function registerRelay(p, st, cp) {
       const l = cp && st.get(cp.localCandidateId)
       if (l?.candidateType !== 'relay') return
       p.relay ??= new Map()
@@ -1550,27 +1550,27 @@
       telemetria('relay_bytes', { par: id, enviados, recebidos, protocolo: ultimo.protocolo, relay: ultimo.relay })
     }
 
-    async function atualizarVideo(id, pc, anteriores) {
+    async function atualizarVideo(id, pc, previousStats) {
       const st = await pc.getStats()
       const p = pares.get(id), pessoa = pessoas.get(id)
       if (!p || p.pc !== pc || !pessoa) return
-      const videoLocal = telas[0]?.getVideoTracks()[0] || camStream?.getVideoTracks()[0]
-      const videoRemoto = [...pessoa.telas.values()][0]?.getVideoTracks()[0] || pessoa.cam.getVideoTracks()[0]
-      let recebido, enviado, retorno, transp
+      const localVideo = telas[0]?.getVideoTracks()[0] || camStream?.getVideoTracks()[0]
+      const remoteVideo = [...pessoa.telas.values()][0]?.getVideoTracks()[0] || pessoa.cam.getVideoTracks()[0]
+      let received, enviado, remoteInbound, transp
       st.forEach(r => {
         if (r.type === 'transport') transp ??= r
         if (r.kind !== 'video') return
-        if (r.type === 'inbound-rtp' && videoRemoto && r.trackIdentifier === videoRemoto.id) recebido = r
-        if (r.type === 'outbound-rtp' && videoLocal &&
-            st.get(r.mediaSourceId)?.trackIdentifier === videoLocal.id) enviado = r
+        if (r.type === 'inbound-rtp' && remoteVideo && r.trackIdentifier === remoteVideo.id) received = r
+        if (r.type === 'outbound-rtp' && localVideo &&
+            st.get(r.mediaSourceId)?.trackIdentifier === localVideo.id) enviado = r
       })
-      st.forEach(r => { if (r.type === 'remote-inbound-rtp' && r.localId === enviado?.id) retorno = r })
+      st.forEach(r => { if (r.type === 'remote-inbound-rtp' && r.localId === enviado?.id) remoteInbound = r })
 
       // Each direction and track has its own counter. Camera must not replace screen.
-      const taxa = (r, campo) => {
-        const antes = anteriores.get(r.id)
+      const taxa = (r, field) => {
+        const antes = previousStats.get(r.id)
         const dt = antes && (r.timestamp - antes.timestamp) / 1000
-        const delta = antes && r[campo] - antes[campo]
+        const delta = antes && r[field] - antes[field]
         return dt > 0 && delta >= 0 ? delta / dt : undefined
       }
       const formato = (r, envio) => {
@@ -1581,27 +1581,27 @@
           ` · ${bytes === undefined ? '?' : Math.round(bytes * 8 / 1000)}kbps`
       }
 
-      const cp = st.get(st.get((enviado || recebido)?.transportId ?? transp?.id)?.selectedCandidatePairId)
-      registrarRelay(p, st, cp)
+      const cp = st.get(st.get((enviado || received)?.transportId ?? transp?.id)?.selectedCandidatePairId)
+      registerRelay(p, st, cp)
       const a = {
         t: Date.now(),
-        envio: resumoEnvio(st, enviado, retorno, taxa),
-        recebe: resumoRecebe(st, recebido, taxa),
+        envio: resumoEnvio(st, enviado, remoteInbound, taxa),
+        recebe: receiveSummary(st, received, taxa),
         transporte: resumoTransporte(st, cp),
-        config: configEnvio(pc, videoLocal),
+        config: sendConfig(pc, localVideo),
       }
       if (p.relato && a.t - p.relato.recebidoEm < 6000) a.relato = p.relato
       a.causa = diagnosticar(a.recebe, a.relato, pessoa.nome)
       p.amostras.push(a)
-      if (p.amostras.length > MAX_AMOSTRAS) p.amostras.shift()
+      if (p.amostras.length > MAX_SAMPLES) p.amostras.shift()
       if (p.canal?.readyState === 'open')
         p.canal.send(JSON.stringify({ envio: a.envio, transporte: a.transporte, config: a.config }))
-      registrarMudancas(id, p, a)
+      recordChanges(id, p, a)
 
       const env = document.querySelector(`#t-${id} .env`)
       if (env) {
-        const motivos = { bandwidth: 'banda', cpu: 'CPU', other: 'outro' }
-        const motivo = enviado && motivos[enviado.qualityLimitationReason]
+        const reasons = { bandwidth: 'banda', cpu: 'CPU', other: 'outro' }
+        const motivo = enviado && reasons[enviado.qualityLimitationReason]
         const banda = enviado && cp?.availableOutgoingBitrate
         const caminho = cp && [st.get(cp.localCandidateId), st.get(cp.remoteCandidateId)]
         const via = caminho?.every(Boolean)
@@ -1615,19 +1615,19 @@
       }
 
       if (foco === id) {
-        const antes = recebido && anteriores.get(recebido.id)
-        const perda = antes && recebido.packetsLost - antes.packetsLost
-        $('palco-stats').textContent = recebido ? formato(recebido, false) +
+        const antes = received && previousStats.get(received.id)
+        const perda = antes && received.packetsLost - antes.packetsLost
+        $('palco-stats').textContent = received ? formato(received, false) +
           `${perda > 0 ? ` · perdeu ${perda}` : ''}` +
-          `${recebido.freezeCount ? ` · freezes ${recebido.freezeCount}` : ''}` +
+          `${received.freezeCount ? ` · freezes ${received.freezeCount}` : ''}` +
           `${a.causa ? ` · ${a.causa}` : ''}` : ''
       }
-      anteriores.clear()
-      for (const r of [recebido, enviado]) if (r) anteriores.set(r.id, r)
+      previousStats.clear()
+      for (const r of [received, enviado]) if (r) previousStats.set(r.id, r)
     }
 
-    const estadoPar = ([id, p]) => ({
-      id, nome: nomeDe(id), conexao: p.pc.connectionState, ice: p.pc.iceConnectionState,
+    const peerState = ([id, p]) => ({
+      id, nome: nameOf(id), conexao: p.pc.connectionState, ice: p.pc.iceConnectionState,
       negociacao: p.pc.signalingState, canal: p.canal?.readyState, estado: pessoas.get(id)?.estado, amostras: p.amostras,
     })
 
@@ -1641,11 +1641,11 @@
         naSala: [...naSala], tentativasDeReconexao: tentativas,
         qualidade, orcamentoKbps: +($('orc')?.value || 0),
         compartilhando: telas.length > 0, camera: !!camStream,
-        transporte: transporte.nome, pares: [...pares].map(estadoPar), saidos, eventos,
+        transporte: transporte.nome, pares: [...pares].map(peerState), saidos, eventos,
       }, null, 1)
     }
 
-    function baixarRelatorio() {
+    function downloadReport() {
       const url = URL.createObjectURL(new Blob([relatorio()], { type: 'application/json' }))
       const a = document.createElement('a')
       a.href = url
@@ -1661,9 +1661,9 @@
       const p = pessoas.get(id)
       if (!p) return
       p.estado = data.estado
-      anunciados.set(id, data.estado)
+      announcedStates.set(id, data.estado)
       const nome = typeof data.estado.nome === 'string' ? data.estado.nome.trim().slice(0, 24).trim() : ''
-      const foto = fotoValida(data.estado.foto)
+      const foto = validPhoto(data.estado.foto)
       const mudou = (nome && nome !== p.nome) || foto !== (p.foto ?? null)
       if (nome) { p.nome = nome; nomes.set(id, nome) }
       p.foto = foto
@@ -1679,24 +1679,24 @@
     // while voice continues, so the outage appears when a screen-share offer
     // disappears. Heartbeat, automatic reconnect and same-id resumption preserve
     // other connections.
-    const BATIDA_MS = 20_000, SEM_RESPOSTA_MS = 45_000
+    const HEARTBEAT_MS = 20_000, NO_RESPONSE_MS = 45_000
     let sala = null                 // { cod, nome } while in a room
-    let ultimoSinal = 0, tentativas = 0, religar = null
+    let ultimoSinal = 0, tentativas = 0, reconnectTimer = null
     // Distinguish causes of a 1006 outage: hidden tab with throttled timers (late
     // heartbeat), network down, or interruption while everything was current.
-    let abertaEm = 0, ultimaBatida = 0
+    let openedAt = 0, lastHeartbeat = 0
     const naSala = new Set()        // quem o servidor diz estar na sala agora
 
     const nomes = new Map()         // id → name, to recreate a peer without a join notice
-    const anunciados = new Map()    // id → last announced state, surviving connection recreation
+    const announcedStates = new Map()    // id → last announced state, surviving connection recreation
     // My chosen voice and screen volumes for this person are preferences, not
     // media: a rebuilt connection (F5, new instance) brings the same person.
     // F5 changes id but not tab; the server sends tab hash with id. Without a
     // hash (old server), use the id itself as key.
-    const volumesDe = new Map()     // tab hash or id → volumes
-    const abaDe = new Map()         // id → tab hash
-    const chaveVolume = id => abaDe.get(id) ?? id
-    const lembrarAba = par => { if (typeof par.abaHash === 'string') abaDe.set(par.id, par.abaHash) }
+    const volumesOf = new Map()     // tab hash or id → volumes
+    const tabOf = new Map()         // id → tab hash
+    const volumeKey = id => tabOf.get(id) ?? id
+    const rememberTab = par => { if (typeof par.abaHash === 'string') tabOf.set(par.id, par.abaHash) }
     // Transport adds its connection id to its messages; person state
     // announcements belong to the person and go without it.
     const sinalizar = (to, data) => ws?.readyState === 1 &&
@@ -1707,7 +1707,7 @@
     // binds each request to this connection and changes with each welcome.
     const SFU = typeof globalThis.criarTransporteCloudflare === 'function'
     let chaveSfu = null
-    async function apiSfu(op, corpo) {
+    async function sfuApi(op, corpo) {
       if (!sala || !chaveSfu || !meuId) throw new Error('fora da sala')
       const cod = sala.cod
       const token = disgalmAuth.isGuest(cod) ? null : await disgalmAuth.accessToken()
@@ -1722,12 +1722,12 @@
     }
 
     // Transport changes only on welcome, before any connection.
-    function escolherTransporte(m) {
+    function chooseTransport(m) {
       const modo = SFU && m.modo === 'sfu' && m.sfu ? 'sfu' : 'mesh'
       chaveSfu = m.sfu?.chave ?? null
       if (modo === transporte.nome) return false
       transporte.sair()
-      transporte = modo === 'sfu' ? criarTransporteCloudflare(ganchos, { api: apiSfu }) : criarTransporteMesh(ganchos)
+      transporte = modo === 'sfu' ? criarTransporteCloudflare(ganchos, { api: sfuApi }) : criarTransporteMesh(ganchos)
       pares = transporte.pares
       log(`transporte: ${modo}`)
       telemetria('transporte', { modo })
@@ -1736,12 +1736,12 @@
 
     // Identifies the tab, not page load: survives F5. This lets the server
     // recognize this tab's old id as a ghost and announce departure.
-    function idDaAba() {
+    function tabId() {
       try {
         let aba = sessionStorage.getItem('disgalm.aba')
         if (!aba) sessionStorage.setItem('disgalm.aba', aba = crypto.randomUUID())
         return aba
-      } catch { return idDaAba.reserva ??= crypto.randomUUID() }
+      } catch { return tabId.reserva ??= crypto.randomUUID() }
     }
 
     function atualizarSinalizacao(conectado) {
@@ -1752,14 +1752,14 @@
     }
 
     function sinalizacaoFechada(ev) {
-      const agora = Date.now(), seg = t => t ? Math.round((agora - t) / 1000) : null
+      const agora = Date.now(), secondsAgo = t => t ? Math.round((agora - t) / 1000) : null
       telemetria('sinalizacao_fechou', { codigo: ev.code, motivo: ev.reason || null,
-        abertaHaS: seg(abertaEm), semMensagemHaS: seg(ultimoSinal), ultimaBatidaHaS: seg(ultimaBatida),
+        abertaHaS: secondsAgo(openedAt), semMensagemHaS: secondsAgo(ultimoSinal), ultimaBatidaHaS: secondsAgo(lastHeartbeat),
         visivel: globalThis.document?.visibilityState ?? null, online: globalThis.navigator?.onLine ?? null })
       log(`${new Date().toISOString()} sinalização fechou: código=${ev.code}; ` +
           `motivo=${ev.reason || '(não informado)'}; fechamento completo=${ev.wasClean}`)
       for (const [id, p] of pares)
-        log(`conexão com ${nomeDe(id)}: ${p.pc.connectionState}; ICE=${p.pc.iceConnectionState}`)
+        log(`conexão com ${nameOf(id)}: ${p.pc.connectionState}; ICE=${p.pc.iceConnectionState}`)
       atualizarSinalizacao(false)
     }
 
@@ -1767,7 +1767,7 @@
     // to select a Durable Object. The 'join' message on open comes from the old
     // local server, now removed; the Worker ignores it.
     function conectar() {
-      clearTimeout(religar)
+      clearTimeout(reconnectTimer)
       if (!sala) return
       const guest = disgalmAuth.isGuest(sala.cod)
       const token = guest ? null : disgalmAuth.currentToken()
@@ -1776,14 +1776,14 @@
           .catch(e => { atualizarSinalizacao(false); $('ui-notice').textContent = e.message })
         return
       }
-      const q = new URLSearchParams({ sala: sala.cod, nome: sala.nome, aba: idDaAba() })
+      const q = new URLSearchParams({ sala: sala.cod, nome: sala.nome, aba: tabId() })
       if (meuId) q.set('id', meuId)
       if (SFU) q.set('cap', 'sfu1')
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
       const s = ws = new WebSocket(`${proto}://${location.host}/ws?${q}`,
         guest ? ['disgalm'] : ['disgalm', `auth.${token}`])
       ultimoSinal = Date.now()
-      s.onopen = () => { abertaEm = Date.now(); s.send(JSON.stringify({ t: 'join', room: sala.cod, name: sala.nome })) }
+      s.onopen = () => { openedAt = Date.now(); s.send(JSON.stringify({ t: 'join', room: sala.cod, name: sala.nome })) }
       // A replaced socket no longer speaks: only the current one reacts. If the
       // current one was replaced, another tab with the same sessionStorage
       // (duplicated tab) took its place; reconnecting causes mutual eviction.
@@ -1791,16 +1791,16 @@
         if (ws !== s) return
         sinalizacaoFechada(ev)
         if (ev.reason === 'substituída') return log('outra aba assumiu esta sessão; sem reconexão automática')
-        agendarReconexao()
+        scheduleReconnect()
       }
-      s.onmessage = ev => { if (ws === s) tratarMensagem(JSON.parse(ev.data)) }
+      s.onmessage = ev => { if (ws === s) handleMessage(JSON.parse(ev.data)) }
     }
 
-    function agendarReconexao() {
+    function scheduleReconnect() {
       if (!sala) return
       const espera = Math.min(15_000, 1000 * 2 ** tentativas++)
       log(`reconectando em ${espera / 1000}s (tentativa ${tentativas})`)
-      religar = setTimeout(conectar, espera)
+      reconnectTimer = setTimeout(conectar, espera)
     }
 
     // A half-open connection does not fire onclose: the browser gives up only
@@ -1808,7 +1808,7 @@
     function bater() {
       if (!sala || ws?.readyState !== 1) return
       const mudo = Date.now() - ultimoSinal
-      if (mudo > SEM_RESPOSTA_MS) {
+      if (mudo > NO_RESPONSE_MS) {
         const velho = ws
         ws = null
         try { velho.close(4000, 'sem batimento') } catch {}
@@ -1816,14 +1816,14 @@
         return conectar()
       }
       ws.send('{"t":"ping"}')
-      ultimaBatida = Date.now()
+      lastHeartbeat = Date.now()
       limparAusentes()
     }
 
     // An unlisted peer with dead media is a ghost (see transporte.limparAusentes).
     const limparAusentes = () => transporte.limparAusentes(naSala)
 
-    function bemVindo(m) {
+    function welcome(m) {
       tentativas = 0
       const retomada = !!meuId && m.id === meuId
       if (meuId) log(retomada ? `sinalização retomada como ${m.id}`
@@ -1831,28 +1831,28 @@
       meuId = m.id
       fontes.definirDono(meuId)
       naSala.clear()
-      for (const par of m.peers) { naSala.add(par.id); lembrarAba(par) }
+      for (const par of m.peers) { naSala.add(par.id); rememberTab(par) }
       atualizarSinalizacao(true)
-      const trocou = escolherTransporte(m)
-      if (m.aviso) avisar(m.aviso)
-      transporte.entrar(m.peers.map(par => ({ id: par.id, nome: par.name })), { retomada: retomada && !trocou })
+      const changed = chooseTransport(m)
+      if (m.aviso) warn(m.aviso)
+      transporte.entrar(m.peers.map(par => ({ id: par.id, nome: par.name })), { retomada: retomada && !changed })
       if (m.sfu) transporte.atualizarCatalogo(m.sfu)
       // Existing members announce on peer-join; the joiner announces here or
       // others would see its microphone as open.
       anunciar()
       aplicarQualidade()
-      atualizarDiag()
+      updateDiag()
     }
 
     function voltou(m) {
       naSala.add(m.id)
-      lembrarAba(m)
+      rememberTab(m)
       log(`${m.name} voltou à sinalização`)
       if (transporte.pessoaVoltou(m.id, m.name)) redividir()
       anunciar(m.id)
     }
 
-    function tratarMensagem(m) {
+    function handleMessage(m) {
       ultimoSinal = Date.now()
       if (m.t === 'pong') return
       if (m.t === 'cheia') {
@@ -1862,11 +1862,11 @@
         return
       }
       if (m.t === 'sfu') return transporte.atualizarCatalogo(m)
-      if (m.t === 'welcome') return bemVindo(m)
+      if (m.t === 'welcome') return welcome(m)
       if (m.t === 'peer-back') return voltou(m)
       if (m.t === 'peer-join') {
         naSala.add(m.id)
-        lembrarAba(m)
+        rememberTab(m)
         transporte.pessoaEntrou(m.id, m.name)
         anunciar(m.id)
         redividir()
@@ -1877,7 +1877,7 @@
       if (m.t === 'peer-left') {
         naSala.delete(m.id)
         if (!transporte.pessoaSaiu(m.id, { volta: m.volta }))
-          return log(`${nomeDe(m.id)} caiu da sinalização; a mídia segue enquanto ela volta`)
+          return log(`${nameOf(m.id)} caiu da sinalização; a mídia segue enquanto ela volta`)
         log('saiu:', m.id)
       }
     }
@@ -1887,8 +1887,8 @@
     // minutes). One minute before expiry, fetch another and update transport;
     // relay peers restart ICE. The Worker sends validity and any relay denial
     // reason in headers; the body stays the usual list.
-    let renovacaoIce = null, falhasIce = 0
-    async function buscarIce(cod) {
+    let iceRenewal = null, iceFailures = 0
+    async function fetchIce(cod) {
       const guest = disgalmAuth.isGuest(cod)
       const token = guest ? null : await disgalmAuth.accessToken()
       const response = await fetch(`/ice?sala=${encodeURIComponent(cod)}`, {
@@ -1900,58 +1900,58 @@
         negado: relay.startsWith('negado') ? relay.split(';')[1] || 'negado' : null }
     }
     function agendarIce(validadeS) {
-      clearTimeout(renovacaoIce)
-      if (sala && validadeS) renovacaoIce = setTimeout(renovarIce, Math.max(30, validadeS - 60) * 1000)
+      clearTimeout(iceRenewal)
+      if (sala && validadeS) iceRenewal = setTimeout(renewIce, Math.max(30, validadeS - 60) * 1000)
     }
-    async function renovarIce() {
+    async function renewIce() {
       if (!sala) return
       const cod = sala.cod
       try {
-        const r = await buscarIce(cod)
+        const r = await fetchIce(cod)
         if (sala?.cod !== cod) return
-        falhasIce = 0
+        iceFailures = 0
         ice = r.lista
         const reiniciados = await transporte.atualizarIce(ice)
         telemetria('ice_renovado', { validadeS: r.validade, comTurn: disgalmTransporte.temTurn(ice), reiniciados, negado: r.negado })
-        if (r.negado) avisar(r.negado === 'limite' ? 'relay_cota' : 'relay_medicao')
+        if (r.negado) warn(r.negado === 'limite' ? 'relay_cota' : 'relay_medicao')
         agendarIce(r.validade)
       } catch (e) {
         // Brief network outage: retry a few times without warning.
-        telemetria('ice_renovacao_falhou', { erro: String(e.message).slice(0, 200), tentativa: ++falhasIce })
-        if (sala?.cod === cod && falhasIce < 10) renovacaoIce = setTimeout(renovarIce, 20_000)
+        telemetria('ice_renovacao_falhou', { erro: String(e.message).slice(0, 200), tentativa: ++iceFailures })
+        if (sala?.cod === cod && iceFailures < 10) iceRenewal = setTimeout(renewIce, 20_000)
       }
     }
 
     // Budget warnings: once per room, without reconnecting anything.
-    const AVISOS = {
+    const WARNINGS = {
       sfu_cota: 'SFU indisponível: limite gratuito próximo; compartilhamento continua direto.',
       sfu_cota_fonte: 'SFU indisponível: limite gratuito próximo; esta fonte não foi enviada.',
       relay_cota: 'Relay indisponível: cota gratuita reservada; conexão direta será tentada.',
       relay_medicao: 'Relay indisponível: medição da cota gratuita fora do ar; conexão direta será tentada.',
     }
-    const avisosDaSala = new Set()
-    function avisar(codigo) {
-      if (!AVISOS[codigo] || avisosDaSala.has(codigo)) return
-      avisosDaSala.add(codigo)
-      $('ui-notice').textContent = AVISOS[codigo]
-      log(AVISOS[codigo])
+    const roomWarnings = new Set()
+    function warn(codigo) {
+      if (!WARNINGS[codigo] || roomWarnings.has(codigo)) return
+      roomWarnings.add(codigo)
+      $('ui-notice').textContent = WARNINGS[codigo]
+      log(WARNINGS[codigo])
       telemetria('aviso_cota', { codigo })
     }
 
-    async function entrarNaSala(cod) {
+    async function joinRoom(cod) {
       const guest = disgalmAuth.isGuest(cod)
-      const r = await buscarIce(cod)
+      const r = await fetchIce(cod)
       ice = r.lista
       log('ICE:', ice.map(s => s.urls).flat().join(' '))
       telemetria('ice_servidores', { urls: ice.map(s => s.urls).flat().join(' '), validadeS: r.validade, negado: r.negado })
-      avisosDaSala.clear()
-      if (r.negado) avisar(r.negado === 'limite' ? 'relay_cota' : 'relay_medicao')
-      if (!micStream) await pegarMic()
-      if (!entrarNaSala.dispositivos) {
-        entrarNaSala.dispositivos = true
-        await listarMics()
-        await listarLoopback()
-        await listarCams()
+      roomWarnings.clear()
+      if (r.negado) warn(r.negado === 'limite' ? 'relay_cota' : 'relay_medicao')
+      if (!micStream) await getMic()
+      if (!joinRoom.dispositivos) {
+        joinRoom.dispositivos = true
+        await listMics()
+        await listLoopback()
+        await listCams()
       }
       $('entrada').style.display = 'none'
       $('sala').classList.add('ativa')
@@ -1961,11 +1961,11 @@
       $('room-title').textContent = cod
       $('connection-room').textContent = cod + ' / Disgalm'
       $('b-invite').hidden = guest
-      if (!guest) lembrarSala(cod)
+      if (!guest) rememberRoom(cod)
       avisarBandeja()
       history.replaceState(null, '', `/?sala=${encodeURIComponent(cod)}`)
       desenharTile('local')
-      renderSalas()
+      renderRooms()
       conectar()
     }
 
@@ -1973,16 +1973,16 @@
     // and the microphone is released until the next join.
     function sairDaSala() {
       if (!sala) return
-      encerrarCiclosTela('saida_da_sala')
+      endScreenCycles('saida_da_sala')
       transporte.relatarUso()
       telemetria('saiu_da_sala')
-      enviarTelemetria()
+      sendTelemetry()
       const s = ws
       sala = null
       ws = null
-      clearTimeout(religar)
-      clearTimeout(renovacaoIce)
-      falhasIce = 0
+      clearTimeout(reconnectTimer)
+      clearTimeout(iceRenewal)
+      iceFailures = 0
       try { s?.close(1000, 'saiu') } catch {}
       transporte.sair()
       meuId = null
@@ -1990,12 +1990,12 @@
       tentativas = 0
       naSala.clear()
       nomes.clear()
-      volumesDe.clear()
-      abaDe.clear()
+      volumesOf.clear()
+      tabOf.clear()
       pararTelas()
       pararCam()
-      pararTesteMic()
-      pararMic()
+      stopMicTest()
+      stopMic()
       document.getElementById('t-local')?.remove()
       focar(null)
       $('connection-alert').hidden = true
@@ -2006,71 +2006,71 @@
       $('room-title').textContent = 'Escolha uma sala'
       $('connection-room').textContent = 'Disgalm'
       $('b-invite').hidden = true
-      renderSalas()
+      renderRooms()
     }
 
-    let trocando = false
-    async function trocarSala(cod) {
-      if (trocando || cod === sala?.cod) return
-      trocando = true
+    let swapping = false
+    async function switchRoom(cod) {
+      if (swapping || cod === sala?.cod) return
+      swapping = true
       $('ui-notice').textContent = ''
       try {
         sairDaSala()
         $('connection-label').textContent = `Entrando em ${cod}…`
-        await entrarNaSala(cod)
+        await joinRoom(cod)
       } catch (e) {
         log(`falhou ao entrar em ${cod} — ${e.name}: ${e.message}`)
         $('connection-label').textContent = 'Fora da sala'
         $('ui-notice').textContent = `Não foi possível entrar em ${cod}. ${e.message}`
-      } finally { trocando = false }
+      } finally { swapping = false }
     }
 
     // ---------- rooms and profile ----------
 
-    const SALA_PADRAO = 'galm'
-    const nomeDeSala = v => String(v || '').trim().toLowerCase().replace(/\s+/g, '-').slice(0, 40)
-    function salasConhecidas() {
+    const DEFAULT_ROOM = 'galm'
+    const roomNameFrom = v => String(v || '').trim().toLowerCase().replace(/\s+/g, '-').slice(0, 40)
+    function knownRooms() {
       try {
-        const lista = JSON.parse(lerLocal('disgalm.salas') || 'null')
+        const lista = JSON.parse(readLocal('disgalm.salas') || 'null')
         if (Array.isArray(lista)) return lista.filter(x => typeof x === 'string' && x).slice(0, 30)
       } catch {}
-      return [SALA_PADRAO]
+      return [DEFAULT_ROOM]
     }
-    function lembrarSala(cod) {
-      const lista = salasConhecidas()
-      if (!lista.includes(cod)) gravarLocal('disgalm.salas', JSON.stringify([...lista, cod]))
-      gravarLocal('disgalm.ultima', cod)
+    function rememberRoom(cod) {
+      const lista = knownRooms()
+      if (!lista.includes(cod)) writeLocal('disgalm.salas', JSON.stringify([...lista, cod]))
+      writeLocal('disgalm.ultima', cod)
     }
     // Rooms do not exist on the server until someone joins a name. Removing one
     // only removes it from this list; anyone with its name can still join.
-    function esquecerSala(cod) {
-      gravarLocal('disgalm.salas', JSON.stringify(salasConhecidas().filter(x => x !== cod)))
-      if (lerLocal('disgalm.ultima') === cod) gravarLocal('disgalm.ultima', '')
-      renderSalas()
+    function forgetRoom(cod) {
+      writeLocal('disgalm.salas', JSON.stringify(knownRooms().filter(x => x !== cod)))
+      if (readLocal('disgalm.ultima') === cod) writeLocal('disgalm.ultima', '')
+      renderRooms()
     }
 
-    function renderSalas() {
+    function renderRooms() {
       const convite = disgalmAuth.guestInvite()
-      const lista = convite ? [convite] : [...new Set([...salasConhecidas(), ...(sala ? [sala.cod] : [])])]
+      const lista = convite ? [convite] : [...new Set([...knownRooms(), ...(sala ? [sala.cod] : [])])]
       $('channels').innerHTML = lista.map(cod => cod === sala?.cod
-        ? `<div class="channel ativa">${svgIcon('voice')}<strong>${textoHtml(cod)}</strong><span class="count" id="people-count"></span></div><div class="people" id="people"></div>`
-        : `<div class="channel-item"><button class="channel" type="button" data-sala="${textoHtml(cod)}">${svgIcon('voice')}<strong>${textoHtml(cod)}</strong></button>`
-          + (convite ? '' : `<button class="channel-remove" type="button" data-esquecer="${textoHtml(cod)}" title="Remover da lista" aria-label="Remover ${textoHtml(cod)} da lista">${svgIcon('close')}</button>`)
+        ? `<div class="channel ativa">${svgIcon('voice')}<strong>${htmlText(cod)}</strong><span class="count" id="people-count"></span></div><div class="people" id="people"></div>`
+        : `<div class="channel-item"><button class="channel" type="button" data-sala="${htmlText(cod)}">${svgIcon('voice')}<strong>${htmlText(cod)}</strong></button>`
+          + (convite ? '' : `<button class="channel-remove" type="button" data-esquecer="${htmlText(cod)}" title="Remover da lista" aria-label="Remover ${htmlText(cod)} da lista">${svgIcon('close')}</button>`)
           + '</div>').join('')
       $('b-new-room').hidden = !!convite
-      if (sala) atualizarDiag()
+      if (sala) updateDiag()
     }
 
-    const fotoValida = f => typeof f === 'string' && /^https:\/\/[^\s"'<>]{1,2000}$/.test(f) ? f : null
-    const conteudoAvatar = (nome, foto) => foto
-      ? `<img src="${textoHtml(foto)}" alt="" referrerpolicy="no-referrer" />` : textoHtml(inicial(nome))
+    const validPhoto = f => typeof f === 'string' && /^https:\/\/[^\s"'<>]{1,2000}$/.test(f) ? f : null
+    const avatarContent = (nome, foto) => foto
+      ? `<img src="${htmlText(foto)}" alt="" referrerpolicy="no-referrer" />` : htmlText(initial(nome))
     const avatar = (nome, foto, classe = 'avatar-small') =>
-      `<span class="${classe}" style="--hue:${corPessoa(nome)}">${conteudoAvatar(nome, foto)}</span>`
+      `<span class="${classe}" style="--hue:${personColor(nome)}">${avatarContent(nome, foto)}</span>`
 
-    function mostrarPerfil() {
+    function showProfile() {
       $('my-name').textContent = perfil.nome || 'Você'
-      $('my-avatar').innerHTML = conteudoAvatar(perfil.nome, perfil.foto)
-      $('profile-avatar').innerHTML = conteudoAvatar(perfil.nome, perfil.foto)
+      $('my-avatar').innerHTML = avatarContent(perfil.nome, perfil.foto)
+      $('profile-avatar').innerHTML = avatarContent(perfil.nome, perfil.foto)
       $('profile-account').textContent = perfil.email ? `Conta GALM · ${perfil.email}` : 'Convidado'
     }
 
@@ -2079,26 +2079,26 @@
     function salvarPerfil(nome) {
       nome = nome.trim().slice(0, 24).trim()
       if (disgalmAuth.member()) {
-        gravarLocal('disgalm.apelido', nome && nome !== perfil.conta ? nome : '')
+        writeLocal('disgalm.apelido', nome && nome !== perfil.conta ? nome : '')
         perfil.nome = nome || perfil.conta || 'anon'
       } else if (nome) {
         salvarNome(nome)
         perfil.nome = nome
       } else return
       if (sala) sala.nome = perfil.nome
-      mostrarPerfil()
+      showProfile()
       if (sala) desenharTile('local')
       atualizarParticipantes()
       anunciar()
     }
 
-    async function entrarAutomatico() {
+    async function autoJoin() {
       const pedida = new URL(location.href).searchParams.get('sala')
-      const cod = (pedida || '').trim().toLowerCase() || lerLocal('disgalm.ultima') || SALA_PADRAO
+      const cod = (pedida || '').trim().toLowerCase() || readLocal('disgalm.ultima') || DEFAULT_ROOM
       $('auth-state').textContent = `Entrando em ${cod}…`
       $('b-retry').hidden = true
       $('entry-error').textContent = ''
-      try { await entrarNaSala(cod) }
+      try { await joinRoom(cod) }
       catch (e) {
         log(`falhou ao entrar — ${e.name}: ${e.message}`)
         $('entry-error').textContent = 'Não foi possível entrar. ' + e.message
@@ -2113,17 +2113,17 @@
         const conta = await disgalmAuth.account()
         perfil.conta = String(conta?.name || '').slice(0, 24).trim()
         perfil.email = conta?.email || ''
-        perfil.foto = fotoValida(conta?.picture)
-        perfil.nome = lerLocal('disgalm.apelido') || perfil.conta || 'anon'
-        mostrarPerfil()
-        renderSalas()
-        return entrarAutomatico()
+        perfil.foto = validPhoto(conta?.picture)
+        perfil.nome = readLocal('disgalm.apelido') || perfil.conta || 'anon'
+        showProfile()
+        renderRooms()
+        return autoJoin()
       }
       if (disgalmAuth.guestInvite()) $('nome').value = nomeSalvo()
     }
 
-    const atualizarDiag = () => {
-      $('diag').textContent = `${pessoas.size + 1}/4 na sala` + custoUpload()
+    const updateDiag = () => {
+      $('diag').textContent = `${pessoas.size + 1}/4 na sala` + uploadCost()
       if ($('people-count')) $('people-count').textContent = `${pessoas.size + 1} / 4`
       $('quality-caption').textContent = `Tela em ${qualidade.captura.h}p · ${qualidade.captura.fps} fps`
       atualizarParticipantes()
@@ -2131,7 +2131,7 @@
 
     // People joined or left: redistribute total budget among a different peer
     // count. Keep outside atualizarDiag to avoid recursion with aplicarQualidade.
-    const redividir = () => { atualizarDiag(); if (telas.length) aplicarQualidade() }
+    const redividir = () => { updateDiag(); if (telas.length) aplicarQualidade() }
 
     // ---------- controls ----------
 
@@ -2141,25 +2141,25 @@
     })
     addEventListener('error', e => { log('ERRO:', e.message); telemetria('erro', { erro: e.message }) })
 
-    const lerLocal = chave => {
+    const readLocal = chave => {
       try { return localStorage.getItem(chave) || '' }
       catch { return '' }
     }
-    const gravarLocal = (chave, valor) => {
+    const writeLocal = (chave, valor) => {
       try { valor ? localStorage.setItem(chave, valor) : localStorage.removeItem(chave) }
       catch {}
     }
     // Per-participant resolution, bitrate and limitation are diagnostics; hide
     // them until enabled in settings.
-    $('verstats').checked = lerLocal('disgalm.stats') === '1'
+    $('verstats').checked = readLocal('disgalm.stats') === '1'
     $('sala').classList.toggle('stats', $('verstats').checked)
     $('verstats').onchange = () => {
-      gravarLocal('disgalm.stats', $('verstats').checked ? '1' : '')
+      writeLocal('disgalm.stats', $('verstats').checked ? '1' : '')
       $('sala').classList.toggle('stats', $('verstats').checked)
     }
 
-    const nomeSalvo = () => lerLocal('disgalm.nome')
-    const salvarNome = nome => gravarLocal('disgalm.nome', nome)
+    const nomeSalvo = () => readLocal('disgalm.nome')
+    const salvarNome = nome => writeLocal('disgalm.nome', nome)
 
     // GALM accounts join automatically; only guests see the form.
     $('entry-form').onsubmit = async ev => {
@@ -2173,8 +2173,8 @@
       try {
         salvarNome(nome)
         perfil.nome = nome
-        mostrarPerfil()
-        await entrarNaSala(convite)
+        showProfile()
+        await joinRoom(convite)
       }
       catch (e) {
         log(`falhou ao entrar — ${e.name}: ${e.message}`)
@@ -2185,23 +2185,23 @@
     }
 
     // Play sound only when screen count changes: cancelling the picker is silent.
-    async function mexerNasTelas(acao) {
+    async function withScreenChangeSound(acao) {
       const antes = telas.length
       await acao()
-      if (telas.length !== antes) bip(telas.length > antes ? SONS.telaLigada : SONS.telaParada)
+      if (telas.length !== antes) bip(telas.length > antes ? SOUNDS.telaLigada : SOUNDS.telaParada)
     }
-    const novaTela = () => mexerNasTelas(() => adicionarTela().catch(e => log(`tela — ${e.name}: ${e.message}`)))
+    const novaTela = () => withScreenChangeSound(() => adicionarTela().catch(e => log(`tela — ${e.name}: ${e.message}`)))
     // Without a screen, the button shares directly; otherwise open a menu to
     // add another or choose which to stop.
-    $('b-tela').onclick = () => telas.length ? alternarMenuTelas() : novaTela()
+    $('b-tela').onclick = () => telas.length ? toggleScreensMenu() : novaTela()
 
     // Desktop app: the tray shows mic and screen state, and its menu calls these
     // commands even with the window closed.
-    const avisarBandeja = () => desktop?.estado?.({ sala: sala?.cod || null, mic: !!sala && !estouMudo(), telas: telas.length })
+    const avisarBandeja = () => desktop?.estado?.({ sala: sala?.cod || null, mic: !!sala && !amMuted(), telas: telas.length })
     if (desktop) globalThis.disgalmComando = async c => {
       if (!sala) return 'fora da sala'
       if (c === 'tela') await novaTela()
-      else if (c === 'parar') await mexerNasTelas(async () => pararTelas())
+      else if (c === 'parar') await withScreenChangeSound(async () => pararTelas())
       else if (c === 'mic') $('b-mic').click()
       avisarBandeja()
       return 'ok'
@@ -2209,21 +2209,21 @@
     $('menu-telas').onclick = ev => {
       const b = ev.target.closest?.('button')
       if (!b) return
-      alternarMenuTelas(false)
-      if (b.dataset.parar) mexerNasTelas(() => pararTela(telas[+b.dataset.parar]))
+      toggleScreensMenu(false)
+      if (b.dataset.parar) withScreenChangeSound(() => pararTela(telas[+b.dataset.parar]))
       else if (b.dataset.acao === 'adicionar') novaTela()
-      else if (b.dataset.acao === 'parar-todas') mexerNasTelas(pararTelas)
+      else if (b.dataset.acao === 'parar-todas') withScreenChangeSound(pararTelas)
     }
     addEventListener('pointerdown', ev => {
-      if (!ev.target.closest?.('#menu-telas, #b-tela')) alternarMenuTelas(false)
+      if (!ev.target.closest?.('#menu-telas, #b-tela')) toggleScreensMenu(false)
     })
-    addEventListener('keydown', ev => { if (ev.key === 'Escape') alternarMenuTelas(false) })
+    addEventListener('keydown', ev => { if (ev.key === 'Escape') toggleScreensMenu(false) })
     $('palco-telas').onclick = ev => { const b = ev.target.closest?.('[data-tela]'); if (b) verTela(b.dataset.tela) }
 
     // A phone opens only one camera at a time: close the current one first.
     $('b-virar').onclick = async () => {
       if (!camStream) return
-      const lado = ladoCam === 'environment' ? 'user' : 'environment'
+      const lado = camSide === 'environment' ? 'user' : 'environment'
       pararCam()
       await alternarCam(lado).catch(e => { log(`câmera — ${e.name}: ${e.message}`); telemetria('camera_erro', { erro: e.name }) })
     }
@@ -2231,7 +2231,7 @@
     $('b-cam').onclick = async () => {
       const ligada = !!camStream
       await alternarCam().catch(e => { log(`câmera — ${e.name}: ${e.message}`); telemetria('camera_erro', { erro: e.name }) })
-      if (!!camStream !== ligada) bip(camStream ? SONS.camLigada : SONS.camDesligada, 'triangle')
+      if (!!camStream !== ligada) bip(camStream ? SOUNDS.camLigada : SOUNDS.camDesligada, 'triangle')
     }
 
     // Switching an active camera closes and reopens it on the new device.
@@ -2244,25 +2244,25 @@
     // Mute/deafen sounds synthesized on demand: two short tones, descending on
     // disable and ascending on enable. Deafen is lower to distinguish it;
     // camera is higher and triangular, a little brighter; screen is a three-note arpeggio.
-    let ctxSom = null
-    function bip(notas, tipo = 'sine') {
-      ctxSom ??= new AudioContext()
-      ctxSom.resume()
-      const t0 = ctxSom.currentTime
-      notas.forEach((freq, i) => {
-        const osc = ctxSom.createOscillator(), g = ctxSom.createGain()
+    let soundCtx = null
+    function bip(notes, tipo = 'sine') {
+      soundCtx ??= new AudioContext()
+      soundCtx.resume()
+      const t0 = soundCtx.currentTime
+      notes.forEach((freq, i) => {
+        const osc = soundCtx.createOscillator(), g = soundCtx.createGain()
         const t = t0 + i * 0.08
         osc.type = tipo
         osc.frequency.value = freq
         g.gain.setValueAtTime(0, t)
         g.gain.linearRampToValueAtTime(0.12, t + 0.01)
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.12)
-        osc.connect(g).connect(ctxSom.destination)
+        osc.connect(g).connect(soundCtx.destination)
         osc.start(t)
         osc.stop(t + 0.13)
       })
     }
-    const SONS = {
+    const SOUNDS = {
       mudo: [660, 440], aberto: [440, 660],
       surdo: [440, 294], ouvindo: [294, 440],
       camDesligada: [880, 587], camLigada: [587, 880],
@@ -2271,14 +2271,14 @@
 
     // Deafen also mutes: not hearing anyone while still speaking is invalid.
     // The mic button retains intent even without a track (pegarMic reads its class).
-    let mudoAntesDeSurdo = false
-    function definirMudo(mudo) {
+    let mutedBeforeDeafen = false
+    function setMuted(mudo) {
       const t = micStream?.getAudioTracks()[0]
       if (t) t.enabled = !mudo
       $('b-mic').classList.toggle('cortado', mudo)
       if (!$('b-mic').disabled) controle('b-mic', mudo ? 'Ativar microfone' : 'Silenciar microfone')
     }
-    function definirSurdo(valor) {
+    function setDeafened(valor) {
       surdo = valor
       $('b-surdo').classList.toggle('cortado', surdo)
       controle('b-surdo', surdo ? 'Ativar vozes' : 'Silenciar vozes')
@@ -2287,25 +2287,25 @@
 
     $('b-mic').onclick = () => {
       if (!micStream?.getAudioTracks()[0]) return
-      const mudo = !estouMudo()
+      const mudo = !amMuted()
       // Opening the mic while deafened clears both, as in Discord.
-      if (!mudo && surdo) definirSurdo(false)
-      definirMudo(mudo)
-      bip(mudo ? SONS.mudo : SONS.aberto)
+      if (!mudo && surdo) setDeafened(false)
+      setMuted(mudo)
+      bip(mudo ? SOUNDS.mudo : SOUNDS.aberto)
       desenharTile('local')
       anunciar()
     }
 
     $('b-surdo').onclick = () => {
       if (!surdo) {
-        mudoAntesDeSurdo = $('b-mic').classList.contains('cortado')
-        definirSurdo(true)
-        definirMudo(true)
-        bip(SONS.surdo)
+        mutedBeforeDeafen = $('b-mic').classList.contains('cortado')
+        setDeafened(true)
+        setMuted(true)
+        bip(SOUNDS.surdo)
       } else {
-        definirSurdo(false)
-        definirMudo(mudoAntesDeSurdo)
-        bip(SONS.ouvindo)
+        setDeafened(false)
+        setMuted(mutedBeforeDeafen)
+        bip(SOUNDS.ouvindo)
       }
       desenharTile('local')
       anunciar()
@@ -2324,43 +2324,43 @@
     // covers the whole room: stage fills it and call bar (mic, audio, screens,
     // exit) floats below. Bar and stage controls appear on mouse movement and
     // disappear after 3 s.
-    const areaSala = $('area-sala')
-    let capaTimer = null
-    function mostrarControles() {
+    const roomArea = $('area-sala')
+    let coverTimer = null
+    function showControls() {
       if (!document.fullscreenElement) return
-      areaSala.classList.add('mostrar-controles')
+      roomArea.classList.add('mostrar-controles')
       $('palco').classList.add('mostrar-capa')
-      clearTimeout(capaTimer)
-      capaTimer = setTimeout(() => {
+      clearTimeout(coverTimer)
+      coverTimer = setTimeout(() => {
         // Keep the bar visible while the screens menu is open.
-        if (!$('menu-telas').hidden) return mostrarControles()
-        areaSala.classList.remove('mostrar-controles')
+        if (!$('menu-telas').hidden) return showControls()
+        roomArea.classList.remove('mostrar-controles')
         $('palco').classList.remove('mostrar-capa')
       }, 3000)
     }
     // Chromium sends mousemove when layout changes under a stationary cursor
     // (including entering fullscreen): count only an actual position change.
-    let ultimoXY = ''
-    areaSala.onmousemove = e => {
+    let lastXY = ''
+    roomArea.onmousemove = e => {
       const xy = `${e.screenX},${e.screenY}`
-      if (xy === ultimoXY) return
-      ultimoXY = xy
-      mostrarControles()
+      if (xy === lastXY) return
+      lastXY = xy
+      showControls()
     }
-    areaSala.onkeydown = mostrarControles
+    roomArea.onkeydown = showControls
     document.onfullscreenchange = () => {
       const cheia = !!document.fullscreenElement
       controle('b-full', cheia ? 'Sair da tela cheia (Esc)' : 'Tela cheia')
-      if (cheia) mostrarControles()
+      if (cheia) showControls()
       else {
-        clearTimeout(capaTimer)
-        areaSala.classList.remove('mostrar-controles')
+        clearTimeout(coverTimer)
+        roomArea.classList.remove('mostrar-controles')
         $('palco').classList.remove('mostrar-capa')
       }
     }
     $('b-full').onclick = () => document.fullscreenElement
       ? document.exitFullscreen()
-      : areaSala.requestFullscreen().catch(e => log('tela cheia:', e.message))
+      : roomArea.requestFullscreen().catch(e => log('tela cheia:', e.message))
 
     $('v-palco-mini').onclick = () => { camNoCentro = !camNoCentro; focar(foco) }
     $('b-pip').onclick = () => document.pictureInPictureElement
@@ -2370,7 +2370,7 @@
     $('b-sair').onclick = () => sairDaSala()
     $('b-rejoin').onclick = () => { tentativas = 0; conectar() }
 
-    function lerManual() {
+    function readManual() {
       const [w, h] = $('res').value.split('x').map(Number)
       const fps = +$('fps').value
       const manualKbps = +($('kbps').value || 0)
@@ -2378,19 +2378,19 @@
         envio: { kbps: manualKbps || bitrateAutomatico(w, h, fps) } }
     }
 
-    const codecSalvo = lerLocal('disgalm.codec')
-    if (codecSalvo && CODECS_OPCOES[codecSalvo] && $('codec')) $('codec').value = codecSalvo
+    const savedCodec = readLocal('disgalm.codec')
+    if (savedCodec && CODEC_OPTIONS[savedCodec] && $('codec')) $('codec').value = savedCodec
     if ($('codec')) $('codec').onchange = () => {
-      gravarLocal('disgalm.codec', $('codec').value === 'auto' ? '' : $('codec').value)
+      writeLocal('disgalm.codec', $('codec').value === 'auto' ? '' : $('codec').value)
       log(`codec preferido: ${$('codec').value} (vale para a próxima negociação)`)
     }
 
     $('preset').onchange = () => {
       const v = $('preset').value
       $('manual').hidden = v !== 'manual'
-      if (v === 'manual') lerManual()
+      if (v === 'manual') readManual()
       else {
-        qualidade = copiarPreset(PRESETS[v])
+        qualidade = copyPreset(PRESETS[v])
         const { captura: c } = qualidade
         $('res').value = `${c.w}x${c.h}`
         $('fps').value = String(c.fps)
@@ -2401,16 +2401,16 @@
 
     $('b-recap').onclick = () => recapturar().catch(e => log(`recaptura: ${e.name}: ${e.message}`))
     $('orc').onchange = () => aplicarQualidade()
-    $('b-relatorio').onclick = baixarRelatorio
+    $('b-relatorio').onclick = downloadReport
     for (const id of ['res', 'fps', 'kbps'])
-      $(id).onchange = () => { lerManual(); aplicarQualidade() }
+      $(id).onchange = () => { readManual(); aplicarQualidade() }
 
     $('loopdev').onchange = () => log('áudio do sistema:', $('loopdev').selectedOptions[0]?.textContent)
     if (desktop?.audioSemDiscord?.disponivel) {
       $('semdiscord-op').hidden = false
-      $('semdiscord').checked = lerLocal('disgalm.semdiscord') !== 'nao'
+      $('semdiscord').checked = readLocal('disgalm.semdiscord') !== 'nao'
       $('semdiscord').onchange = () => {
-        gravarLocal('disgalm.semdiscord', $('semdiscord').checked ? '' : 'nao')
+        writeLocal('disgalm.semdiscord', $('semdiscord').checked ? '' : 'nao')
         log('áudio do sistema sem o Discord:', $('semdiscord').checked ? 'sim' : 'não')
       }
     }
@@ -2441,52 +2441,52 @@
       close: '<path d="M6 6l12 12M18 6 6 18"/>',
     }
     const svgIcon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${UI_ICONS[name]}</svg>`
-    const textoHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-    const corPessoa = nome => [...(nome || '?')].reduce((s,c) => s + c.charCodeAt(0) * 13, 0) % 360
+    const htmlText = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+    const personColor = nome => [...(nome || '?')].reduce((s,c) => s + c.charCodeAt(0) * 13, 0) % 360
     function controle(id, label) {
       const icons = {'b-mic':'mic','b-surdo':'headphones','b-cam':'camera','b-virar':'flip','b-tela':'screen','b-settings':'settings','b-sair':'phone','b-pip':'pip','b-full':'full','b-maximize':'maximize'}
       const el = $(id)
       // In fullscreen the same button becomes "exit", with inward arrows.
       const icone = id === 'b-full' && document.fullscreenElement ? 'full-sair'
         : el.classList.contains('cortado') ? `${icons[id]}-off` : icons[id]
-      el.innerHTML = svgIcon(icone) + `<span class="sr">${textoHtml(label)}</span>`
+      el.innerHTML = svgIcon(icone) + `<span class="sr">${htmlText(label)}</span>`
       el.title = label
       el.setAttribute('aria-label', label)
     }
     function atualizarParticipantes() {
       if (!$('people')) return
-      const lista = [{nome: perfil.nome || 'Você', foto: perfil.foto, estado: {mudo: estouMudo()}, local:true}, ...[...pessoas.values()].map(p => ({nome:p.nome,foto:p.foto,estado:p.estado}))]
-      $('people').innerHTML = lista.map(p => `<div class="person">${avatar(p.nome, p.foto)}<span class="person-name">${textoHtml(p.nome)}${p.local ? ' <span class="muted">(você)</span>' : ''}</span>${p.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}${p.estado?.mudo ? ICONES.mudo : ''}</div>`).join('')
+      const lista = [{nome: perfil.nome || 'Você', foto: perfil.foto, estado: {mudo: amMuted()}, local:true}, ...[...pessoas.values()].map(p => ({nome:p.nome,foto:p.foto,estado:p.estado}))]
+      $('people').innerHTML = lista.map(p => `<div class="person">${avatar(p.nome, p.foto)}<span class="person-name">${htmlText(p.nome)}${p.local ? ' <span class="muted">(você)</span>' : ''}</span>${p.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}${p.estado?.mudo ? ICONS.mudo : ''}</div>`).join('')
     }
     addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = svgIcon(el.dataset.icon))
       for (const id of ['b-mic','b-surdo','b-cam','b-virar','b-tela','b-settings','b-sair','b-pip','b-full']) controle(id, $(id).title)
-      setInterval(bater, BATIDA_MS)
+      setInterval(bater, HEARTBEAT_MS)
       // Returning from network outage or sleep need not wait for the next heartbeat.
       addEventListener('online', () => { if (sala && (!ws || ws.readyState > 1)) conectar() })
       addEventListener('disgalm-token-refreshed', () => { if (sala) conectar() })
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') bater() })
-      $('b-retry').onclick = entrarAutomatico
+      $('b-retry').onclick = autoJoin
       $('channels').onclick = ev => {
         const remover = ev.target.closest('[data-esquecer]')
-        if (remover) return esquecerSala(remover.dataset.esquecer)
+        if (remover) return forgetRoom(remover.dataset.esquecer)
         const botao = ev.target.closest('[data-sala]')
-        if (botao) trocarSala(botao.dataset.sala)
+        if (botao) switchRoom(botao.dataset.sala)
       }
-      const fecharNovaSala = () => { $('new-room').hidden = true; $('b-new-room').hidden = !!disgalmAuth.guestInvite() }
+      const closeNewRoom = () => { $('new-room').hidden = true; $('b-new-room').hidden = !!disgalmAuth.guestInvite() }
       $('b-new-room').onclick = () => {
         $('new-room').hidden = false
         $('b-new-room').hidden = true
         $('new-room-name').value = ''
         $('new-room-name').focus()
       }
-      $('new-room-name').onblur = fecharNovaSala
-      $('new-room-name').onkeydown = ev => { if (ev.key === 'Escape') fecharNovaSala() }
+      $('new-room-name').onblur = closeNewRoom
+      $('new-room-name').onkeydown = ev => { if (ev.key === 'Escape') closeNewRoom() }
       $('new-room').onsubmit = ev => {
         ev.preventDefault()
-        const cod = nomeDeSala($('new-room-name').value)
-        fecharNovaSala()
-        if (cod) trocarSala(cod)
+        const cod = roomNameFrom($('new-room-name').value)
+        closeNewRoom()
+        if (cod) switchRoom(cod)
       }
       $('b-profile').onclick = () => {
         $('profile-name').value = perfil.nome
@@ -2506,25 +2506,25 @@
       }
       $('profile-form').onsubmit = ev => { ev.preventDefault(); salvarPerfil($('profile-name').value); $('perfil').close() }
       iniciar()
-      $('b-sidebar').onclick = () => { $('sala').classList.toggle('lateral-oculta'); atualizarLayout() }
-      $('b-participants').onclick = () => { $('sala').classList.toggle('participantes-ocultos'); atualizarLayout() }
-      $('b-maximize').onclick = () => definirMaximizada(!$('sala').classList.contains('maximizada'))
-      addEventListener('keydown', ev => { if (ev.key === 'Escape' && !document.fullscreenElement) definirMaximizada(false) })
-      atualizarLayout()
+      $('b-sidebar').onclick = () => { $('sala').classList.toggle('lateral-oculta'); updateLayout() }
+      $('b-participants').onclick = () => { $('sala').classList.toggle('participantes-ocultos'); updateLayout() }
+      $('b-maximize').onclick = () => setMaximized(!$('sala').classList.contains('maximizada'))
+      addEventListener('keydown', ev => { if (ev.key === 'Escape' && !document.fullscreenElement) setMaximized(false) })
+      updateLayout()
       $('b-grid').onclick = () => focar(null)
       $('b-settings').onclick = () => $('ajustes').showModal()
       $('b-close-settings').onclick = () => $('ajustes').close()
       $('ruido').value = disgalmRuido.modo()
       $('ruido').onchange = () => trocarFiltroMic($('ruido').value)
         .catch(e => { log(`microfone — ${e.name}: ${e.message}`); $('ui-notice').textContent = 'Não foi possível trocar o filtro do microfone.' })
-      $('micdev').onchange = () => trocarMicrofone($('micdev').value)
-        .catch(e => { log(`microfone — ${e.name}: ${e.message}`); $('ui-notice').textContent = motivoMic(e) || 'Não foi possível trocar o microfone.' })
+      $('micdev').onchange = () => switchMicrophone($('micdev').value)
+        .catch(e => { log(`microfone — ${e.name}: ${e.message}`); $('ui-notice').textContent = micReason(e) || 'Não foi possível trocar o microfone.' })
       // Headphones connected or removed mid-call appear in the picker without reload.
-      navigator.mediaDevices?.addEventListener('devicechange', () => listarMics().catch(() => {}))
+      navigator.mediaDevices?.addEventListener('devicechange', () => listMics().catch(() => {}))
       $('b-gravar').onclick = () => {
         $('b-gravar').disabled = true
-        ;(teste ? pararTesteMic() : iniciarTesteMic())
-          .catch(e => { log(`teste de microfone — ${e.name}: ${e.message}`); $('mic-test-tempo').textContent = motivoMic(e) || 'Não foi possível gravar.' })
+        ;(teste ? stopMicTest() : startMicTest())
+          .catch(e => { log(`teste de microfone — ${e.name}: ${e.message}`); $('mic-test-tempo').textContent = micReason(e) || 'Não foi possível gravar.' })
           .finally(() => { $('b-gravar').disabled = false })
       }
       $('b-invite').onclick = async () => {

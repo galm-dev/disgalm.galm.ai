@@ -15,11 +15,11 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const LIMITE = 3
-const SAUDAVEL_MS = 60_000
+const HEALTHY_MS = 60_000
 
 // Pure for testing: saved state + current version → new state and decision.
-function registrarAbertura(gravado, versao) {
-  let s = gravado && typeof gravado === 'object' ? { ...gravado } : {}
+function registrarAbertura(stored, versao) {
+  let s = stored && typeof stored === 'object' ? { ...stored } : {}
   if (s.versao !== versao) {
     s = {
       versao,
@@ -35,9 +35,9 @@ function registrarAbertura(gravado, versao) {
 }
 
 function criarSaude(app) {
-  const arquivo = path.join(app.getPath('userData'), 'saude.json')
-  const ler = () => { try { return JSON.parse(fs.readFileSync(arquivo, 'utf8')) } catch { return null } }
-  const gravar = s => { try { fs.mkdirSync(path.dirname(arquivo), { recursive: true }); fs.writeFileSync(arquivo, JSON.stringify(s)) } catch {} }
+  const file = path.join(app.getPath('userData'), 'saude.json')
+  const ler = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }
+  const gravar = s => { try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(s)) } catch {} }
 
   const { estado, crashLoop } = registrarAbertura(ler(), app.getVersion())
   gravar(estado)
@@ -54,7 +54,7 @@ function criarSaude(app) {
         if (rendererCaiu) return
         Object.assign(estado, { saudavel: true, tentativas: 0, ultimaSaudavel: estado.versao })
         gravar(estado)
-      }, SAUDAVEL_MS)
+      }, HEALTHY_MS)
     },
     rendererCaiu() {
       rendererCaiu = true

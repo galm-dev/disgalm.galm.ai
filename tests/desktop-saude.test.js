@@ -26,8 +26,8 @@ test('a new version that never becomes healthy requests rollback after the limit
 })
 
 test('changing version resets attempts and keeps the last healthy version', () => {
-  const ruim = abrir({ versao: '0.5.0', saudavel: true, ultimaSaudavel: '0.5.0', bloqueadas: [] }, '0.6.0', 2).estado
-  const r = registrarAbertura({ ...ruim, saudavel: false }, '0.6.1')
+  const bad = abrir({ versao: '0.5.0', saudavel: true, ultimaSaudavel: '0.5.0', bloqueadas: [] }, '0.6.0', 2).estado
+  const r = registrarAbertura({ ...bad, saudavel: false }, '0.6.1')
   assert.equal(r.estado.tentativas, 1)
   assert.equal(r.estado.ultimaSaudavel, '0.5.0')
 })

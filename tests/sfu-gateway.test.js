@@ -1,5 +1,5 @@
 import { test, beforeEach, afterEach } from 'node:test'
-import { carregarWorker, criarOrcamento, retrato } from './worker.js'
+import { loadWorker, createBudget, makeSnapshot } from './worker.js'
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 
@@ -21,20 +21,20 @@ globalThis.Response = class {
   get ok() { return this.status >= 200 && this.status < 300 }
   static json(body, init) { const r = new this(JSON.stringify(body), init); r.json = async () => body; return r }
 }
-const { Sala, Orcamento, default: worker, pasta } = await carregarWorker()
+const { Sala, Orcamento, default: worker, pasta } = await loadWorker()
 const { rotaSfu, MAX_PEDIDO } = await import(`${pasta}/sfu.mjs`)
 
 // Real budget with a freshly collected zero snapshot: allow everything.
-let orcamento = criarOrcamento(Orcamento)
+let orcamento = createBudget(Orcamento)
 const ENV = { SFU_APP_ID: 'app-ensaio', SFU_APP_SECRET: 'segredo-do-app', SFU_SALAS: 'ensaio, outra',
   get ORCAMENTO() { return orcamento.binding } }
-const agoraS = () => Math.floor(Date.now() / 1000)
+const nowS = () => Math.floor(Date.now() / 1000)
 
 // Simulated SFU API: record each call and respond as documented
 // (https://developers.cloudflare.com/realtime/sfu/api/).
 let api, logs, logOriginal
 beforeEach(() => {
-  orcamento = criarOrcamento(Orcamento)
+  orcamento = createBudget(Orcamento)
   logs = []
   logOriginal = console.log
   console.log = l => logs.push(String(l))
@@ -64,14 +64,14 @@ afterEach(() => { console.log = logOriginal })
 
 // Storage clones on write and read, like the runtime: no shared references
 // between the room and saved data.
-function criarStorage() {
+function createStorage() {
   const saved = new Map()
   return { saved, alarmAt: null,
     async get(k) { return structuredClone(saved.get(k)) }, async put(k, v) { saved.set(k, structuredClone(v)) },
     async setAlarm(v) { this.alarmAt = v }, async deleteAlarm() { this.alarmAt = null } }
 }
 
-function montar({ env = ENV, sockets = [], storage = criarStorage() } = {}) {
+function montar({ env = ENV, sockets = [], storage = createStorage() } = {}) {
   const tarefas = []
   const ctx = {
     storage, auto: null,
@@ -85,7 +85,7 @@ function montar({ env = ENV, sockets = [], storage = criarStorage() } = {}) {
   Object.assign(s, { sockets, storage, ctx, tarefas, esperar: () => Promise.all(tarefas) })
   s.entra = async ({ cap = 'sfu1', sala = 'ensaio', sub = 'pessoa-1', papel = 'member', convite, ...q } = {}) => {
     const params = new URLSearchParams({ sala, aba: `aba-${Math.random()}`, ...q, ...(cap && { cap }) })
-    const headers = new Headers({ 'x-disgalm-exp': String(agoraS() + 600), 'x-disgalm-role': papel })
+    const headers = new Headers({ 'x-disgalm-exp': String(nowS() + 600), 'x-disgalm-role': papel })
     if (papel === 'member') headers.set('x-disgalm-sub', sub)
     else headers.set('x-disgalm-guest-token', convite)
     const r = await s.fetch({ url: `https://x/ws?${params}`, headers })
@@ -93,7 +93,7 @@ function montar({ env = ENV, sockets = [], storage = criarStorage() } = {}) {
     return Object.assign(ws, { resposta: r, id: ws.ultima('welcome')?.id, chave: ws.ultima('welcome')?.sfu?.chave, sub, papel, convite })
   }
   // Gateway request as forwarded by the Worker: role, sub or invitation, exp and key.
-  s.pede = async (ws, op, corpo = {}, { chave = ws.chave, sub = ws.sub, exp = agoraS() + 600, id = ws.id } = {}) => {
+  s.pede = async (ws, op, corpo = {}, { chave = ws.chave, sub = ws.sub, exp = nowS() + 600, id = ws.id } = {}) => {
     const headers = new Headers({ 'x-disgalm-sfu': chave ?? '', 'x-disgalm-role': ws.papel, 'x-disgalm-exp': String(exp) })
     if (ws.papel === 'member') headers.set('x-disgalm-sub', sub)
     else headers.set('x-disgalm-guest-token', ws.convite)
@@ -105,11 +105,11 @@ function montar({ env = ENV, sockets = [], storage = criarStorage() } = {}) {
 
 const oferta = { type: 'offer', sdp: 'v=0 offer' }
 const resposta = { type: 'answer', sdp: 'v=0 answer' }
-const micDe = (stream = 's1') => ({ fonte: 'mic-1', mid: '0', stream, geracao: 1 })
+const micOf = (stream = 's1') => ({ fonte: 'mic-1', mid: '0', stream, geracao: 1 })
 
-async function publicarMic(s, ws) {
+async function publishMic(s, ws) {
   const { corpo: { sessao } } = await s.pede(ws, 'sessao')
-  const r = await s.pede(ws, 'publicar', { sessao, sdp: oferta, fontes: [micDe()] })
+  const r = await s.pede(ws, 'publicar', { sessao, sdp: oferta, fontes: [micOf()] })
   assert.equal(r.status, 200, JSON.stringify(r.corpo))
   return sessao
 }
@@ -137,15 +137,15 @@ test('mode lasts for the whole call: opener decides, old client cannot join an S
   await s.entra()
   // Old client with tab: sees a "participant" with the message and stops
   // reconnecting on the familiar 'substituída' reason.
-  const antigo = await s.entra({ cap: '' })
-  assert.deepEqual(antigo.ultima('welcome').peers, [{ id: '00000000', name: 'Recarregue o Disgalm' }])
-  assert.equal(antigo.ultima('cheia'), undefined)
-  assert.deepEqual(antigo.fechado, [4001, 'substituída'])
-  assert.equal(antigo.resposta.headers['sec-websocket-protocol'], 'disgalm')
-  assert.equal(antigo.att, null)
+  const old = await s.entra({ cap: '' })
+  assert.deepEqual(old.ultima('welcome').peers, [{ id: '00000000', name: 'Recarregue o Disgalm' }])
+  assert.equal(old.ultima('cheia'), undefined)
+  assert.deepEqual(old.fechado, [4001, 'substituída'])
+  assert.equal(old.resposta.headers['sec-websocket-protocol'], 'disgalm')
+  assert.equal(old.att, null)
   // Older still, without tab: 'cheia', which also stops the loop.
   const r = await s.fetch({ url: 'https://x/ws?sala=ensaio&nome=V', headers: new Headers({
-    'x-disgalm-exp': String(agoraS() + 600), 'x-disgalm-role': 'member', 'x-disgalm-sub': 'v' }) })
+    'x-disgalm-exp': String(nowS() + 600), 'x-disgalm-role': 'member', 'x-disgalm-sub': 'v' }) })
   const velho = s.sockets.at(-1)
   assert.equal(r.status, 101)
   assert.deepEqual(velho.ultima('cheia'), { t: 'cheia', motivo: 'versao' })
@@ -167,18 +167,18 @@ test('every operation requires the requester’s live connection, key, credentia
   const ok = await s.pede(a, 'sessao')
   assert.equal(ok.status, 200)
 
-  const casos = [
+  const testCases = [
     ['chave de outra conexão', s.pede(a, 'sessao', {}, { chave: b.chave })],
     ['chave ausente', s.pede(a, 'sessao', {}, { chave: '' })],
     ['sub de outra pessoa', s.pede(a, 'sessao', {}, { sub: 'pessoa-b' })],
-    ['token expirado', s.pede(a, 'sessao', {}, { exp: agoraS() - 1 })],
+    ['token expirado', s.pede(a, 'sessao', {}, { exp: nowS() - 1 })],
     ['id de outra pessoa com a própria chave', s.pede(a, 'sessao', {}, { id: b.id })],
     ['id inventado', s.pede(a, 'sessao', {}, { id: 'deadbeef' })],
   ]
-  for (const [nome, p] of casos) assert.equal((await p).status, 403, nome)
+  for (const [nome, p] of testCases) assert.equal((await p).status, 403, nome)
 
   // Connection access expired, even with a new token.
-  a.att.exp = agoraS() - 1
+  a.att.exp = nowS() - 1
   assert.equal((await s.pede(a, 'sessao')).status, 403)
 
   // Left the room: the key is no longer valid.
@@ -192,12 +192,12 @@ test('a guest needs a still-valid invitation on every operation', async () => {
   const m = await s.entra({ sub: 'membro' })
   assert.ok(m.id)
   const convite = 'c'.repeat(64)
-  await s.storage.put(`invite:${Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(convite))).toString('hex')}`, agoraS() + 3600)
+  await s.storage.put(`invite:${Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(convite))).toString('hex')}`, nowS() + 3600)
   const g = await s.entra({ papel: 'guest', convite })
   assert.equal(g.ultima('welcome').modo, 'sfu')
   assert.equal((await s.pede(g, 'sessao')).status, 200)
   // Invitation revoked or expired during the call.
-  for (const k of s.storage.saved.keys()) if (k.startsWith('invite:')) s.storage.saved.set(k, agoraS() - 1)
+  for (const k of s.storage.saved.keys()) if (k.startsWith('invite:')) s.storage.saved.set(k, nowS() - 1)
   assert.equal((await s.pede(g, 'sessao')).status, 403)
 })
 
@@ -205,16 +205,16 @@ test('another person’s session and a missing session produce the same denial w
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
-  const sessaoA = await publicarMic(s, a)
+  const sessionA = await publishMic(s, a)
   const antes = api.chamadas.length
   for (const op of ['publicar', 'assinar', 'renegociar', 'fechar', 'encerrar']) {
-    const alheia = await s.pede(b, op, { sessao: sessaoA, sdp: oferta, fontes: [micDe()], alvos: [{ dono: a.id, fonte: 'mic-1' }], mids: ['0'] })
-    const inexistente = await s.pede(b, op, { sessao: 'sessao-que-nao-existe', sdp: oferta, mids: ['0'] })
+    const alheia = await s.pede(b, op, { sessao: sessionA, sdp: oferta, fontes: [micOf()], alvos: [{ dono: a.id, fonte: 'mic-1' }], mids: ['0'] })
+    const nonexistent = await s.pede(b, op, { sessao: 'sessao-que-nao-existe', sdp: oferta, mids: ['0'] })
     assert.deepEqual([alheia.status, alheia.corpo], [403, { erro: 'sessão alheia' }], op)
-    assert.deepEqual([inexistente.status, inexistente.corpo], [403, { erro: 'sessão alheia' }], op)
+    assert.deepEqual([nonexistent.status, nonexistent.corpo], [403, { erro: 'sessão alheia' }], op)
   }
   assert.equal(api.chamadas.length, antes)
-  assert.equal((await s.pede(b, 'qualquer', { sessao: sessaoA })).status, 400)
+  assert.equal((await s.pede(b, 'qualquer', { sessao: sessionA })).status, 400)
 })
 
 test('publish: server owns trackName, source is validated and catalog broadcasts without SFU locators', async () => {
@@ -223,18 +223,18 @@ test('publish: server owns trackName, source is validated and catalog broadcasts
   const b = await s.entra({ sub: 'pessoa-b' })
   const { corpo: { sessao } } = await s.pede(a, 'sessao')
 
-  const invalidas = [
+  const invalidOnes = [
     { fonte: '../../x', mid: '0', stream: 's', geracao: 1 },
     { fonte: 'mic-1', mid: 'abc', stream: 's', geracao: 1 },
     { fonte: 'mic-1', mid: '0', stream: 'tem espaço', geracao: 1 },
     { fonte: 'tela-1/legenda', mid: '0', stream: 's', geracao: 1 },
     { fonte: 'mic-1', mid: '0', stream: 's', geracao: 0 },
   ]
-  for (const f of invalidas) assert.equal((await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [f] })).status, 400, f.fonte)
-  assert.equal((await s.pede(a, 'publicar', { sessao, sdp: { type: 'answer', sdp: 'x' }, fontes: [micDe()] })).status, 400)
+  for (const f of invalidOnes) assert.equal((await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [f] })).status, 400, f.fonte)
+  assert.equal((await s.pede(a, 'publicar', { sessao, sdp: { type: 'answer', sdp: 'x' }, fontes: [micOf()] })).status, 400)
 
   const r = await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [
-    micDe('voz'), { fonte: 'tela-1/video', mid: '1', stream: 'tela', geracao: 2 }, { fonte: 'tela-1/audio', mid: '2', stream: 'tela', geracao: 2 }] })
+    micOf('voz'), { fonte: 'tela-1/video', mid: '1', stream: 'tela', geracao: 2 }, { fonte: 'tela-1/audio', mid: '2', stream: 'tela', geracao: 2 }] })
   assert.equal(r.status, 200)
   assert.deepEqual(r.corpo.sdp, resposta)
   const chamada = api.chamadas.at(-1)
@@ -252,7 +252,7 @@ test('publish: server owns trackName, source is validated and catalog broadcasts
   assert.ok(!JSON.stringify(b.msgs).includes(sessao))
 
   // The same source or mid cannot be published again.
-  assert.equal((await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [{ ...micDe(), mid: '5' }] })).status, 409)
+  assert.equal((await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [{ ...micOf(), mid: '5' }] })).status, 409)
   assert.equal((await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [{ fonte: 'camera-2', mid: '0', stream: 'c', geracao: 1 }] })).status, 409)
 })
 
@@ -260,7 +260,7 @@ test('subscribe: only catalog sources of people present; resolve locator on the 
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
-  const sessaoA = await publicarMic(s, a)
+  const sessionA = await publishMic(s, a)
   const { corpo: { sessao } } = await s.pede(b, 'sessao')
 
   assert.equal((await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'camera-9' }] })).status, 404)
@@ -270,7 +270,7 @@ test('subscribe: only catalog sources of people present; resolve locator on the 
   const r = await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'mic-1', sessionId: 'outra', trackName: 'x' }] })
   assert.equal(r.status, 200)
   assert.deepEqual(r.corpo, { sdp: oferta, renegociar: true, alvos: [{ dono: a.id, fonte: 'mic-1', mid: '10' }] })
-  assert.deepEqual(api.chamadas.at(-1).corpo, { tracks: [{ location: 'remote', sessionId: sessaoA, trackName: `${a.id}_mic-1` }] })
+  assert.deepEqual(api.chamadas.at(-1).corpo, { tracks: [{ location: 'remote', sessionId: sessionA, trackName: `${a.id}_mic-1` }] })
 
   // Pending SFU offer: no other mutation until the answer.
   assert.deepEqual(await s.pede(b, 'fechar', { sessao, mids: ['10'] }), { status: 409, corpo: { erro: 'sessão ocupada' } })
@@ -291,7 +291,7 @@ test('close: only own-session mids; remove the publication from catalog before c
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
-  const sessao = await publicarMic(s, a)
+  const sessao = await publishMic(s, a)
   assert.equal((await s.pede(a, 'fechar', { sessao, mids: ['7'] })).status, 403)
   assert.equal((await s.pede(a, 'fechar', { sessao, mids: ['0', '0'] })).status, 403)
   const r = await s.pede(a, 'fechar', { sessao, mids: ['0'], sdp: oferta })
@@ -307,7 +307,7 @@ test('API failure: rejected item stays out of catalog and telemetry contains no 
   const a = await s.entra({ sub: 'pessoa-a' })
   const { corpo: { sessao } } = await s.pede(a, 'sessao')
   api.falhar = caminho => caminho.endsWith('/tracks/new')
-  const r = await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [micDe()] })
+  const r = await s.pede(a, 'publicar', { sessao, sdp: oferta, fontes: [micOf()] })
   assert.equal(r.status, 502)
   assert.equal(r.corpo.codigo, 'invalid_session_description')
   await s.esperar()
@@ -317,16 +317,16 @@ test('API failure: rejected item stays out of catalog and telemetry contains no 
   const eventos = logs.map(l => JSON.parse(l))
   assert.ok(eventos.some(e => e.evento === 'sfu_api_erro' && e.op === 'publicar' && e.codigo === 'invalid_session_description'))
   const texto = logs.join('\n')
-  for (const proibido of ['segredo-do-app', a.chave, sessao]) assert.ok(!texto.includes(proibido), proibido)
+  for (const forbidden of ['segredo-do-app', a.chave, sessao]) assert.ok(!texto.includes(forbidden), forbidden)
 })
 
 test('catalog and sessions survive hibernation; ping remains automatic', async () => {
-  const storage = criarStorage(), sockets = []
+  const storage = createStorage(), sockets = []
   const s = montar({ storage, sockets })
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
-  const sessaoA = await publicarMic(s, a)
-  const { corpo: { sessao: sessaoB } } = await s.pede(b, 'sessao')
+  const sessionA = await publishMic(s, a)
+  const { corpo: { sessao: sessionB } } = await s.pede(b, 'sessao')
 
   // Object unloaded: new instance with the same storage and sockets.
   const s2 = montar({ storage, sockets })
@@ -334,19 +334,19 @@ test('catalog and sessions survive hibernation; ping remains automatic', async (
   assert.equal(s2.ctx.auto.res, '{"t":"pong"}')
   const c = await s2.entra({ sub: 'pessoa-c' })
   assert.deepEqual(c.ultima('welcome').sfu.fontes.map(f => [f.dono, f.fonte]), [[a.id, 'mic-1']])
-  const r = await s2.pede(b, 'assinar', { sessao: sessaoB, alvos: [{ dono: a.id, fonte: 'mic-1' }] })
+  const r = await s2.pede(b, 'assinar', { sessao: sessionB, alvos: [{ dono: a.id, fonte: 'mic-1' }] })
   assert.equal(r.status, 200)
-  assert.equal(api.chamadas.at(-1).corpo.tracks[0].sessionId, sessaoA)
+  assert.equal(api.chamadas.at(-1).corpo.tracks[0].sessionId, sessionA)
   // The owner remains the owner after waking.
-  assert.equal((await s2.pede(c, 'fechar', { sessao: sessaoA, mids: ['0'] })).status, 403)
-  assert.equal((await s2.pede(a, 'fechar', { sessao: sessaoA, mids: ['0'] })).status, 200)
+  assert.equal((await s2.pede(c, 'fechar', { sessao: sessionA, mids: ['0'] })).status, 403)
+  assert.equal((await s2.pede(a, 'fechar', { sessao: sessionA, mids: ['0'] })).status, 200)
 })
 
 test('permanent departure cleans the catalog and force-closes; resumable outage retains it', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
-  const sessao = await publicarMic(s, a)
+  const sessao = await publishMic(s, a)
 
   await s.webSocketClose(a, 1006)          // queda: deve voltar com o mesmo id
   await s.esperar()
@@ -358,8 +358,8 @@ test('permanent departure cleans the catalog and force-closes; resumable outage 
   await s.webSocketClose(a2, 1000)         // saiu de vez
   await s.esperar()
   assert.deepEqual(b.ultima('sfu').fontes, [])
-  const fecho = api.chamadas.find(c => c.caminho.endsWith('/tracks/close'))
-  assert.deepEqual(fecho, { metodo: 'PUT', caminho: `/v1/apps/app-ensaio/sessions/${sessao}/tracks/close`,
+  const closeCall = api.chamadas.find(c => c.caminho.endsWith('/tracks/close'))
+  assert.deepEqual(closeCall, { metodo: 'PUT', caminho: `/v1/apps/app-ensaio/sessions/${sessao}/tracks/close`,
     corpo: { tracks: [{ mid: '0' }], force: true }, auth: 'Bearer segredo-do-app' })
   const est = await s.storage.get('sfu')
   assert.deepEqual(est.sessoes, {})
@@ -368,7 +368,7 @@ test('permanent departure cleans the catalog and force-closes; resumable outage 
 test('an emptied room opens a new call and closes leftovers from the previous one', async () => {
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
-  const sessao = await publicarMic(s, a)
+  const sessao = await publishMic(s, a)
   const chamada = (await s.storage.get('sfu')).chamada
   a.fechado = [1006, 'rede']                // some sem webSocketClose
   const b = await s.entra({ sub: 'pessoa-b' })
@@ -381,11 +381,11 @@ test('an emptied room opens a new call and closes leftovers from the previous on
 })
 
 test('Worker: /sfu only in listed rooms, same origin, with key and credential', async () => {
-  const delegados = []
+  const delegates = []
   const convite = 'd'.repeat(64)
   const env = { ...ENV, SALA: { idFromName: n => n, get: () => ({ fetch: async req => {
-    delegados.push(req)
-    if (new URL(req.url).pathname === '/guest/check') return Response.json({ exp: agoraS() + 900 })
+    delegates.push(req)
+    if (new URL(req.url).pathname === '/guest/check') return Response.json({ exp: nowS() + 900 })
     return Response.json({ ok: true })
   } }) } }
   const pede = ({ sala = 'ensaio', origem = 'https://disgalm.galm.ai', chave = 'a'.repeat(64), cookie = `__Host-disgalm_guest=${convite}`,
@@ -398,23 +398,23 @@ test('Worker: /sfu only in listed rooms, same origin, with key and credential', 
   assert.equal((await pede({ tipo: 'text/plain' })).status, 415)
   assert.equal((await pede({ chave: '' })).status, 401)
   assert.equal((await pede({ corpo: 'x'.repeat(200 * 1024) })).status, 413)
-  assert.equal(delegados.length, 0)
+  assert.equal(delegates.length, 0)
   assert.equal((await pede({ cookie: '' })).status, 401)
   for (const tipo of ['Application/JSON', 'application/json ; charset=utf-8', 'APPLICATION/JSON\t; charset=UTF-8']) {
-    const antes = delegados.length
+    const antes = delegates.length
     assert.equal((await pede({ tipo })).status, 200, tipo)
-    assert.equal(delegados.length, antes + 2)
-    assert.equal(delegados.at(-1).headers.get('content-type'), 'application/json')
-    assert.equal(await delegados.at(-1).text(), '{"op":"sessao","id":"abcd1234"}')
+    assert.equal(delegates.length, antes + 2)
+    assert.equal(delegates.at(-1).headers.get('content-type'), 'application/json')
+    assert.equal(await delegates.at(-1).text(), '{"op":"sessao","id":"abcd1234"}')
   }
   const r = await pede()
   assert.equal(r.status, 200)
-  const repassado = delegados.at(-1)
-  assert.equal(new URL(repassado.url).pathname, '/sfu')
-  assert.equal(repassado.headers.get('x-disgalm-role'), 'guest')
-  assert.equal(repassado.headers.get('x-disgalm-guest-token'), convite)
-  assert.equal(repassado.headers.get('x-disgalm-sfu'), 'a'.repeat(64))
-  assert.ok(Number(repassado.headers.get('x-disgalm-exp')) > agoraS())
+  const relayed = delegates.at(-1)
+  assert.equal(new URL(relayed.url).pathname, '/sfu')
+  assert.equal(relayed.headers.get('x-disgalm-role'), 'guest')
+  assert.equal(relayed.headers.get('x-disgalm-guest-token'), convite)
+  assert.equal(relayed.headers.get('x-disgalm-sfu'), 'a'.repeat(64))
+  assert.ok(Number(relayed.headers.get('x-disgalm-exp')) > nowS())
 })
 
 test('SFU route: normalized exact MIME preserves guards, identity and forwarding', async t => {
@@ -424,36 +424,36 @@ test('SFU route: normalized exact MIME preserves guards, identity and forwarding
     'application/jsonx; charset=utf-8', 'application/json, text/plain', 'application/ json']
   const chave = 'a'.repeat(64)
   for (const tipo of tipos) {
-    const valido = tipos.indexOf(tipo) < 5
-    for (const caso of ['member', 'guest', 'metodo', 'origem', 'sala', 'config', 'chave', 'tamanho', 'anonimo']) {
-      await t.test(`${JSON.stringify(tipo)}/${caso}`, async () => {
-        let identificacoes = 0
-        const repasses = []
-        const corpo = caso === 'tamanho' ? 'x'.repeat(MAX_PEDIDO + 1) : '{"op":"sessao","id":"abcd1234","texto":"á"}'
-        const autor = caso === 'anonimo' ? null : caso === 'guest'
+    const valid = tipos.indexOf(tipo) < 5
+    for (const testCase of ['member', 'guest', 'metodo', 'origem', 'sala', 'config', 'chave', 'tamanho', 'anonimo']) {
+      await t.test(`${JSON.stringify(tipo)}/${testCase}`, async () => {
+        let identifications = 0
+        const relayCalls = []
+        const corpo = testCase === 'tamanho' ? 'x'.repeat(MAX_PEDIDO + 1) : '{"op":"sessao","id":"abcd1234","texto":"á"}'
+        const autor = testCase === 'anonimo' ? null : testCase === 'guest'
           ? { papel: 'guest', convite: 'd'.repeat(64), exp: 2000000000 }
           : { papel: 'member', sub: 'membro-sintetico', exp: 2000000000 }
-        const req = { method: caso === 'metodo' ? 'GET' : 'POST',
+        const req = { method: testCase === 'metodo' ? 'GET' : 'POST',
           headers: new Headers({ ...(tipo !== null && { 'content-type': tipo }),
-            'x-disgalm-sfu': caso === 'chave' ? 'invalida' : chave }), body: new Blob([corpo]).stream() }
+            'x-disgalm-sfu': testCase === 'chave' ? 'invalida' : chave }), body: new Blob([corpo]).stream() }
         const resposta = Response.json({ fixture: true }, { status: 202 })
-        const r = await rotaSfu(req, caso === 'config' ? {} : ENV, {
-          sala: caso === 'sala' ? 'fora' : 'ensaio', mesmaOrigem: caso !== 'origem', origem: 'https://fixture.invalid',
-          identificar: async () => { identificacoes++; return autor },
-          objeto: { fetch: async r => { repasses.push(r); return resposta } },
+        const r = await rotaSfu(req, testCase === 'config' ? {} : ENV, {
+          sala: testCase === 'sala' ? 'fora' : 'ensaio', mesmaOrigem: testCase !== 'origem', origem: 'https://fixture.invalid',
+          identificar: async () => { identifications++; return autor },
+          objeto: { fetch: async r => { relayCalls.push(r); return resposta } },
         })
-        const status = caso === 'metodo' ? 405 : caso === 'origem' ? 403 : ['sala', 'config'].includes(caso) ? 404
-          : !valido ? 415 : caso === 'chave' ? 401 : caso === 'tamanho' ? 413 : caso === 'anonimo' ? 401 : 202
-        assert.equal(r.status, status, `${tipo}/${caso}`)
-        assert.equal(identificacoes, valido && ['member', 'guest', 'anonimo'].includes(caso) ? 1 : 0)
-        assert.equal(repasses.length, status === 202 ? 1 : 0)
+        const status = testCase === 'metodo' ? 405 : testCase === 'origem' ? 403 : ['sala', 'config'].includes(testCase) ? 404
+          : !valid ? 415 : testCase === 'chave' ? 401 : testCase === 'tamanho' ? 413 : testCase === 'anonimo' ? 401 : 202
+        assert.equal(r.status, status, `${tipo}/${testCase}`)
+        assert.equal(identifications, valid && ['member', 'guest', 'anonimo'].includes(testCase) ? 1 : 0)
+        assert.equal(relayCalls.length, status === 202 ? 1 : 0)
         if (status !== 202) return
         assert.equal(r, resposta)
-        const repasse = repasses[0]
-        assert.equal(repasse.method, 'POST')
-        assert.equal(repasse.url, 'https://fixture.invalid/sfu?sala=ensaio')
-        assert.equal(await repasse.text(), corpo)
-        assert.deepEqual(Object.fromEntries(repasse.headers), {
+        const relayCall = relayCalls[0]
+        assert.equal(relayCall.method, 'POST')
+        assert.equal(relayCall.url, 'https://fixture.invalid/sfu?sala=ensaio')
+        assert.equal(await relayCall.text(), corpo)
+        assert.deepEqual(Object.fromEntries(relayCall.headers), {
           'content-type': 'application/json', 'x-disgalm-sfu': chave,
           'x-disgalm-role': autor.papel, 'x-disgalm-exp': String(autor.exp),
           ...(autor.papel === 'member' ? { 'x-disgalm-sub': autor.sub } : { 'x-disgalm-guest-token': autor.convite }),
@@ -467,14 +467,14 @@ test('SFU route: normalized exact MIME preserves guards, identity and forwarding
 // ---------- budget ----------
 
 test('budget denial on opening: the trial room stays in mesh and warns', async () => {
-  orcamento = criarOrcamento(Orcamento, { snapshot: retrato({ turn_bytes: 900e9 }) })
+  orcamento = createBudget(Orcamento, { snapshot: makeSnapshot({ turn_bytes: 900e9 }) })
   const s = montar()
   const a = await s.entra()
   const w = a.ultima('welcome')
   assert.deepEqual([w.modo, w.aviso, w.sfu], ['mesh', 'sfu_cota', undefined])
   // Later joiners in the same call also learn why.
   assert.equal((await s.entra()).ultima('welcome').aviso, 'sfu_cota')
-  orcamento = criarOrcamento(Orcamento, { snapshot: null })
+  orcamento = createBudget(Orcamento, { snapshot: null })
   assert.equal((await montar().entra()).ultima('welcome').aviso, 'sfu_cota')
 })
 
@@ -482,10 +482,10 @@ test('publish and subscribe above 90% are denied without API calls or locking th
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
-  await publicarMic(s, a)
+  await publishMic(s, a)
   const { corpo: { sessao } } = await s.pede(b, 'sessao')
   // Quota is exhausted during the call.
-  orcamento.storage.saved.set('snapshot', retrato({ turn_bytes: 900e9 }))
+  orcamento.storage.saved.set('snapshot', makeSnapshot({ turn_bytes: 900e9 }))
   const antes = api.chamadas.length
   const pub = await s.pede(a, 'publicar', { sessao: Object.keys((await s.storage.get('sfu')).sessoes)[0], sdp: oferta,
     fontes: [{ fonte: 'camera-2', mid: '1', stream: 'c', geracao: 1 }] })
@@ -503,33 +503,33 @@ test('subscription reserves its type ceiling and releases on close and exit', as
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
-  await publicarMic(s, a)
+  await publishMic(s, a)
   const { corpo: { sessao } } = await s.pede(b, 'sessao')
   await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'mic-1' }] })
   await s.pede(b, 'renegociar', { sessao, sdp: resposta })
-  const abertas = () => Object.values(orcamento.storage.saved.get('reservas') ?? {}).filter(r => r.fim === null)
-  assert.equal(abertas().length, 1)
-  assert.ok(abertas()[0].ref.startsWith(`sfu:${sessao}:${a.id}/mic-1#`))
-  assert.equal(abertas()[0].bps, 0.5e6 / 8)
+  const openReservations = () => Object.values(orcamento.storage.saved.get('reservas') ?? {}).filter(r => r.fim === null)
+  assert.equal(openReservations().length, 1)
+  assert.ok(openReservations()[0].ref.startsWith(`sfu:${sessao}:${a.id}/mic-1#`))
+  assert.equal(openReservations()[0].bps, 0.5e6 / 8)
   await s.pede(b, 'fechar', { sessao, mids: ['10'] })
-  assert.equal(abertas().length, 0)
+  assert.equal(openReservations().length, 0)
   await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'mic-1' }] })
   await s.pede(b, 'renegociar', { sessao, sdp: resposta })
-  assert.equal(abertas().length, 1)
+  assert.equal(openReservations().length, 1)
   await s.webSocketClose(b, 1000)
   await s.esperar()
-  assert.equal(abertas().length, 0)
+  assert.equal(openReservations().length, 0)
   // Both closed reservations remain for the month: they are the SFU estimate.
   assert.equal(Object.keys(orcamento.storage.saved.get('reservas')).length, 2)
 })
 
 test('unmeasured: trial room opens in SFU without snapshot and subscription counts for the month', async () => {
-  orcamento = criarOrcamento(Orcamento, { snapshot: null, semMedicao: true })
+  orcamento = createBudget(Orcamento, { snapshot: null, semMedicao: true })
   const s = montar()
   const a = await s.entra({ sub: 'pessoa-a' })
   const b = await s.entra({ sub: 'pessoa-b' })
   assert.equal(a.ultima('welcome').modo, 'sfu')
-  await publicarMic(s, a)
+  await publishMic(s, a)
   const { corpo: { sessao } } = await s.pede(b, 'sessao')
   assert.equal((await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'mic-1' }] })).status, 200)
   const r = Object.values(orcamento.storage.saved.get('reservas'))

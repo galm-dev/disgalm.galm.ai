@@ -11,13 +11,13 @@
 (() => {
   const TIPOS = ['mic', 'camera', 'tela-video', 'tela-audio']
   // Order in which a new connection receives tracks, unchanged from before the registry.
-  const ORDEM = { mic: 0, 'tela-video': 1, 'tela-audio': 1, camera: 2 }
+  const ORDER = { mic: 0, 'tela-video': 1, 'tela-audio': 1, camera: 2 }
 
   function criarRegistro() {
     const fontes = new Map()
     let dono = null, seq = 0
 
-    const registro = {
+    const registry = {
       get dono() { return dono },
       definirDono(id) {
         dono = id ?? null
@@ -30,12 +30,12 @@
       abrir(tipo, track, stream, { tela } = {}) {
         if (!TIPOS.includes(tipo)) throw new TypeError(`tipo de fonte desconhecido: ${tipo}`)
         if (!track) throw new TypeError(`fonte ${tipo} sem track`)
-        const deTela = tipo.startsWith('tela-')
-        if (deTela && !tela) throw new TypeError(`${tipo} sem id de tela`)
-        if (!deTela && tela) throw new TypeError(`${tipo} não pertence a uma tela`)
-        const id = deTela ? `${tela}/${tipo === 'tela-video' ? 'video' : 'audio'}` : `${tipo}-${++seq}`
+        const fromScreen = tipo.startsWith('tela-')
+        if (fromScreen && !tela) throw new TypeError(`${tipo} sem id de tela`)
+        if (!fromScreen && tela) throw new TypeError(`${tipo} não pertence a uma tela`)
+        const id = fromScreen ? `${tela}/${tipo === 'tela-video' ? 'video' : 'audio'}` : `${tipo}-${++seq}`
         if (fontes.has(id)) throw new Error(`fonte repetida: ${id}`)
-        const f = { id, tipo, dono, geracao: 1, track, stream, ...(deTela && { tela }) }
+        const f = { id, tipo, dono, geracao: 1, track, stream, ...(fromScreen && { tela }) }
         fontes.set(id, f)
         return f
       },
@@ -58,20 +58,20 @@
       // The other source of the same screen: audio for video and vice versa.
       associada(f) {
         if (!f?.tela) return null
-        const { video, audio } = registro.daTela(f.tela)
+        const { video, audio } = registry.daTela(f.tela)
         return f.tipo === 'tela-video' ? audio : video
       },
 
       // sort is stable: within each type, preserve opening order.
-      lista: () => [...fontes.values()].sort((a, b) => ORDEM[a.tipo] - ORDEM[b.tipo]),
+      lista: () => [...fontes.values()].sort((a, b) => ORDER[a.tipo] - ORDER[b.tipo]),
 
       // What is announced to others. No track or owner: the receiver already
       // knows who sent it, and the remote track id differs from the local one.
-      catalogo: () => registro.lista().map(f => ({
+      catalogo: () => registry.lista().map(f => ({
         id: f.id, tipo: f.tipo, geracao: f.geracao, stream: f.stream?.id ?? null, ...(f.tela && { tela: f.tela }),
       })),
     }
-    return registro
+    return registry
   }
 
   globalThis.disgalmFontes = { TIPOS, criarRegistro }

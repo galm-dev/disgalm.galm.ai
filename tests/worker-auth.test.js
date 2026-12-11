@@ -1,10 +1,10 @@
 import { test } from 'node:test'
-import { carregarWorker } from './worker.js'
+import { loadWorker } from './worker.js'
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 
 globalThis.crypto ||= webcrypto
-const { default: worker } = await carregarWorker()
+const { default: worker } = await loadWorker()
 
 const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
 const jwk = { ...await crypto.subtle.exportKey('jwk', pair.publicKey), kid: 'test-key', alg: 'ES256', use: 'sig' }
@@ -41,8 +41,8 @@ test('TURN and WebSocket require a valid token and the page origin', async () =>
     // last two with "aa" failed roughly once in 256: base64url's last character
     // carries only 2 bits, so the "tampered" signature was sometimes unchanged.
     const i = valid.length - 20
-    const adulterado = valid.slice(0, i) + (valid[i] === 'A' ? 'B' : 'A') + valid.slice(i + 1)
-    assert.equal((await ice({ authorization: `Bearer ${adulterado}` })).status, 401)
+    const tampered = valid.slice(0, i) + (valid[i] === 'A' ? 'B' : 'A') + valid.slice(i + 1)
+    assert.equal((await ice({ authorization: `Bearer ${tampered}` })).status, 401)
 
     const ws = (origin, protocol) => worker.fetch(new Request('https://disgalm.galm.ai/ws?sala=galm', {
       headers: { Upgrade: 'websocket', ...(origin && { Origin: origin }),
@@ -54,8 +54,8 @@ test('TURN and WebSocket require a valid token and the page origin', async () =>
     assert.equal((await ws('https://disgalm.galm.ai', `disgalm, auth.${valid}`)).status, 200)
     assert.equal(delegated.length, 1)
     // Use the token's own exp: now() + 600 can be off by 1 s at a second boundary.
-    const expValido = JSON.parse(Buffer.from(valid.split('.')[1], 'base64url')).exp
-    assert.equal(delegated[0].headers.get('x-disgalm-exp'), String(expValido))
+    const validExp = JSON.parse(Buffer.from(valid.split('.')[1], 'base64url')).exp
+    assert.equal(delegated[0].headers.get('x-disgalm-exp'), String(validExp))
   } finally { globalThis.fetch = originalFetch }
 })
 
@@ -268,17 +268,17 @@ test('telemetry requires member and origin, cleans the batch and forwards room a
     assert.equal(enviados.length, 1)
     assert.equal(enviados[0].url, 'https://logs.example')
     assert.equal(enviados[0].init.headers.authorization, 'Bearer segredo')
-    const [linha, ...resto] = JSON.parse(enviados[0].init.body)
+    const [line, ...resto] = JSON.parse(enviados[0].init.body)
     assert.equal(resto.length, 1)
     assert.deepEqual(resto[0], { ...lote.eventos[2], dt: resto[0].dt, message: 'captura_tela',
       origem: 'navegador', sala: 'galm', sub: 'person-1', papel: 'member' })
-    assert.equal(linha.evento, 'ice')
-    assert.equal(linha.message, 'ice')
-    assert.equal(linha.origem, 'navegador')
-    assert.equal(linha.sala, 'galm')
-    assert.equal(linha.sub, 'person-1')
-    assert.equal(linha.papel, 'member')
-    assert.equal(linha.detalhe, '{"a":1}')
+    assert.equal(line.evento, 'ice')
+    assert.equal(line.message, 'ice')
+    assert.equal(line.origem, 'navegador')
+    assert.equal(line.sala, 'galm')
+    assert.equal(line.sub, 'person-1')
+    assert.equal(line.papel, 'member')
+    assert.equal(line.detalhe, '{"a":1}')
   } finally { globalThis.fetch = originalFetch; console.log = originalLog }
 })
 

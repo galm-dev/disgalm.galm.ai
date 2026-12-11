@@ -26,7 +26,7 @@ test('an audio process absent from the process list is not excluded', () => {
 })
 
 // 1 kHz sine at 44.1 kHz in 512-frame packets → 48 kHz.
-function seno(hz, taxa, n, desde = 0) {
+function sine(hz, taxa, n, desde = 0) {
   const a = new Float32Array(n * 2)
   for (let i = 0; i < n; i++) a[i * 2] = a[i * 2 + 1] = Math.sin(2 * Math.PI * hz * (desde + i) / taxa)
   return a
@@ -35,22 +35,22 @@ function seno(hz, taxa, n, desde = 0) {
 test('44.1 kHz becomes 48 kHz with the correct number of frames', () => {
   const r = new Reamostrador(48000)
   let saida = 0
-  for (let k = 0; k < 100; k++) saida += r.processar(seno(1000, 44100, 512, k * 512), 44100).length / 2
+  for (let k = 0; k < 100; k++) saida += r.processar(sine(1000, 44100, 512, k * 512), 44100).length / 2
   const esperado = 100 * 512 * 48000 / 44100
   assert.ok(Math.abs(saida - esperado) < 3, `${saida} vs ${esperado}`)
 })
 
 test('packet boundaries do not click: output follows the sine wave', () => {
   const r = new Reamostrador(48000)
-  const tudo = []
-  for (let k = 0; k < 20; k++) tudo.push(...r.processar(seno(1000, 44100, 441, k * 441), 44100))
+  const allSamples = []
+  for (let k = 0; k < 20; k++) allSamples.push(...r.processar(sine(1000, 44100, 441, k * 441), 44100))
   // Largest step between consecutive samples of a 1 kHz sine at 48 kHz ≈ 2π·1000/48000 ≈ 0.13.
-  let pior = 0
-  for (let i = 2; i < tudo.length; i += 2) pior = Math.max(pior, Math.abs(tudo[i] - tudo[i - 2]))
-  assert.ok(pior < 0.14, `step of ${pior}`)
+  let worst = 0
+  for (let i = 2; i < allSamples.length; i += 2) worst = Math.max(worst, Math.abs(allSamples[i] - allSamples[i - 2]))
+  assert.ok(worst < 0.14, `step of ${worst}`)
 })
 
 test('the same rate passes through unchanged', () => {
-  const a = seno(440, 48000, 480)
+  const a = sine(440, 48000, 480)
   assert.equal(new Reamostrador(48000).processar(a, 48000), a)
 })

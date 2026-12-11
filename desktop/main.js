@@ -30,34 +30,34 @@ const saude = process.argv.some(a => a.startsWith('--teste=')) ? null : criarSau
 // turns gray compared with the browser. Without the tag, color passes unchanged.
 if (process.platform === 'linux') app.commandLine.appendSwitch('disable-features', 'WaylandWpColorManagerV1')
 
-const ORIGEM = new URL(process.env.DISGALM_URL || 'https://disgalm.galm.ai').origin
+const ORIGIN = new URL(process.env.DISGALM_URL || 'https://disgalm.galm.ai').origin
 // A free command-line argument may be a Disgalm URL (invitation or room) to open.
-const urlInicial = process.argv.slice(1).find(a => a.startsWith(ORIGEM)) || ORIGEM + '/'
+const initialUrl = process.argv.slice(1).find(a => a.startsWith(ORIGIN)) || ORIGIN + '/'
 // Installed builds load the published UI; development uses this checkout's
 // ../public. DISGALM_UI_LOCAL=1/0 overrides the choice.
 const UI_LOCAL = process.env.DISGALM_UI_LOCAL ? process.env.DISGALM_UI_LOCAL !== '0' : !app.isPackaged
 const PUBLIC = path.join(__dirname, '..', 'public')
 const RENDERER = path.join(__dirname, 'renderer')
 // Test mode opens the recording page instead of a room and exits when done.
-const TESTE = process.argv.find(a => a.startsWith('--teste='))?.slice(8)
+const TEST = process.argv.find(a => a.startsWith('--teste='))?.slice(8)
 // Executables to exclude (Discord stable, PTB and Canary). DISGALM_EXCLUIR
 // replaces the comma-separated list; tests supply a substitute.
-const EXCLUIR = (process.env.DISGALM_EXCLUIR || 'Discord.exe,DiscordPTB.exe,DiscordCanary.exe')
+const EXCLUDE = (process.env.DISGALM_EXCLUIR || 'Discord.exe,DiscordPTB.exe,DiscordCanary.exe')
   .split(',').map(n => n.trim()).filter(Boolean)
 
 let nativo = null
-let erroNativo = null
+let nativeError = null
 if (process.platform === 'win32' || process.platform === 'darwin') {
   try {
     nativo = require('./native/build/Release/loopback.node')
   } catch (e) {
-    erroNativo = e.message
+    nativeError = e.message
   }
-} else erroNativo = process.platform === 'linux' ? 'PipeWire indisponível (pw-dump, pactl)' : 'só existe no Windows e no Linux por enquanto'
+} else nativeError = process.platform === 'linux' ? 'PipeWire indisponível (pw-dump, pactl)' : 'só existe no Windows e no Linux por enquanto'
 
 // ---------- local files over the production origin ----------
 
-function arquivoLocal(pathname) {
+function localFile(pathname) {
   if (pathname.startsWith('/_desktop/')) {
     const f = path.join(RENDERER, path.normalize(pathname.slice('/_desktop/'.length)))
     return f.startsWith(RENDERER + path.sep) ? f : null
@@ -69,12 +69,12 @@ function arquivoLocal(pathname) {
   return f.startsWith(PUBLIC + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile() ? f : null
 }
 
-function servirLocal() {
+function serveLocal() {
   // Origin scheme: https in production, http in local tests
   // (DISGALM_URL=http://localhost:8787).
-  protocol.handle(new URL(ORIGEM).protocol.slice(0, -1), async req => {
+  protocol.handle(new URL(ORIGIN).protocol.slice(0, -1), async req => {
     const url = new URL(req.url)
-    const f = url.origin === ORIGEM && req.method === 'GET' ? arquivoLocal(url.pathname) : null
+    const f = url.origin === ORIGIN && req.method === 'GET' ? localFile(url.pathname) : null
     if (f) {
       const r = await net.fetch(pathToFileURL(f).href)
       const headers = new Headers(r.headers)
@@ -86,9 +86,9 @@ function servirLocal() {
     // The handler receives requests without Origin, but the Worker rejects
     // POST without it (/auth/refresh, /guest/redeem). Only the app window
     // loads this origin, so the request comes from the page itself.
-    if (url.origin === ORIGEM && req.method !== 'GET' && req.method !== 'HEAD') {
+    if (url.origin === ORIGIN && req.method !== 'GET' && req.method !== 'HEAD') {
       const headers = new Headers(req.headers)
-      headers.set('origin', ORIGEM)
+      headers.set('origin', ORIGIN)
       return net.fetch(req.url, {
         method: req.method,
         headers,
@@ -99,7 +99,7 @@ function servirLocal() {
     }
     // Cookies (GALM session, invitation) only for our origin: forcing
     // credentials on third parties breaks wildcard CORS (Google Fonts).
-    const credentials = url.origin === ORIGEM ? 'include' : undefined
+    const credentials = url.origin === ORIGIN ? 'include' : undefined
     return net.fetch(req, { bypassCustomProtocolHandlers: true, credentials }).catch(e => {
       console.error('failed', req.method, req.url, e.message)
       throw e
@@ -114,12 +114,12 @@ function servirLocal() {
 // Chrome on Windows; the Discord-free path does not request audio here.
 // Sources include thumbnails for the app picker (preload.js). Exclude the
 // Disgalm window itself to avoid a tunnel effect.
-async function fontesComMiniatura(wc) {
+async function sourcesWithThumbnail(wc) {
   const fontes = await desktopCapturer.getSources({
     types: ['screen', 'window'], thumbnailSize: { width: 480, height: 270 }, fetchWindowIcons: true,
   })
-  const propria = BrowserWindow.fromWebContents(wc)?.getMediaSourceId()
-  return fontes.filter(f => f.id !== propria).map(f => ({
+  const own = BrowserWindow.fromWebContents(wc)?.getMediaSourceId()
+  return fontes.filter(f => f.id !== own).map(f => ({
     id: f.id,
     nome: f.name,
     tipo: f.id.startsWith('screen:') ? 'tela' : 'janela',
@@ -129,65 +129,65 @@ async function fontesComMiniatura(wc) {
 }
 
 // The tray menu marks the next getDisplayMedia as its own request.
-let pedidoDaBandeja = false
+let trayRequest = false
 let bandeja = null
-let saindo = false
-let atualizacaoAtual = null
+let leaving = false
+let currentUpdate = null
 
 // One getDisplayMedia request at a time waits for a picker selection.
-const escolhas = new Map()
-let proximoPedido = 1
+const choices = new Map()
+let nextRequest = 1
 ipcMain.on('tela-escolhida', (_e, pedido, id) => {
-  escolhas.get(pedido)?.(id)
-  escolhas.delete(pedido)
+  choices.get(pedido)?.(id)
+  choices.delete(pedido)
 })
 
 // Renderer getDisplayMedia arrives here. The app shows its own picker with
 // updating thumbnails, like Discord. On Linux Wayland the system portal has
 // already selected one source, so it is used directly.
-function tratarGetDisplayMedia() {
-  session.defaultSession.setDisplayMediaRequestHandler(async (req, responder) => {
+function handleGetDisplayMedia() {
+  session.defaultSession.setDisplayMediaRequestHandler(async (req, respond) => {
     const wc = webContents.fromFrame(req.frame)
     let relogio = null
     try {
-      let fontes = await fontesComMiniatura(wc)
+      let fontes = await sourcesWithThumbnail(wc)
       let id = fontes[0]?.id
       // Tray request: use the last source without a picker. If it no longer
       // exists (closed window, disconnected monitor), show the picker.
-      const daBandeja = pedidoDaBandeja
-      pedidoDaBandeja = false
-      const ultima = daBandeja ? acharUltima(fontes, lerUltima()) : null
+      const fromTray = trayRequest
+      trayRequest = false
+      const ultima = fromTray ? acharUltima(fontes, lerUltima()) : null
       // DISGALM_TELA_AUTO=1 skips the prompt (automated tests).
-      if (TESTE || process.env.DISGALM_TELA_AUTO || fontes.length <= 1)
+      if (TEST || process.env.DISGALM_TELA_AUTO || fontes.length <= 1)
         id = (fontes.find(f => f.tipo === 'tela') || fontes[0])?.id
       else if (ultima) id = ultima.id
       else {
-        if (daBandeja) bandeja?.mostrar()
-        const pedido = proximoPedido++
+        if (fromTray) bandeja?.mostrar()
+        const pedido = nextRequest++
         const escolha = new Promise(r => {
-          escolhas.set(pedido, r)
+          choices.set(pedido, r)
           wc.once('destroyed', () => r(null))
         })
         wc.send('tela-escolher', { pedido, fontes })
         // Live thumbnails while the picker is open; new windows are added.
         relogio = setInterval(async () => {
           try {
-            fontes = await fontesComMiniatura(wc)
+            fontes = await sourcesWithThumbnail(wc)
             if (!wc.isDestroyed()) wc.send('tela-atualizar', { pedido, fontes })
           } catch {}
         }, 2000)
         id = await escolha
       }
       const fonte = fontes.find(f => f.id === id)
-      if (!fonte) return responder({})
+      if (!fonte) return respond({})
       if (fontes.length > 1) gravarUltima(fonte)
       // Electron supports system audio ('loopback') only on Windows. On Linux
       // the UI falls back to the PipeWire monitor (loopback.sh); Mac has no audio.
       const audio = req.audioRequested && process.platform === 'win32' ? { audio: 'loopback' } : {}
-      responder({ video: { id: fonte.id, name: fonte.nome }, ...audio })
+      respond({ video: { id: fonte.id, name: fonte.nome }, ...audio })
     } catch (e) {
       console.error('getDisplayMedia:', e)
-      responder({})
+      respond({})
     } finally {
       clearInterval(relogio)
     }
@@ -199,80 +199,80 @@ function tratarGetDisplayMedia() {
 // Capture runs in a utility process (captura.js): in main, packets reached JS
 // with gaps of up to ~100 ms. PCM goes from there directly to the AudioWorklet
 // over a MessagePort; main only forwards events.
-let utilitario = null
-const capturas = new Map() // id → webContents
-let proximoId = 1
+let utility = null
+const captures = new Map() // id → webContents
+let nextId = 1
 
-function avisar(id, tipo, valor) {
-  const wc = capturas.get(id)
+function warn(id, tipo, valor) {
+  const wc = captures.get(id)
   if (wc && !wc.isDestroyed()) wc.send('audio-evento', { id, tipo, valor })
 }
 
-function processoDeCaptura() {
-  if (utilitario) return utilitario
-  utilitario = utilityProcess.fork(path.join(__dirname, 'captura.js'), [], { serviceName: 'Disgalm: áudio' })
-  utilitario.on('message', m => avisar(m.id, m.tipo, m.valor))
+function captureProcess() {
+  if (utility) return utility
+  utility = utilityProcess.fork(path.join(__dirname, 'captura.js'), [], { serviceName: 'Disgalm: áudio' })
+  utility.on('message', m => warn(m.id, m.tipo, m.valor))
   // If the process crashes, open tracks go silent; notify the page. The next
   // capture starts a new process.
-  utilitario.on('exit', codigo => {
-    utilitario = null
-    for (const id of capturas.keys()) avisar(id, 'erro', `processo de captura saiu (${codigo})`)
+  utility.on('exit', codigo => {
+    utility = null
+    for (const id of captures.keys()) warn(id, 'erro', `processo de captura saiu (${codigo})`)
   })
-  return utilitario
+  return utility
 }
 
-function abrirCaptura(webContents) {
-  const id = proximoId++
+function openCapture(webContents) {
+  const id = nextId++
   const { port1, port2 } = new MessageChannelMain()
-  capturas.set(id, webContents)
-  processoDeCaptura().postMessage({ abrir: id, excluir: EXCLUIR, pidApp: process.pid }, [port1])
+  captures.set(id, webContents)
+  captureProcess().postMessage({ abrir: id, excluir: EXCLUDE, pidApp: process.pid }, [port1])
   webContents.postMessage('audio-porta', { id, taxa: 48000, canais: 2 }, [port2])
-  webContents.once('destroyed', () => fecharCaptura(id))
+  webContents.once('destroyed', () => closeCapture(id))
   return id
 }
 
-function fecharCaptura(id) {
-  const linux = capturasLinux.get(id)
-  if (linux) { capturasLinux.delete(id); linux.fechar(); return }
-  if (!capturas.delete(id)) return
-  utilitario?.postMessage({ fechar: id })
+function closeCapture(id) {
+  const linux = linuxCaptures.get(id)
+  if (linux) { linuxCaptures.delete(id); linux.fechar(); return }
+  if (!captures.delete(id)) return
+  utility?.postMessage({ fechar: id })
 }
 
 // Linux: the same feature via PipeWire (pipewire.js); the track comes from an
 // audio input created by the app, not a MessagePort.
 const pipewire = process.platform === 'linux' ? require('./pipewire.js') : null
 let pipewireOk = false
-const capturasLinux = new Map()
+const linuxCaptures = new Map()
 
 ipcMain.on('audio-disponivel', e => {
   const disponivel = !!nativo || pipewireOk
-  e.returnValue = { disponivel, motivo: disponivel ? null : erroNativo, excluir: EXCLUIR.join(', '),
+  e.returnValue = { disponivel, motivo: disponivel ? null : nativeError, excluir: EXCLUDE.join(', '),
     modo: nativo ? (process.platform === 'darwin' ? 'coreaudio' : 'wasapi') : pipewireOk ? 'pipewire' : null,
-    teste: TESTE || null }
+    teste: TEST || null }
 })
-app.on('will-quit', () => { for (const c of capturasLinux.values()) c.fecharJa() })
+app.on('will-quit', () => { for (const c of linuxCaptures.values()) c.fecharJa() })
 ipcMain.handle('audio-linux-abrir', async e => {
-  if (!pipewireOk) throw new Error(erroNativo)
+  if (!pipewireOk) throw new Error(nativeError)
   // One at a time: the virtual output has a fixed name.
-  for (const [id, c] of capturasLinux) { capturasLinux.delete(id); await c.fechar() }
-  const id = proximoId++
+  for (const [id, c] of linuxCaptures) { linuxCaptures.delete(id); await c.fechar() }
+  const id = nextId++
   const wc = e.sender
   const aviso = valor => { if (!wc.isDestroyed()) wc.send('audio-evento', { id, tipo: 'aviso', valor }) }
   const c = await pipewire.abrir({ pidApp: process.pid, aoAviso: aviso })
-  capturasLinux.set(id, c)
-  wc.once('destroyed', () => fecharCaptura(id))
+  linuxCaptures.set(id, c)
+  wc.once('destroyed', () => closeCapture(id))
   return { id, rotulo: c.rotulo }
 })
 ipcMain.handle('audio-abrir', e => {
-  if (!nativo) throw new Error(erroNativo)
-  return abrirCaptura(e.sender)
+  if (!nativo) throw new Error(nativeError)
+  return openCapture(e.sender)
 })
-ipcMain.on('audio-fechar', (_e, id) => fecharCaptura(id))
+ipcMain.on('audio-fechar', (_e, id) => closeCapture(id))
 
 // Test mode only: the renderer returns recordings and the summary.
 ipcMain.handle('teste-salvar', (_e, nome, dados) => {
-  if (!TESTE) throw new Error('fora do modo de teste')
-  const destino = path.resolve(TESTE)
+  if (!TEST) throw new Error('fora do modo de teste')
+  const destino = path.resolve(TEST)
   fs.mkdirSync(destino, { recursive: true })
   const f = path.join(destino, path.basename(nome))
   fs.writeFileSync(f, Buffer.from(dados))
@@ -282,9 +282,9 @@ ipcMain.handle('teste-salvar', (_e, nome, dados) => {
 // mode) to incluido.wav: this proves the excluded process was playing even
 // when its sound is not a known tone (real Discord).
 let incluido = null
-if (TESTE && process.env.DISGALM_TESTE_INCLUIR && nativo) {
+if (TEST && process.env.DISGALM_TESTE_INCLUIR && nativo) {
   app.whenReady().then(() => {
-    const raiz = raizesDe(nativo.listarProcessos(), EXCLUIR, nativo.criadoEm)[0]
+    const raiz = raizesDe(nativo.listarProcessos(), EXCLUDE, nativo.criadoEm)[0]
     const alvo = raiz ? { pid: raiz.pid, nome: raiz.nome } : { pid: process.pid, nome: 'o próprio Disgalm' }
     const pedacos = []
     const captura = new nativo.Captura(alvo.pid, true, (tipo, valor) => {
@@ -304,10 +304,10 @@ function wavFloat(dados, taxa, canais) {
 }
 
 ipcMain.on('teste-fim', (_e, codigo) => {
-  if (!TESTE) return
+  if (!TEST) return
   if (incluido) {
     incluido.captura.parar()
-    fs.writeFileSync(path.join(path.resolve(TESTE), 'incluido.wav'), wavFloat(Buffer.concat(incluido.pedacos), 48000, 2))
+    fs.writeFileSync(path.join(path.resolve(TEST), 'incluido.wav'), wavFloat(Buffer.concat(incluido.pedacos), 48000, 2))
     console.log('incluido.wav: only', incluido.alvo.nome, 'PID', incluido.alvo.pid)
   }
   app.exit(codigo || 0)
@@ -320,19 +320,19 @@ ipcMain.on('teste-fim', (_e, codigo) => {
 // /authorize in the browser and loads /auth/callback with the loopback query
 // in the window, where auth.js completes the exchange.
 let janela = null
-const retorno = criarRetorno(query => {
+const loginCallback = criarRetorno(query => {
   if (!janela || janela.isDestroyed()) return
-  janela.loadURL(`${ORIGEM}/auth/callback?${query}`)
+  janela.loadURL(`${ORIGIN}/auth/callback?${query}`)
   if (janela.isMinimized()) janela.restore()
   janela.show()
   app.focus({ steal: true })
 })
-app.on('will-quit', () => retorno.fechar())
+app.on('will-quit', () => loginCallback.fechar())
 
-ipcMain.handle('login-preparar', () => retorno.preparar())
+ipcMain.handle('login-preparar', () => loginCallback.preparar())
 ipcMain.handle('login-abrir', async (_e, href, state) => {
-  if (!urlDeLoginValida(href, state, ORIGEM)) throw new Error('login inválido')
-  retorno.esperar(state)
+  if (!urlDeLoginValida(href, state, ORIGIN)) throw new Error('login inválido')
+  loginCallback.esperar(state)
   await shell.openExternal(href)
 })
 
@@ -341,13 +341,13 @@ ipcMain.handle('login-abrir', async (_e, href, state) => {
 app.whenReady().then(async () => {
   if (pipewire) pipewireOk = await pipewire.disponivel()
   integrarLinux({ nativeImage, icone: path.join(__dirname, 'build', 'icon.png') })
-  servirLocal()
-  tratarGetDisplayMedia()
+  serveLocal()
+  handleGetDisplayMedia()
   // Microphone, camera, screen and fullscreen: the UI asks, the app grants.
   // Without 'fullscreen' here, the stage's requestFullscreen remains pending.
   // Notifications and other permissions remain denied.
-  session.defaultSession.setPermissionRequestHandler((_wc, permissao, ok) =>
-    ok(['media', 'display-capture', 'clipboard-sanitized-write', 'fullscreen'].includes(permissao)))
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, ok) =>
+    ok(['media', 'display-capture', 'clipboard-sanitized-write', 'fullscreen'].includes(permission)))
 
   const win = janela = new BrowserWindow({
     width: 1280,
@@ -379,7 +379,7 @@ app.whenReady().then(async () => {
   // Closing hides the window: the app stays in the room with a tray icon. Exit
   // through the tray menu (or ⌘Q on Mac).
   win.on('close', e => {
-    if (saindo || TESTE) return
+    if (leaving || TEST) return
     e.preventDefault()
     win.hide()
   })
@@ -394,27 +394,27 @@ app.whenReady().then(async () => {
 
   // Version health: count only after the window loads; a crashed renderer is
   // reloaded up to three times per minute (as in t3code) and resets the count.
-  const quedas = []
+  const drops = []
   win.webContents.on('did-finish-load', () => saude?.janelaCarregada())
   win.webContents.on('render-process-gone', (_e, d) => {
     if (d.reason === 'clean-exit') return
     saude?.rendererCaiu()
     const agora = Date.now()
-    quedas.push(agora)
-    while (quedas.length && agora - quedas[0] > 60_000) quedas.shift()
-    if (quedas.length <= 3) setTimeout(() => !win.isDestroyed() && win.reload(), 500)
+    drops.push(agora)
+    while (drops.length && agora - drops[0] > 60_000) drops.shift()
+    if (drops.length <= 3) setTimeout(() => !win.isDestroyed() && win.reload(), 500)
   })
 
-  const atualizacao = TESTE ? null : criarAtualizacao({
+  const atualizacao = TEST ? null : criarAtualizacao({
     saude,
     // Tray and badge at the top of the window (renderer/atualizacao-ui.js).
     aoMudar: estado => {
       bandeja?.redesenhar()
       if (!win.isDestroyed()) win.webContents.send('atualizacao', estado)
     },
-    antesDeInstalar: () => { saindo = true },
+    antesDeInstalar: () => { leaving = true },
   })
-  atualizacaoAtual = atualizacao
+  currentUpdate = atualizacao
   // Reopened by the installer after an update: bring the window forward (on
   // Windows it used to reopen behind others, appearing to do nothing).
   if (atualizacao?.estado.recemAtualizado) win.once('ready-to-show', () => { win.show(); win.focus() })
@@ -425,13 +425,13 @@ app.whenReady().then(async () => {
     atualizacao.voltarPara(saude.estado.ultimaSaudavel)
   }
 
-  if (!TESTE) {
+  if (!TEST) {
     bandeja = await criarBandeja({
       janela: () => (win.isDestroyed() ? null : win),
-      sair: () => { saude?.saidaLimpa(); saindo = true; app.quit() },
+      sair: () => { saude?.saidaLimpa(); leaving = true; app.quit() },
       atualizacao,
       comando: c => {
-        if (c === 'tela') pedidoDaBandeja = true
+        if (c === 'tela') trayRequest = true
         // userGesture: getDisplayMedia requires a user gesture, and the tray
         // menu click does not reach the page as one.
         win.webContents.executeJavaScript(`globalThis.disgalmComando?.(${JSON.stringify(c)})`, true)
@@ -442,13 +442,13 @@ app.whenReady().then(async () => {
   // Login and external links: our origin stays in the window; auth.galm.ai
   // does too, because login redirects back here.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.loadURL(TESTE ? `${ORIGEM}/_desktop/teste.html?${process.env.DISGALM_TESTE_QUERY || ''}` : urlInicial)
+  win.loadURL(TEST ? `${ORIGIN}/_desktop/teste.html?${process.env.DISGALM_TESTE_QUERY || ''}` : initialUrl)
 })
 
 app.on('before-quit', () => {
   // Exiting through the menu (or ⌘Q) before the version is healthy is not failure.
-  if (!saindo) saude?.saidaLimpa()
-  saindo = true
+  if (!leaving) saude?.saidaLimpa()
+  leaving = true
 })
 app.on('window-all-closed', () => app.quit())
 // Mac: clicking the Dock icon brings back the hidden window.
@@ -460,5 +460,5 @@ app.on('second-instance', () => {
   janela.show()
   janela.focus()
 })
-ipcMain.handle('atualizacao-estado', () => atualizacaoAtual?.estado ?? null)
-ipcMain.on('atualizacao-instalar', () => atualizacaoAtual?.instalar())
+ipcMain.handle('atualizacao-estado', () => currentUpdate?.estado ?? null)
+ipcMain.on('atualizacao-instalar', () => currentUpdate?.instalar())

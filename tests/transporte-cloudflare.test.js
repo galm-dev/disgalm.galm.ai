@@ -2,24 +2,24 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { lerPublico } from './cliente.js'
-import { carregarWorker } from './worker.js'
+import { readPublic } from './cliente.js'
+import { loadWorker } from './worker.js'
 
 // Browser adapter against the real gateway (worker/src/sfu.js) with a simulated
 // SFU API. Each client runs in its own context like a tab; requests pass through
 // JSON as they would over the network.
-const { pasta } = await carregarWorker()
+const { pasta } = await loadWorker()
 const { operar, novoEstado, catalogo } = await import(join(pasta, 'sfu.mjs'))
 
 const estado = c => JSON.parse(JSON.stringify(c.t.estado()))
-const pelaRede = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x))
+const viaNetwork = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x))
 const mids = sdp => [...String(sdp).matchAll(/^a=mid:(\d+) (audio|video)$/gm)].map(m => [m[1], m[2]])
 
 // ---------- simulated SFU API ----------
 // Respond as https://developers.cloudflare.com/realtime/sfu/api/ documents:
 // publish returns answer; subscribe returns offer with
 // requiresImmediateRenegotiation and subscriber mids; close answers an offer.
-function criarCloudflare() {
+function createCloudflare() {
   const cf = { chamadas: [], sessoes: new Map(), seq: 0, emVoo: new Map(), maxEmVoo: 0, vazias: new Set() }
   cf.chamar = async (metodo, caminho, corpo) => {
     cf.chamadas.push({ metodo, caminho, corpo })
@@ -65,8 +65,8 @@ function criarCloudflare() {
 }
 
 // ---------- room: state the DO would store, and catalog broadcast ----------
-function criarSala() {
-  const cf = criarCloudflare()
+function createRoom() {
+  const cf = createCloudflare()
   const sala = { cf, clientes: new Map(), est: novoEstado('sfu', 'chamada-1'), eventos: [] }
   sala.contexto = id => ({
     autor: { id, exp: Math.floor(Date.now() / 1000) + 600 },
@@ -74,8 +74,8 @@ function criarSala() {
     carregar: async () => structuredClone(sala.est),
     salvar: async e => { sala.est = structuredClone(e) },
     api: cf.chamar,
-    registrar: (evento, campos) => sala.eventos.push({ evento, ...campos }),
-    difundir: e => { for (const c of sala.clientes.values()) c.t.atualizarCatalogo(pelaRede({ versao: e.versao, fontes: catalogo(e) })) },
+    registrar: (evento, fields) => sala.eventos.push({ evento, ...fields }),
+    difundir: e => { for (const c of sala.clientes.values()) c.t.atualizarCatalogo(viaNetwork({ versao: e.versao, fontes: catalogo(e) })) },
     agora: () => Date.now(),
     orcamento: { autorizar: async p => ({ ok: true, refs: (p.reservas ?? []).map(r => r.ref) }), liberar: async () => 0 },
   })
@@ -86,8 +86,8 @@ function criarSala() {
 }
 
 // ---------- simulated browser ----------
-let seqTrack = 0
-const track = (kind, nome = kind) => ({ id: `${nome}-${++seqTrack}`, kind, eventos: [],
+let trackSeq = 0
+const track = (kind, nome = kind) => ({ id: `${nome}-${++trackSeq}`, kind, eventos: [],
   dispatchEvent(e) { this.eventos.push(e.type) } })
 
 class Transceiver {
@@ -101,12 +101,12 @@ class Transceiver {
   stop() { this.stopped = true; this.direction = 'stopped' }
 }
 
-function criarPC(registro) {
+function createPC(registry) {
   return class PC {
     constructor(cfg) {
       Object.assign(this, { cfg, trs: [], proximoMid: 0, signalingState: 'stable', iceGatheringState: 'complete',
         connectionState: 'new', iceConnectionState: 'new', localDescription: null, remoteDescription: null })
-      registro.push(this)
+      registry.push(this)
     }
     addTransceiver(t, { direction, streams }) { const tr = new Transceiver(t, direction, streams); this.trs.push(tr); return tr }
     getTransceivers() { return this.trs }
@@ -157,78 +157,78 @@ function criarPC(registro) {
 
 function cliente(sala, id, { relay = false } = {}) {
   const pcs = [], timers = []
-  const ctx = { RTCPeerConnection: criarPC(pcs), setTimeout: (fn, ms) => timers.push({ fn, ms }), clearTimeout() {},
+  const ctx = { RTCPeerConnection: createPC(pcs), setTimeout: (fn, ms) => timers.push({ fn, ms }), clearTimeout() {},
     setInterval: () => 0, clearInterval() {}, Event: class { constructor(type) { this.type = type } }, structuredClone }
   for (const nome of ['transporte.js', 'fontes.js', 'transporte-mesh.js', 'transporte-cloudflare.js'])
-    runInNewContext(lerPublico(nome), ctx)
+    runInNewContext(readPublic(nome), ctx)
   const fontes = runInNewContext('disgalmFontes.criarRegistro()', ctx)
   fontes.definirDono(id)
   const c = { id, pcs, timers, fontes, recebidas: [], saidas: [], eventos: [], pedidos: [], logs: [], pessoas: new Set() }
   const app = {
     meuId: () => id, nome: () => null, ice: () => [{ urls: 'stun:stun.cloudflare.com:3478' }], soRelay: () => relay,
     sinalizar() {}, sinalizacaoAberta: () => true, fontes,
-    log: (...a) => c.logs.push(a.join(' ')), telemetria: (evento, campos) => c.eventos.push({ evento, ...campos }),
+    log: (...a) => c.logs.push(a.join(' ')), telemetria: (evento, fields) => c.eventos.push({ evento, ...fields }),
     pessoaConectando: pid => c.pessoas.add(pid), pessoaDesconectando: (pid, conexao) => c.saidas.push([pid, conexao.pc.connectionState]),
     pessoaDesconectada: pid => c.pessoas.delete(pid), pessoaReconectada() {},
     trackRecebida: (dono, t, stream) => c.recebidas.push({ dono, kind: t.kind, stream: stream.id, track: t }),
     conexaoMudou() {}, amostrar: async () => {}, relayUsado() {},
   }
   const api = async (op, corpo) => {
-    c.pedidos.push({ op, ...pelaRede(corpo) })
-    const r = await operar(sala.contexto(id), op, pelaRede(corpo))
+    c.pedidos.push({ op, ...viaNetwork(corpo) })
+    const r = await operar(sala.contexto(id), op, viaNetwork(corpo))
     if (r.status >= 400) throw Object.assign(new Error(r.corpo.erro), { status: r.status })
-    return pelaRede(r.corpo)
+    return viaNetwork(r.corpo)
   }
   c.t = ctx.criarTransporteCloudflare(app, { api })
   c.pc = () => pcs.at(-1)
   // Capture in room format: mic, screen with audio, camera.
   c.mic = () => fontes.abrir('mic', track('audio', 'mic'), { id: `voz-${id}` })
   c.tela = () => {
-    const stream = { id: `tela-${id}-${seqTrack}` }, tela = fontes.novaTela()
+    const stream = { id: `tela-${id}-${trackSeq}` }, tela = fontes.novaTela()
     return [fontes.abrir('tela-video', track('video', 'tela'), stream, { tela }), fontes.abrir('tela-audio', track('audio', 'som'), stream, { tela })]
   }
-  c.camera = () => fontes.abrir('camera', track('video', 'cam'), { id: `cam-${id}-${seqTrack}` })
+  c.camera = () => fontes.abrir('camera', track('video', 'cam'), { id: `cam-${id}-${trackSeq}` })
   // Join as welcome specifies: existing people and catalog.
   c.entrar = () => {
     const presentes = [...sala.clientes.keys()].map(p => ({ id: p, nome: p }))
     for (const outro of sala.clientes.values()) outro.t.pessoaEntrou(id, id)
     sala.clientes.set(id, c)
     c.t.entrar(presentes)
-    c.t.atualizarCatalogo(pelaRede({ versao: sala.est.versao, fontes: catalogo(sala.est) }))
+    c.t.atualizarCatalogo(viaNetwork({ versao: sala.est.versao, fontes: catalogo(sala.est) }))
   }
   return c
 }
 
-const publicacoes = cf => cf.chamadas.filter(c => c.caminho.endsWith('/tracks/new') && c.corpo.sessionDescription)
+const publications = cf => cf.chamadas.filter(c => c.caminho.endsWith('/tracks/new') && c.corpo.sessionDescription)
 
 test('adapter satisfies the contract and requires the gateway API', () => {
-  const sala = criarSala()
+  const sala = createRoom()
   cliente(sala, 'aaaa0001').entrar()
   const { t } = sala.clientes.get('aaaa0001')
   assert.equal(t.nome, 'sfu')
   assert.equal(t.pares.size, 0)
   const ctx = {}
-  for (const nome of ['transporte.js', 'fontes.js', 'transporte-mesh.js', 'transporte-cloudflare.js']) runInNewContext(lerPublico(nome), ctx)
+  for (const nome of ['transporte.js', 'fontes.js', 'transporte-mesh.js', 'transporte-cloudflare.js']) runInNewContext(readPublic(nome), ctx)
   assert.throws(() => runInNewContext('criarTransporteCloudflare({})', ctx), /sala sem os ganchos/)
 })
 
 test('2 → 4 clients: each source is published once and everyone receives the publisher’s stream', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001')
   const mic = a.mic()
   const [video, som] = a.tela()
   a.entrar()
   await sala.ocioso()
   // One publish call for three sources, offer with stereo Opus.
-  assert.equal(publicacoes(sala.cf).length, 1)
-  assert.deepEqual(publicacoes(sala.cf)[0].corpo.tracks.map(t => t.trackName), ['aaaa0001_mic-1', 'aaaa0001_tela-2_video', 'aaaa0001_tela-2_audio'])
-  assert.match(publicacoes(sala.cf)[0].corpo.sessionDescription.sdp, /stereo=1;sprop-stereo=1;maxaveragebitrate=128000/)
+  assert.equal(publications(sala.cf).length, 1)
+  assert.deepEqual(publications(sala.cf)[0].corpo.tracks.map(t => t.trackName), ['aaaa0001_mic-1', 'aaaa0001_tela-2_video', 'aaaa0001_tela-2_audio'])
+  assert.match(publications(sala.cf)[0].corpo.sessionDescription.sdp, /stereo=1;sprop-stereo=1;maxaveragebitrate=128000/)
   assert.match(a.pc().remoteDescription.sdp, /stereo=1/)
   assert.deepEqual(a.pc().trs.map(t => [t.direction, t.mid]), [['sendonly', '0'], ['sendonly', '1'], ['sendonly', '2']])
 
   for (const id of ['bbbb0002', 'cccc0003', 'dddd0004']) { cliente(sala, id).entrar(); await sala.ocioso() }
   // More people do not cause republishing: A's upload does not grow with the room.
-  assert.equal(publicacoes(sala.cf).length, 1)
+  assert.equal(publications(sala.cf).length, 1)
   assert.equal(a.pcs.length, 1)
   for (const id of ['bbbb0002', 'cccc0003', 'dddd0004']) {
     const c = sala.clientes.get(id)
@@ -251,7 +251,7 @@ test('2 → 4 clients: each source is published once and everyone receives the p
 })
 
 test('publishing, stopping and replacing 20 times leaves no publication, subscription or track', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic()
   a.entrar(); b.entrar()
@@ -289,7 +289,7 @@ test('publishing, stopping and replacing 20 times leaves no publication, subscri
 })
 
 test('simultaneous camera and screen pass through the queue without concurrent session mutation', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic(); a.entrar(); b.entrar()
   const cam = a.camera(), [video, som] = a.tela()
@@ -306,7 +306,7 @@ test('simultaneous camera and screen pass through the queue without concurrent s
 })
 
 test('a late joiner receives existing publications; exit cleans subscriptions', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic(); a.tela()
   a.entrar(); b.entrar()
@@ -315,7 +315,7 @@ test('a late joiner receives existing publications; exit cleans subscriptions', 
   d.entrar()
   await sala.ocioso()
   assert.equal(d.recebidas.length, 3)
-  assert.equal(publicacoes(sala.cf).length, 1)
+  assert.equal(publications(sala.cf).length, 1)
   // A leaves permanently: remaining peers lose that person and subscriptions.
   sala.clientes.delete('aaaa0001')
   for (const c of sala.clientes.values()) c.t.pessoaSaiu('aaaa0001', { volta: false })
@@ -323,7 +323,7 @@ test('a late joiner receives existing publications; exit cleans subscriptions', 
   for (const [k, p] of Object.entries(est.pubs)) if (p.dono === 'aaaa0001') delete est.pubs[k]
   est.versao++
   sala.est = est
-  for (const c of sala.clientes.values()) c.t.atualizarCatalogo(pelaRede({ versao: est.versao, fontes: catalogo(est) }))
+  for (const c of sala.clientes.values()) c.t.atualizarCatalogo(viaNetwork({ versao: est.versao, fontes: catalogo(est) }))
   await sala.ocioso()
   for (const c of [b, d]) {
     assert.deepEqual(estado(c).assinadas, [])
@@ -333,7 +333,7 @@ test('a late joiner receives existing publications; exit cleans subscriptions', 
 })
 
 test('resumable outage tears down nothing; old catalog is ignored', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic(); a.entrar(); b.entrar()
   await sala.ocioso()
@@ -345,7 +345,7 @@ test('resumable outage tears down nothing; old catalog is ignored', async () => 
 })
 
 test('subscription to a source without packets retries a few times', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   sala.cf.vazias.add('aaaa0001_mic-1')
   a.mic(); a.entrar(); b.entrar()
@@ -360,7 +360,7 @@ test('subscription to a source without packets retries a few times', async () =>
 })
 
 test('API failure on publish rolls back the offer and the queue continues', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001')
   a.entrar()
   await sala.ocioso()
@@ -380,7 +380,7 @@ test('API failure on publish rolls back the offer and the queue continues', asyn
 })
 
 test('forced relay applies to the SFU connection; usage reports bytes per source without names', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001', { relay: true }), b = cliente(sala, 'bbbb0002')
   a.mic(); a.tela()
   a.entrar(); b.entrar()
@@ -404,7 +404,7 @@ test('forced relay applies to the SFU connection; usage reports bytes per source
 })
 
 test('exit closes the connection and announces each person’s departure', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
   a.mic(); a.entrar(); b.entrar()
   await sala.ocioso()
@@ -415,7 +415,7 @@ test('exit closes the connection and announces each person’s departure', async
 })
 
 test('renewed TURN credential: only SFU relay connections rebuild the session', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001', { relay: true }), b = cliente(sala, 'bbbb0002')
   a.mic(); a.entrar(); b.entrar()
   await sala.ocioso()
@@ -427,21 +427,21 @@ test('renewed TURN credential: only SFU relay connections rebuild the session', 
       ['l', { type: 'local-candidate', candidateType: tipo }]])
   }
   const novo = [{ urls: ['turns:turn.cloudflare.com:443?transport=tcp'], username: 'u2', credential: 'c2' }]
-  const sessaoA = estado(a).sessao
+  const sessionA = estado(a).sessao
   assert.equal(await b.t.atualizarIce(novo), 0)
   assert.equal(b.pc().cfg.iceServers[0].username, 'u2')
   assert.equal(await a.t.atualizarIce(novo), 1)
   await sala.ocioso()
   // New session, old one closed, source republished and B still receiving.
   assert.equal(a.pcs.length, 2)
-  assert.notEqual(estado(a).sessao, sessaoA)
-  assert.ok(a.pedidos.some(p => p.op === 'encerrar' && p.sessao === sessaoA))
+  assert.notEqual(estado(a).sessao, sessionA)
+  assert.ok(a.pedidos.some(p => p.op === 'encerrar' && p.sessao === sessionA))
   assert.deepEqual(estado(a).publicadas, ['mic-1'])
   assert.deepEqual(estado(b).assinadas.map(s => s.fonte), ['mic-1'])
 })
 
 test('send limits set before publishing to SFU apply as soon as publication completes', async () => {
-  const sala = criarSala()
+  const sala = createRoom()
   const a = cliente(sala, 'aaaa0001')
   const mic = a.mic()
   a.entrar()

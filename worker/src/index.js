@@ -5,14 +5,14 @@
 // idFromName(sala) brings them to the same place.
 import { DurableObject } from 'cloudflare:workers'
 import { bearer, session, sessionPaths, verifyAccess, websocketToken } from './auth.js'
-import { lerCorpo } from './corpo.js'
-import { enviarLogs, linhaWorker } from './logs.js'
-import { TAG_MALHA, TAG_SFU, TAXA_TURN, TTL_TURN_S, autorizarCom, coletarUso, liberarCom, orcamentoDa }
+import { readBody } from './corpo.js'
+import { sendLogs, workerLine } from './logs.js'
+import { TAG_MESH, TAG_SFU, TAXA_TURN, TTL_TURN_S, autorizarCom, coletarUso, releaseWith, budgetOf }
   from './orcamento.js'
 
 export { Orcamento } from './orcamento.js'
-import { CAPACIDADE, catalogo, chamarApi, encerrarChamada, limparPessoa, novoEstado, operar, rotaSfu,
-  salaEmEnsaio } from './sfu.js'
+import { CAPACITY, catalogo, callApi, endCall, clearPerson, novoEstado, operar, rotaSfu,
+  rehearsalRoom } from './sfu.js'
 
 const MAX = 4  // in mesh each person uploads to the other 3; beyond that upload cannot keep up
 const INVITE_SECONDS = 24 * 60 * 60
@@ -31,15 +31,15 @@ const internal = (url, method, headers = {}, body) => new Request(url, { method,
 
 // Browser events about its own connections. Limit batch and body size and
 // accept only simple fields so one client cannot exhaust the quota.
-const MAX_EVENTOS = 100, MAX_CORPO = 64 * 1024
+const MAX_EVENTS = 100, MAX_BODY = 64 * 1024
 // Invitation redemption: only {"token": 64 hex}.
-const MAX_CONVITE = 1024
-const campoSimples = v => v === null || ['string', 'number', 'boolean'].includes(typeof v)
-function limparEvento(e) {
+const MAX_INVITE = 1024
+const simpleField = v => v === null || ['string', 'number', 'boolean'].includes(typeof v)
+function clearEvent(e) {
   if (!e || typeof e !== 'object' || typeof e.evento !== 'string') return null
   const out = {}
   for (const [k, v] of Object.entries(e).slice(0, 30)) {
-    if (campoSimples(v)) out[k] = typeof v === 'string' ? v.slice(0, 500) : v
+    if (simpleField(v)) out[k] = typeof v === 'string' ? v.slice(0, 500) : v
     else if (Array.isArray(v) || typeof v === 'object') out[k] = JSON.stringify(v).slice(0, 2000)
   }
   return out
@@ -54,21 +54,21 @@ function limparEvento(e) {
 // customIdentifier separates TURN-to-SFU traffic in analytics, which is not
 // charged again.
 // https://developers.cloudflare.com/realtime/turn/generate-credentials/
-const turnConfigurado = env => !!(env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN)
-async function turnCloudflare(env, etiqueta) {
-  if (!turnConfigurado(env)) return []
+const turnConfigured = env => !!(env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN)
+async function turnCloudflare(env, tag) {
+  if (!turnConfigured(env)) return []
   try {
     const r = await fetch(
       `https://rtc.live.cloudflare.com/v1/turn/keys/${env.CF_TURN_KEY_ID}/credentials/generate-ice-servers`,
       {
         method: 'POST',
         headers: { authorization: `Bearer ${env.CF_TURN_API_TOKEN}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ ttl: TTL_TURN_S, customIdentifier: etiqueta }),
+        body: JSON.stringify({ ttl: TTL_TURN_S, customIdentifier: tag }),
       })
-    if (!r.ok) { await enviarLogs(env, [linhaWorker('turn_cloudflare_falhou', { status: r.status })]); return [] }
+    if (!r.ok) { await sendLogs(env, [workerLine('turn_cloudflare_falhou', { status: r.status })]); return [] }
     return (await r.json()).iceServers || []
   } catch (e) {
-    await enviarLogs(env, [linhaWorker('turn_cloudflare_falhou', { erro: e.message })])
+    await sendLogs(env, [workerLine('turn_cloudflare_falhou', { erro: e.message })])
     return []
   }
 }
@@ -76,7 +76,7 @@ async function turnCloudflare(env, etiqueta) {
 // Home coturn as a second option. Having both is free and covers either being
 // unreachable to a peer, a coturn failure mode never ruled out (only hairpin
 // was tested).
-const turnDeCasa = env => {
+const selfHostedTurn = env => {
   if (!env.TURN_HOST || !env.TURN_USER || !env.TURN_PASS) return []
   // If TURN_HOST is already Cloudflare, this entry would duplicate its addresses
   // with a nonexistent static password, causing dozens of 701 retries.
@@ -93,15 +93,15 @@ const turnDeCasa = env => {
 // the usual list understood by old clients.
 async function env2ice(env, { sala, modo }) {
   let cf = [], negado = null
-  if (turnConfigurado(env)) {
+  if (turnConfigured(env)) {
     const sfu = modo === 'sfu'
     const r = await autorizarCom(env, { recurso: 'turn', op: 'ice', sala,
       // Relay to SFU is not billed as TURN: the reservation is on the subscription.
       reservas: sfu ? [] : [{ tipo: 'turn', bps: TAXA_TURN, duracao_ms: TTL_TURN_S * 1000 }] })
-    if (r.ok) cf = await turnCloudflare(env, sfu ? TAG_SFU : TAG_MALHA)
+    if (r.ok) cf = await turnCloudflare(env, sfu ? TAG_SFU : TAG_MESH)
     else negado = r.motivo
   }
-  const lista = [...cf, ...turnDeCasa(env)]
+  const lista = [...cf, ...selfHostedTurn(env)]
   return { lista: lista.length ? lista : [{ urls: 'stun:stun.cloudflare.com:3478' }], negado, validade: cf.length ? TTL_TURN_S : null }
 }
 
@@ -109,8 +109,8 @@ async function env2ice(env, { sala, modo }) {
 // the last response time per socket distinguishes live peers from ghosts.
 const PING = '{"t":"ping"}', PONG = '{"t":"pong"}'
 // Name an old client shows in place of a person (fits the tile's 24 characters).
-const AVISO_VERSAO = 'Recarregue o Disgalm'
-const FANTASMA_MS = 60_000   // cliente pinga a cada 20 s: três batidas perdidas
+const VERSION_WARNING = 'Recarregue o Disgalm'
+const GHOST_MS = 60_000   // cliente pinga a cada 20 s: três batidas perdidas
 
 export class Sala extends DurableObject {
   // Deliberately NO in-memory state. Hibernation unloads the object and any Map
@@ -121,16 +121,16 @@ export class Sala extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG))
   }
 
-  #peers(exceto) {
+  #peers(except) {
     return this.ctx.getWebSockets()
-      .filter(ws => ws !== exceto)
+      .filter(ws => ws !== except)
       .map(ws => ({ ws, a: ws.deserializeAttachment() }))
       .filter(p => p.a)
   }
 
   // The object has no request context: waitUntil keeps it alive for sending.
-  #registrar(evento, campos) {
-    const envio = enviarLogs(this.env, [linhaWorker(evento, campos)])
+  #registrar(evento, fields) {
+    const envio = sendLogs(this.env, [workerLine(evento, fields)])
     if (this.ctx.waitUntil) this.ctx.waitUntil(envio)
   }
 
@@ -162,8 +162,8 @@ export class Sala extends DurableObject {
       presentes: new Set(this.#peers().filter(p => p.a.modo === 'sfu').map(p => p.a.id)),
       carregar: () => this.#estadoSfu(),
       salvar: est => this.ctx.storage.put('sfu', est),
-      api: (metodo, caminho, corpo) => chamarApi(this.env, metodo, caminho, corpo),
-      registrar: (evento, campos) => this.#registrar(evento, { sala, ...campos }),
+      api: (metodo, caminho, corpo) => callApi(this.env, metodo, caminho, corpo),
+      registrar: (evento, fields) => this.#registrar(evento, { sala, ...fields }),
       difundir: est => {
         const msg = { t: 'sfu', versao: est.versao, fontes: catalogo(est) }
         for (const p of this.#peers()) if (p.a.modo === 'sfu') this.#envia(p.ws, msg)
@@ -171,7 +171,7 @@ export class Sala extends DurableObject {
       agora: () => Date.now(),
       orcamento: {
         autorizar: pedido => autorizarCom(this.env, { sala, ...pedido }),
-        liberar: pedido => liberarCom(this.env, pedido),
+        liberar: pedido => releaseWith(this.env, pedido),
       },
     }
   }
@@ -180,7 +180,7 @@ export class Sala extends DurableObject {
   // the triggering exit's path.
   #saiuDoSfu(a, motivo) {
     if (a?.modo !== 'sfu') return
-    const tarefa = limparPessoa(this.#contextoSfu({ id: a.id }, a.sala), a.id, motivo).catch(e => console.log('sfu:', e.message))
+    const tarefa = clearPerson(this.#contextoSfu({ id: a.id }, a.sala), a.id, motivo).catch(e => console.log('sfu:', e.message))
     if (this.ctx.waitUntil) this.ctx.waitUntil(tarefa)
     return tarefa
   }
@@ -228,8 +228,8 @@ export class Sala extends DurableObject {
 
   // volta=true: the person disconnected and should resume the id. Others keep
   // media alive instead of tearing down the connection, which split the room.
-  #avisaSaida(id, exceto, volta) {
-    for (const p of this.#peers(exceto)) this.#envia(p.ws, { t: 'peer-left', id, volta })
+  #avisaSaida(id, except, volta) {
+    for (const p of this.#peers(except)) this.#envia(p.ws, { t: 'peer-left', id, volta })
   }
 
   async #alarme() {
@@ -259,7 +259,7 @@ export class Sala extends DurableObject {
   #activeMember(p) {
     if (p.a.role !== 'member' || p.a.exp <= Math.floor(Date.now() / 1000)) return false
     const last = Math.max(p.a.desde || 0, this.ctx.getWebSocketAutoResponseTimestamp(p.ws)?.getTime() || 0)
-    return !p.a.bate || Date.now() - last <= FANTASMA_MS
+    return !p.a.bate || Date.now() - last <= GHOST_MS
   }
 
   #hasMember() {
@@ -304,7 +304,7 @@ export class Sala extends DurableObject {
     const sala = (q.get('sala') || '').slice(0, 80)
     const nome = (q.get('nome') || 'anon').slice(0, 24)
     const aba = (q.get('aba') || '').slice(0, 64)
-    const retomar = /^[0-9a-f]{8}$/.test(q.get('id') || '') ? q.get('id') : null
+    const resume = /^[0-9a-f]{8}$/.test(q.get('id') || '') ? q.get('id') : null
     const [cliente, servidor] = Object.values(new WebSocketPair())
 
     // acceptWebSocket, not servidor.accept(): this enables hibernation.
@@ -323,7 +323,7 @@ export class Sala extends DurableObject {
         continue
       }
       const ultimo = Math.max(p.a.desde || 0, this.ctx.getWebSocketAutoResponseTimestamp(p.ws)?.getTime() || 0)
-      if (p.a.bate && agora - ultimo > FANTASMA_MS) {
+      if (p.a.bate && agora - ultimo > GHOST_MS) {
         this.#registrar('fantasma', { sala: p.a.sala, id: p.a.id, semBatimentoS: Math.round((agora - ultimo) / 1000) })
         this.#descarta(p, 'sem batimento')
         this.#avisaSaida(p.a.id, servidor, true)
@@ -336,8 +336,8 @@ export class Sala extends DurableObject {
     for (const p of this.#peers(servidor)) {
       if (!aba || p.a.aba !== aba) continue
       this.#descarta(p, 'substituída')
-      this.#registrar('substituida', { sala: p.a.sala, id: p.a.id, retomada: p.a.id === retomar })
-      if (p.a.id !== retomar) {
+      this.#registrar('substituida', { sala: p.a.sala, id: p.a.id, retomada: p.a.id === resume })
+      if (p.a.id !== resume) {
         this.#avisaSaida(p.a.id, servidor, false)
         this.#saiuDoSfu(p.a, 'substituida')
       }
@@ -346,44 +346,44 @@ export class Sala extends DurableObject {
     // Every client requests the 'disgalm' subprotocol. Without it in the
     // response the browser rejects the upgrade, including a full-room response:
     // 'cheia' never arrives and the client reconnects forever seeing only 1006.
-    const aceitar = () => new Response(null, { status: 101, webSocket: cliente,
+    const accept = () => new Response(null, { status: 101, webSocket: cliente,
       headers: { 'sec-websocket-protocol': 'disgalm' } })
 
-    const jaEstavam = this.#peers(servidor)
-    if (jaEstavam.length >= MAX) {
-      this.#registrar('cheia', { sala, papel: role, naSala: jaEstavam.length })
+    const alreadyPresent = this.#peers(servidor)
+    if (alreadyPresent.length >= MAX) {
+      this.#registrar('cheia', { sala, papel: role, naSala: alreadyPresent.length })
       this.#envia(servidor, { t: 'cheia' })
       servidor.close(1013, 'sala cheia')
-      return aceitar()
+      return accept()
     }
 
     // Resuming the id preserves other peers' RTCPeerConnections: media never
     // depended on WebSocket. After object restart nobody has the id, so restore
     // it there too.
-    const retomada = !!retomar && !jaEstavam.some(p => p.a.id === retomar)
-    const id = retomada ? retomar : crypto.randomUUID().slice(0, 8)
+    const retomada = !!resume && !alreadyPresent.some(p => p.a.id === resume)
+    const id = retomada ? resume : crypto.randomUUID().slice(0, 8)
 
     // Call mode is chosen by whoever opens an empty room and lasts until empty.
     // SFU requires a trial-listed room and a capable client; others, including
     // old clients, use mesh. Resumption in a seemingly empty room (object
     // restarted) continues the previous call.
-    const capaz = (q.get('cap') || '').split(',').includes(CAPACIDADE)
+    const capable = (q.get('cap') || '').split(',').includes(CAPACITY)
     let sfu = await this.#estadoSfu()
     let aviso = null
-    if (!jaEstavam.length && !(retomada && sfu)) {
-      const anterior = sfu
+    if (!alreadyPresent.length && !(retomada && sfu)) {
+      const previous = sfu
       // Trial room denied by budget: the whole call uses mesh and sharing stays direct.
-      let querSfu = salaEmEnsaio(this.env, sala) && capaz
-      if (querSfu) {
+      let wantsSfu = rehearsalRoom(this.env, sala) && capable
+      if (wantsSfu) {
         const r = await autorizarCom(this.env, { recurso: 'sfu', op: 'chamada', sala })
-        if (!r.ok) { querSfu = false; aviso = 'sfu_cota' }
+        if (!r.ok) { wantsSfu = false; aviso = 'sfu_cota' }
       }
-      sfu = novoEstado(querSfu ? 'sfu' : 'mesh', crypto.randomUUID().slice(0, 8))
+      sfu = novoEstado(wantsSfu ? 'sfu' : 'mesh', crypto.randomUUID().slice(0, 8))
       // The reason applies to the whole call: later joiners are notified too.
       if (aviso) sfu.aviso = aviso
       await this.ctx.storage.put('sfu', sfu)
-      if (anterior?.modo === 'sfu') {
-        const tarefa = encerrarChamada(this.#contextoSfu({ id }, sala), anterior).catch(e => console.log('sfu:', e.message))
+      if (previous?.modo === 'sfu') {
+        const tarefa = endCall(this.#contextoSfu({ id }, sala), previous).catch(e => console.log('sfu:', e.message))
         if (this.ctx.waitUntil) this.ctx.waitUntil(tarefa)
       }
     }
@@ -393,17 +393,17 @@ export class Sala extends DurableObject {
     // warning, then close with 'substituída', which stops retries since adff869.
     // Clients sending 'join' without 'aba' predate that and receive 'cheia',
     // which also stops the loop.
-    if (modo === 'sfu' && !capaz) {
+    if (modo === 'sfu' && !capable) {
       this.#registrar('sfu_recusado', { sala, op: 'entrar', motivo: 'cliente sem SFU' })
       if (q.has('aba')) {
         this.#envia(servidor, { t: 'welcome', id: crypto.randomUUID().slice(0, 8), retomada: false,
-          peers: [{ id: '00000000', name: AVISO_VERSAO }] })
+          peers: [{ id: '00000000', name: VERSION_WARNING }] })
         servidor.close(4001, 'substituída')
       } else {
         this.#envia(servidor, { t: 'cheia', motivo: 'versao' })
         servidor.close(1013, 'cliente sem SFU')
       }
-      return aceitar()
+      return accept()
     }
     // The key binds gateway HTTP calls to this connection; only its hash stays.
     const chave = modo === 'sfu' ? randomToken() : null
@@ -417,20 +417,20 @@ export class Sala extends DurableObject {
     servidor.serializeAttachment({ id, nome, aba, abaHash, desde: agora, bate: q.has('aba'), exp, role, sub, ipHash, sala,
       modo, ...(chave && { chaveSfu: await tokenHash(chave) }) })
     await this.#alarme()
-    this.#registrar(retomada ? 'voltou' : 'entrou', { sala, id, papel: role, sub, naSala: jaEstavam.length + 1, modo,
-      pares: jaEstavam.map(p => ({ id: p.a.id, mesmoIpPublico: !!ipHash && p.a.ipHash === ipHash })) })
+    this.#registrar(retomada ? 'voltou' : 'entrou', { sala, id, papel: role, sub, naSala: alreadyPresent.length + 1, modo,
+      pares: alreadyPresent.map(p => ({ id: p.a.id, mesmoIpPublico: !!ipHash && p.a.ipHash === ipHash })) })
 
     this.#envia(servidor, {
       t: 'welcome', id, retomada,
-      peers: jaEstavam.map(p => ({ id: p.a.id, name: p.a.nome, ...(p.a.abaHash && { abaHash: p.a.abaHash }) })),
+      peers: alreadyPresent.map(p => ({ id: p.a.id, name: p.a.nome, ...(p.a.abaHash && { abaHash: p.a.abaHash }) })),
       // Older clients ignore the fields below and stay in mesh.
       protocolo: 1, modo, ...(sfu?.aviso && { aviso: sfu.aviso }),
       ...(chave && { sfu: { chave, versao: sfu.versao, fontes: catalogo(sfu) } }),
     })
-    for (const p of jaEstavam)
+    for (const p of alreadyPresent)
       this.#envia(p.ws, { t: retomada ? 'peer-back' : 'peer-join', id, name: nome, ...(abaHash && { abaHash }) })
 
-    return aceitar()
+    return accept()
   }
 
   async webSocketMessage(ws, bruto) {
@@ -490,7 +490,7 @@ export default {
       if (redeem) {
         if (req.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
           return new Response('conteúdo inválido', { status: 415 })
-        const corpo = await lerCorpo(req, MAX_CONVITE).catch(() => '')
+        const corpo = await readBody(req, MAX_INVITE).catch(() => '')
         if (corpo === null) return new Response('pedido grande demais', { status: 413 })
         try { token = JSON.parse(corpo)?.token } catch { token = null }
       }
@@ -542,16 +542,16 @@ export default {
       if (!validRoom(room)) return new Response('sala inválida', { status: 400 })
       const autor = await quem()
       if (!autor) return new Response('acesso negado', { status: 401, headers: noStore })
-      const corpo = await lerCorpo(req, MAX_CORPO)
+      const corpo = await readBody(req, MAX_BODY)
       if (corpo === null) return new Response('lote grande demais', { status: 413 })
       let eventos
       try { eventos = JSON.parse(corpo)?.eventos } catch {}
       if (!Array.isArray(eventos)) return new Response('lote inválido', { status: 400 })
-      const linhas = eventos.slice(0, MAX_EVENTOS).map(limparEvento).filter(Boolean).map(e => ({
+      const linhas = eventos.slice(0, MAX_EVENTS).map(clearEvent).filter(Boolean).map(e => ({
         ...e, dt: typeof e.dt === 'string' ? e.dt : new Date().toISOString(), message: e.evento,
         origem: 'navegador', sala: room, papel: autor.papel, sub: autor.sub,
       }))
-      ctx.waitUntil(enviarLogs(env, linhas))
+      ctx.waitUntil(sendLogs(env, linhas))
       return new Response(null, { status: 204, headers: noStore })
     }
 
@@ -598,8 +598,8 @@ export default {
     ctx.waitUntil((async () => {
       const r = await coletarUso(env, new Date(controller.scheduledTime))
       if (!r) return
-      await enviarLogs(env, r.linhas)
-      if (r.snapshot.completo) await orcamentoDa(env)?.gravarSnapshot(r.snapshot)
+      await sendLogs(env, r.linhas)
+      if (r.snapshot.completo) await budgetOf(env)?.gravarSnapshot(r.snapshot)
     })())
   },
 }

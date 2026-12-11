@@ -93,7 +93,7 @@ acumulam áudio. Sem a correção, cada ciclo deixa mais um `voz`
 (`voz,voz,voz` → `voz,voz,voz,voz,voz`).
 
 Volumes por pessoa: os volumes de voz e tela que escolhi para alguém, inclusive
-o 0 que a silencia, ficam em `volumesDe`, fora da mídia da pessoa. A chave é
+o 0 que a silencia, ficam em `volumesOf`, fora da mídia da pessoa. A chave é
 o hash da aba dela, que o servidor manda com o id em `welcome`, `peer-join` e
 `peer-back` (`abaHash`); sem o hash, o id. O F5 troca o id e mantém a aba, então
 a pessoa recriada (F5 dela, oferta de instância nova) reaproveita o mesmo objeto,
@@ -155,7 +155,7 @@ receptor. Rodado no Mac com load de 34 a 58 (Chromium 1243 headless,
   estava `stable`, com `mid` nas duas trilhas de vídeo e sem
   `oferta_ignorada`. A causa provável está na sala, não no transporte.
   `alternarCam` publica a câmera e só anuncia `idCam` depois de
-  `await listarCams()`. Se a track chega antes, `classificarVideo` a toma por
+  `await listCams()`. Se a track chega antes, `classificarVideo` a toma por
   fonte não anunciada e a apaga. Ela não volta quando o anúncio chega. Na
   rodada aprovada, a track chegou depois do anúncio (`eCam: true`). A
   thread do áudio viu a mesma falha numa worktree sem esta correção: a
@@ -217,7 +217,7 @@ e por outro stream tem teste próprio, que falha sem cada uma delas.
 Terceira revisão (R2): se a mesma track chegava com o stream novo antes do
 anúncio que retirava o antigo, ela ficava nos dois. O antigo ia para as
 retiradas, e readmiti-lo mostrava a mesma track em duas telas. Agora, ao
-chegar, `esquecerVideo` tira a track de qualquer outro stream, tanto em
+chegar, `forgetVideo` tira a track de qualquer outro stream, tanto em
 `p.videos` quanto em `p.videosRetirados`, antes de associar o novo. Outra
 track em outro stream fica. O ouvinte de `ended` é registrado uma vez por
 track (`p.videosOuvidos`, `WeakSet`) e limpa por identidade. Antes, um

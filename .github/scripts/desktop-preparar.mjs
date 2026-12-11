@@ -13,7 +13,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 const env = process.env
 const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim()
 const repo = env.GITHUB_REPOSITORY
-const HORAS = 6
+const HOURS = 6
 
 async function releases() {
   const r = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=50`, {
@@ -22,7 +22,7 @@ async function releases() {
   if (!r.ok) throw new Error(`releases: HTTP ${r.status}`)
   return r.json()
 }
-const shaDaTag = tag => { try { return git('rev-list', '-n', '1', tag) } catch { return null } }
+const tagSha = tag => { try { return git('rev-list', '-n', '1', tag) } catch { return null } }
 
 function saida(o) {
   for (const [k, v] of Object.entries(o)) {
@@ -37,14 +37,14 @@ const canal = evento === 'push' ? 'stable' : evento === 'schedule' ? 'nightly' :
 const head = git('rev-parse', 'HEAD')
 const todas = await releases()
 const nightlies = todas.filter(r => r.prerelease && /-nightly\./.test(r.tag_name))
-const ultimoNightly = nightlies.sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0]
+const lastNightly = nightlies.sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0]
 
 if (canal === 'nightly') {
-  if (evento === 'schedule' && ultimoNightly) {
-    const shaUltimo = shaDaTag(ultimoNightly.tag_name)
-    const horas = (Date.now() - new Date(ultimoNightly.published_at)) / 36e5
-    if (shaUltimo === head) { console.log('nothing new since', ultimoNightly.tag_name); saida({ publicar: false }); process.exit(0) }
-    if (horas < HORAS) { console.log(`last nightly was ${horas.toFixed(1)} h ago`); saida({ publicar: false }); process.exit(0) }
+  if (evento === 'schedule' && lastNightly) {
+    const lastSha = tagSha(lastNightly.tag_name)
+    const horas = (Date.now() - new Date(lastNightly.published_at)) / 36e5
+    if (lastSha === head) { console.log('nothing new since', lastNightly.tag_name); saida({ publicar: false }); process.exit(0) }
+    if (horas < HOURS) { console.log(`last nightly was ${horas.toFixed(1)} h ago`); saida({ publicar: false }); process.exit(0) }
   }
   const data = new Date().toISOString().slice(0, 10).replaceAll('-', '')
   saida({ publicar: true, canal, versao: `${base}-nightly.${data}.${env.GITHUB_RUN_NUMBER}`, sha: head })
@@ -54,10 +54,10 @@ if (canal === 'nightly') {
   if (evento === 'push') {
     const tag = env.GITHUB_REF_NAME
     if (tag !== `v${base}`) throw new Error(`tag ${tag} does not match desktop/package.json (${base})`)
-  } else if (ultimoNightly) {
+  } else if (lastNightly) {
     // Promote the commit that ran as nightly, not the current HEAD.
-    sha = shaDaTag(ultimoNightly.tag_name) || head
-    console.log('promoting', ultimoNightly.tag_name)
+    sha = tagSha(lastNightly.tag_name) || head
+    console.log('promoting', lastNightly.tag_name)
   }
   saida({ publicar: true, canal, versao: base, sha })
 }

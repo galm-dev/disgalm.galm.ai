@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { rodarCliente } from './cliente.js'
+import { runClient } from './cliente.js'
 
 const stream = id => {
   const tracks = id ? [{ id }] : []
@@ -28,7 +28,7 @@ function fixture() {
     navigator: { userAgent: 'teste' },
     addEventListener() {}, setInterval() {}, clearInterval() {},
   }
-  rodarCliente(state)
+  runClient(state)
   Object.assign(state, { pc, p, screen: stream('screen') })
   runInNewContext("pares.set('peer', p); pessoas.set('peer', p); telas.splice(0, telas.length, screen); foco = 'peer'", state)
   const previous = new Map()
@@ -70,7 +70,7 @@ test('correlates capture, encoder and receiver by stream and generation even wit
   const track = { id: 'screen', getSettings: () => ({ frameRate: 60 }) }
   const fonte = { tipo: 'tela-video', id: 'tela-2/video', geracao: 2, stream: { id: 'msid' },
     track, inicioCaptura: Date.now() - 10000 }
-  const registro = { lista: () => [fonte], porId: () => fonte }
+  const registry = { lista: () => [fonte], porId: () => fonte }
   const pessoa = { telas: new Map([['msid', stream('remote-screen')]]), estado: { fontes: [
     { tipo: 'tela-video', id: fonte.id, geracao: 2, stream: 'msid' },
   ] } }
@@ -84,13 +84,13 @@ test('correlates capture, encoder and receiver by stream and generation even wit
   } }
   f.state.setTimeout = queueMicrotask
   const linhas = new Map()
-  await f.state.medirQuadrosTela(registro, new Map([['peer', pessoa]]), transporte, () => true,
-    (evento, campos) => linhas.set(evento, campos))
+  await f.state.medirQuadrosTela(registry, new Map([['peer', pessoa]]), transporte, () => true,
+    (evento, fields) => linhas.set(evento, fields))
   assert.equal(linhas.size, 3)
-  for (const campos of linhas.values()) {
-    assert.equal(campos.stream, 'msid')
-    assert.equal(campos.geracao, 2)
-    assert.equal(campos.janela, linhas.get('captura_tela').janela)
+  for (const fields of linhas.values()) {
+    assert.equal(fields.stream, 'msid')
+    assert.equal(fields.geracao, 2)
+    assert.equal(fields.janela, linhas.get('captura_tela').janela)
   }
   assert.equal(linhas.get('captura_tela').observacao, 'indisponivel')
   assert.equal(linhas.get('envio_tela').quadrosCapturados, 90)
@@ -171,19 +171,19 @@ test('screen requests maintain-resolution; camera keeps its own hint', async () 
   const f = fixture()
   const tela = { id: 'screen', kind: 'video', applyConstraints: async () => {}, getSettings: () => ({ width: 1920, height: 1080, frameRate: 30 }) }
   const cam = { id: 'camera', kind: 'video' }
-  const aplicados = new Map()
-  const sender = (track, ignora) => ({
+  const appliedParams = new Map()
+  const sender = (track, ignoreParams) => ({
     track,
-    getParameters: () => ({ encodings: [{}], ...(ignora ? {} : aplicados.get(track)) }),
-    setParameters: async par => { aplicados.set(track, par) },
+    getParameters: () => ({ encodings: [{}], ...(ignoreParams ? {} : appliedParams.get(track)) }),
+    setParameters: async par => { appliedParams.set(track, par) },
   })
   f.pc.getSenders = () => [sender(tela), sender(cam)]
   Object.assign(f.state, { tela, cam })
   f.run(`telas.splice(0, telas.length, { getVideoTracks: () => [tela] }); camStream = { getVideoTracks: () => [cam] }
     fontes.abrir('tela-video', tela, telas[0], { tela: fontes.novaTela() }); fontes.abrir('camera', cam, camStream)`)
   await f.run('aplicarQualidade()')
-  assert.equal(aplicados.get(tela).degradationPreference, 'maintain-resolution')
-  assert.equal(aplicados.get(cam).degradationPreference, undefined)
+  assert.equal(appliedParams.get(tela).degradationPreference, 'maintain-resolution')
+  assert.equal(appliedParams.get(cam).degradationPreference, undefined)
   assert.doesNotMatch(f.$('log').textContent, /não aplicou/)
 
   f.pc.getSenders = () => [sender(tela, true)]

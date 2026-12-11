@@ -21,12 +21,12 @@
 // 90% limit. This total lives in storage reservations and resets each UTC month.
 // Adding the secrets restores measured mode without code changes.
 import { DurableObject } from 'cloudflare:workers'
-import { enviarLogs, linhaWorker } from './logs.js'
+import { sendLogs, workerLine } from './logs.js'
 
-export const COTA_BYTES = 1000e9
-export const LIMIARES = { sfu: 0.90, turn: 0.98 }
+export const QUOTA_BYTES = 1000e9
+export const THRESHOLDS = { sfu: 0.90, turn: 0.98 }
 export const VALIDADE_MS = 75 * 60_000
-export const MARGEM_BYTES = 10e9
+export const MARGIN_BYTES = 10e9
 // Short-lived TURN credential: on expiry Cloudflare stops charging immediately
 // and soon drops the allocation (TURN FAQ). The client renews beforehand.
 // https://developers.cloudflare.com/realtime/turn/faq/
@@ -41,23 +41,23 @@ export const TAXA_TURN = 50e6 / 8
 // this label and are excluded from the TURN total.
 // https://developers.cloudflare.com/realtime/turn/faq/
 export const TAG_SFU = 'disgalm-sfu'
-export const TAG_MALHA = 'disgalm'
+export const TAG_MESH = 'disgalm'
 
-const COLETA_MIN_MS = 5 * 60_000
-const COALESCER_MS = 10 * 60_000
-const HORA = 3600_000
+const MIN_COLLECT_MS = 5 * 60_000
+const COALESCE_MS = 10 * 60_000
+const HOUR = 3600_000
 
-export const comMedicao = env => !!(env?.CF_ACCOUNT_ID && env?.CF_ANALYTICS_TOKEN)
+export const withMeasurement = env => !!(env?.CF_ACCOUNT_ID && env?.CF_ANALYTICS_TOKEN)
 
 // Snapshot for unmeasured mode: nothing measured, always valid, with the
 // entire month covered only by reservations.
-const retratoSemMedicao = agora => ({ mes: mesDe(agora), coletado_em: agora, medido_ate: inicioDoMes(agora),
+const snapshotWithoutMeasurement = agora => ({ mes: monthOf(agora), coletado_em: agora, medido_ate: startOfMonth(agora),
   completo: true, turn_bytes: 0, turn_bytes_sfu: 0, sfu_bytes: null, sfu_fonte: 'estimativa' })
 
-const mesDe = t => new Date(t).toISOString().slice(0, 7)
-const inicioDoMes = t => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) }
+const monthOf = t => new Date(t).toISOString().slice(0, 7)
+const startOfMonth = t => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) }
 const gb = b => Math.round(b / 1e9 * 1000) / 1000
-const pct = b => Math.round(b / COTA_BYTES * 10000) / 100
+const pct = b => Math.round(b / QUOTA_BYTES * 10000) / 100
 
 // ---------- collection ----------
 //
@@ -70,7 +70,7 @@ const pct = b => Math.round(b / COTA_BYTES * 10000) / 100
 // gateway-authorized subscriptions; if the query fails, use that ceiling alone.
 
 const GRAPHQL = 'https://api.cloudflare.com/client/v4/graphql'
-const USO_TURN = `query ($conta: string!, $de: Date!, $ate: Date!) {
+const TURN_USAGE = `query ($conta: string!, $de: Date!, $ate: Date!) {
   viewer { accounts(filter: { accountTag: $conta }) {
     callsTurnUsageAdaptiveGroups(limit: 10000, filter: { date_geq: $de, date_leq: $ate }) {
       dimensions { datetimeHour customIdentifier }
@@ -78,7 +78,7 @@ const USO_TURN = `query ($conta: string!, $de: Date!, $ate: Date!) {
     }
   } }
 }`
-const USO_SFU = `query ($conta: string!, $de: Date!, $ate: Date!) {
+const SFU_USAGE = `query ($conta: string!, $de: Date!, $ate: Date!) {
   viewer { accounts(filter: { accountTag: $conta }) {
     callsUsageAdaptiveGroups(limit: 10000, filter: { date_geq: $de, date_leq: $ate }) {
       dimensions { datetimeHour }
@@ -108,48 +108,48 @@ async function consultar(env, query, variables, dataset) {
 export async function coletarUso(env, agora = new Date()) {
   if (!env?.CF_ACCOUNT_ID || !env?.CF_ANALYTICS_TOKEN) return null
   const dia = d => d.toISOString().slice(0, 10)
-  const inicioMes = new Date(inicioDoMes(agora))
-  const horaAtual = new Date(agora); horaAtual.setUTCMinutes(0, 0, 0)
-  const horaAnterior = new Date(horaAtual - HORA)
+  const monthStart = new Date(startOfMonth(agora))
+  const currentHour = new Date(agora); currentHour.setUTCMinutes(0, 0, 0)
+  const previousHour = new Date(currentHour - HOUR)
   const conta = env.CF_ACCOUNT_ID
   // One query returns the month (UTC) in hourly slices: their sum is cumulative
   // and the previous full hour is the period. At month rollover the previous
   // hour belongs to the prior month, so the query starts there.
-  const turn = await consultar(env, USO_TURN,
-    { conta, de: dia(new Date(Math.min(inicioMes, horaAnterior))), ate: dia(agora) }, 'callsTurnUsageAdaptiveGroups')
-  const sfu = await consultar(env, USO_SFU, { conta, de: dia(inicioMes), ate: dia(agora) }, 'callsUsageAdaptiveGroups')
+  const turn = await consultar(env, TURN_USAGE,
+    { conta, de: dia(new Date(Math.min(monthStart, previousHour))), ate: dia(agora) }, 'callsTurnUsageAdaptiveGroups')
+  const sfu = await consultar(env, SFU_USAGE, { conta, de: dia(monthStart), ate: dia(agora) }, 'callsUsageAdaptiveGroups')
 
   const hora = g => Date.parse(g.dimensions?.datetimeHour)
-  const doMes = g => hora(g) >= +inicioMes
-  const soma = (lista, campo) => lista.reduce((t, g) => t + (g.sum?.[campo] || 0), 0)
+  const ofMonth = g => hora(g) >= +monthStart
+  const sum = (lista, field) => lista.reduce((t, g) => t + (g.sum?.[field] || 0), 0)
   const linhas = []
-  if (!turn.grupos) linhas.push(linhaWorker('turn_uso_falhou', turn))
+  if (!turn.grupos) linhas.push(workerLine('turn_uso_falhou', turn))
   else {
-    const mes = turn.grupos.filter(doMes), periodo = turn.grupos.filter(g => hora(g) === +horaAnterior)
-    const egress = soma(mes, 'egressBytes')
-    linhas.push(linhaWorker('turn_uso', {
-      periodo_inicio: horaAnterior.toISOString(), periodo_fim: horaAtual.toISOString(),
-      egress_bytes_periodo: soma(periodo, 'egressBytes'), ingress_bytes_periodo: soma(periodo, 'ingressBytes'),
-      mes: mesDe(agora), egress_bytes_mes: egress, ingress_bytes_mes: soma(mes, 'ingressBytes'),
-      egress_gb_mes: gb(egress), cota_gb: COTA_BYTES / 1e9, cota_pct: pct(egress),
+    const mes = turn.grupos.filter(ofMonth), period = turn.grupos.filter(g => hora(g) === +previousHour)
+    const egress = sum(mes, 'egressBytes')
+    linhas.push(workerLine('turn_uso', {
+      periodo_inicio: previousHour.toISOString(), periodo_fim: currentHour.toISOString(),
+      egress_bytes_periodo: sum(period, 'egressBytes'), ingress_bytes_periodo: sum(period, 'ingressBytes'),
+      mes: monthOf(agora), egress_bytes_mes: egress, ingress_bytes_mes: sum(mes, 'ingressBytes'),
+      egress_gb_mes: gb(egress), cota_gb: QUOTA_BYTES / 1e9, cota_pct: pct(egress),
     }))
   }
-  if (!sfu.grupos) linhas.push(linhaWorker('sfu_uso_falhou', sfu))
+  if (!sfu.grupos) linhas.push(workerLine('sfu_uso_falhou', sfu))
 
-  const turnMes = turn.grupos?.filter(doMes) ?? []
-  const deSfu = g => g.dimensions?.customIdentifier === TAG_SFU
+  const turnMonth = turn.grupos?.filter(ofMonth) ?? []
+  const fromSfu = g => g.dimensions?.customIdentifier === TAG_SFU
   return {
     linhas,
     snapshot: {
-      mes: mesDe(agora),
+      mes: monthOf(agora),
       coletado_em: +agora,
       // The hour that just closed may not be complete in analytics: measurement
       // is valid only up to its start. Later usage remains covered by reservations.
-      medido_ate: +horaAnterior,
+      medido_ate: +previousHour,
       completo: !!turn.grupos,
-      turn_bytes: soma(turnMes.filter(g => !deSfu(g)), 'egressBytes'),
-      turn_bytes_sfu: soma(turnMes.filter(deSfu), 'egressBytes'),
-      sfu_bytes: sfu.grupos ? soma(sfu.grupos.filter(doMes), 'egressBytes') : null,
+      turn_bytes: sum(turnMonth.filter(g => !fromSfu(g)), 'egressBytes'),
+      turn_bytes_sfu: sum(turnMonth.filter(fromSfu), 'egressBytes'),
+      sfu_bytes: sfu.grupos ? sum(sfu.grupos.filter(ofMonth), 'egressBytes') : null,
       sfu_fonte: sfu.grupos ? 'graphql' : 'estimativa',
     },
   }
@@ -161,7 +161,7 @@ function validade(snapshot, agora) {
   if (!snapshot) return 'snapshot_ausente'
   if (!snapshot.completo) return 'snapshot_incompleto'
   // Month rollover: last month's snapshot says nothing about this month.
-  if (snapshot.mes !== mesDe(agora)) return 'snapshot_vencido'
+  if (snapshot.mes !== monthOf(agora)) return 'snapshot_vencido'
   if (agora - snapshot.coletado_em > VALIDADE_MS) return 'snapshot_vencido'
   return null
 }
@@ -171,49 +171,49 @@ function validade(snapshot, agora) {
 const trecho = (r, de, ate) => Math.max(0, Math.min(r.fim ?? Infinity, ate) - Math.max(r.inicio, de)) / 1000 * r.bps
 
 export function avaliar({ snapshot, reservas = [], agora, recurso, novas = [] }) {
-  const motivoSnapshot = validade(snapshot, agora)
-  const inicioMes = inicioDoMes(agora)
-  const horizonte = agora + VALIDADE_MS
+  const snapshotReason = validade(snapshot, agora)
+  const monthStart = startOfMonth(agora)
+  const horizon = agora + VALIDADE_MS
   const lista = [...reservas, ...novas]
   const turn = lista.filter(r => r.tipo === 'turn'), sfu = lista.filter(r => r.tipo === 'sfu')
-  const medidoAte = motivoSnapshot ? inicioMes : Math.max(snapshot.medido_ate, inicioMes)
-  const soma = (rs, de, ate) => rs.reduce((t, r) => t + trecho(r, de, ate), 0)
+  const measuredUntil = snapshotReason ? monthStart : Math.max(snapshot.medido_ate, monthStart)
+  const sum = (rs, de, ate) => rs.reduce((t, r) => t + trecho(r, de, ate), 0)
 
-  const turnBytes = (motivoSnapshot ? 0 : snapshot.turn_bytes) + soma(turn, medidoAte, Infinity)
+  const turnBytes = (snapshotReason ? 0 : snapshot.turn_bytes) + sum(turn, measuredUntil, Infinity)
   // SFU: past usage is the greater of measurement and authorized ceiling; future uses reservations.
-  const sfuPassado = Math.max(motivoSnapshot ? 0 : snapshot.sfu_bytes ?? 0, soma(sfu, inicioMes, agora))
-  const sfuBytes = sfuPassado + soma(sfu, agora, horizonte)
-  const reservaBytes = soma(novas, inicioMes, horizonte)
-  const uso = turnBytes + sfuBytes + MARGEM_BYTES
-  const limiar = LIMIARES[recurso] ?? 0
+  const sfuPrevious = Math.max(snapshotReason ? 0 : snapshot.sfu_bytes ?? 0, sum(sfu, monthStart, agora))
+  const sfuBytes = sfuPrevious + sum(sfu, agora, horizon)
+  const reserveBytes = sum(novas, monthStart, horizon)
+  const uso = turnBytes + sfuBytes + MARGIN_BYTES
+  const threshold = THRESHOLDS[recurso] ?? 0
   return {
-    ok: !motivoSnapshot && uso / COTA_BYTES < limiar,
-    motivo: motivoSnapshot ?? (uso / COTA_BYTES < limiar ? null : 'limite'),
+    ok: !snapshotReason && uso / QUOTA_BYTES < threshold,
+    motivo: snapshotReason ?? (uso / QUOTA_BYTES < threshold ? null : 'limite'),
     uso_protegido_pct: pct(uso),
-    cota_pct: motivoSnapshot ? null : pct(snapshot.turn_bytes + (snapshot.sfu_bytes ?? 0)),
-    limiar_pct: limiar * 100,
+    cota_pct: snapshotReason ? null : pct(snapshot.turn_bytes + (snapshot.sfu_bytes ?? 0)),
+    limiar_pct: threshold * 100,
     medicao_idade_s: snapshot ? Math.round((agora - snapshot.coletado_em) / 1000) : null,
     medicao_completa: !!snapshot?.completo,
     sfu_fonte: snapshot?.sfu_fonte ?? null,
-    reserva_bytes: Math.round(reservaBytes),
+    reserva_bytes: Math.round(reserveBytes),
   }
 }
 
 // Remove TURN covered by measurement; retain SFU until month end because it
 // supports the estimate while the SFU dataset remains undocumented.
-function podar(reservas, snapshot, agora) {
-  const inicioMes = inicioDoMes(agora)
-  const medidoAte = validade(snapshot, agora) ? -Infinity : snapshot.medido_ate
+function prune(reservas, snapshot, agora) {
+  const monthStart = startOfMonth(agora)
+  const measuredUntil = validade(snapshot, agora) ? -Infinity : snapshot.medido_ate
   for (const [ref, r] of Object.entries(reservas)) {
-    if (r.fim !== null && r.fim < inicioMes) delete reservas[ref]
-    else if (r.tipo === 'turn' && r.fim <= medidoAte) delete reservas[ref]
+    if (r.fim !== null && r.fim < monthStart) delete reservas[ref]
+    else if (r.tipo === 'turn' && r.fim <= measuredUntil) delete reservas[ref]
   }
   return reservas
 }
 
 export class Orcamento extends DurableObject {
-  #registrar(evento, campos) {
-    const envio = enviarLogs(this.env, [linhaWorker(evento, campos)])
+  #registrar(evento, fields) {
+    const envio = sendLogs(this.env, [workerLine(evento, fields)])
     if (this.ctx.waitUntil) this.ctx.waitUntil(envio)
   }
 
@@ -233,7 +233,7 @@ export class Orcamento extends DurableObject {
       tipo: r.tipo === 'turn' ? 'turn' : 'sfu', bps: Math.max(0, Number(r.bps) || 0), inicio: agora,
       fim: Number.isFinite(r.duracao_ms) ? agora + r.duracao_ms : null, sala: pedido.sala ?? null,
     }))
-    if (!comMedicao(this.env)) return this.#autorizarSemMedicao(pedido, novas, agora)
+    if (!withMeasurement(this.env)) return this.#autorizarSemMedicao(pedido, novas, agora)
     await this.#registrarModo('medido', agora)
     let est = await this.#ler()
     let r = avaliar({ ...est, reservas: Object.values(est.reservas), agora, recurso: pedido.recurso, novas })
@@ -249,14 +249,14 @@ export class Orcamento extends DurableObject {
     // cannot reserve against the same remaining capacity.
     est = await this.#ler()
     for (const n of novas) est.reservas[n.ref] = n
-    await this.ctx.storage.put('reservas', podar(est.reservas, est.snapshot, agora))
+    await this.ctx.storage.put('reservas', prune(est.reservas, est.snapshot, agora))
     return { ...r, refs: novas.map(n => n.ref) }
   }
 
   async #autorizarSemMedicao(pedido, novas, agora) {
     const est = await this.#ler()
-    const reservas = podar(est.reservas, null, agora)
-    const snapshot = retratoSemMedicao(agora)
+    const reservas = prune(est.reservas, null, agora)
+    const snapshot = snapshotWithoutMeasurement(agora)
     const sfu = novas.filter(n => n.tipo === 'sfu')
     await this.#registrarModo('sem_medicao', agora, reservas)
     // TURN without blocking or reservations: without measurement there is no baseline.
@@ -275,19 +275,19 @@ export class Orcamento extends DurableObject {
   // One event per UTC day in unmeasured mode, and one on mode changes.
   async #registrarModo(modo, agora, reservas) {
     const dia = new Date(agora).toISOString().slice(0, 10)
-    const anterior = await this.ctx.storage.get('modo')
-    if (anterior?.modo === modo && (modo === 'medido' || anterior.dia === dia)) return
+    const previous = await this.ctx.storage.get('modo')
+    if (previous?.modo === modo && (modo === 'medido' || previous.dia === dia)) return
     await this.ctx.storage.put('modo', { modo, dia })
-    const campos = { modo, modo_anterior: anterior?.modo ?? null }
+    const fields = { modo, modo_anterior: previous?.modo ?? null }
     if (modo === 'sem_medicao') {
-      const r = avaliar({ snapshot: retratoSemMedicao(agora), reservas: Object.values(reservas ?? {}), agora, recurso: 'sfu' })
-      const inicioMes = inicioDoMes(agora)
-      const sfuMes = Object.values(reservas ?? {}).filter(x => x.tipo === 'sfu')
-        .reduce((t, x) => t + trecho(x, inicioMes, agora), 0)
-      Object.assign(campos, { mes: mesDe(agora), sfu_estimado_gb_mes: gb(sfuMes), uso_protegido_pct: r.uso_protegido_pct,
-        assinaturas_abertas: sfuMes ? Object.values(reservas).filter(x => x.tipo === 'sfu' && x.fim === null).length : 0 })
+      const r = avaliar({ snapshot: snapshotWithoutMeasurement(agora), reservas: Object.values(reservas ?? {}), agora, recurso: 'sfu' })
+      const monthStart = startOfMonth(agora)
+      const sfuMonth = Object.values(reservas ?? {}).filter(x => x.tipo === 'sfu')
+        .reduce((t, x) => t + trecho(x, monthStart, agora), 0)
+      Object.assign(fields, { mes: monthOf(agora), sfu_estimado_gb_mes: gb(sfuMonth), uso_protegido_pct: r.uso_protegido_pct,
+        assinaturas_abertas: sfuMonth ? Object.values(reservas).filter(x => x.tipo === 'sfu' && x.fim === null).length : 0 })
     }
-    this.#registrar('orcamento_modo', campos)
+    this.#registrar('orcamento_modo', fields)
   }
 
   // Close open reservations (subscription ended): by the ref given to
@@ -301,20 +301,20 @@ export class Orcamento extends DurableObject {
         r.fim = agora
         n++
       }
-    if (n) await this.ctx.storage.put('reservas', podar(est.reservas, est.snapshot, agora))
+    if (n) await this.ctx.storage.put('reservas', prune(est.reservas, est.snapshot, agora))
     return n
   }
 
   async gravarSnapshot(s) {
-    const campos = ['coletado_em', 'medido_ate', 'turn_bytes']
-    if (!s || typeof s.mes !== 'string' || campos.some(c => !Number.isFinite(s[c]))) return false
+    const fields = ['coletado_em', 'medido_ate', 'turn_bytes']
+    if (!s || typeof s.mes !== 'string' || fields.some(c => !Number.isFinite(s[c]))) return false
     const est = await this.#ler()
     if (est.snapshot && est.snapshot.coletado_em > s.coletado_em) return false
     const snapshot = { mes: s.mes, coletado_em: s.coletado_em, medido_ate: s.medido_ate, completo: !!s.completo,
       turn_bytes: s.turn_bytes, turn_bytes_sfu: Number(s.turn_bytes_sfu) || 0,
       sfu_bytes: Number.isFinite(s.sfu_bytes) ? s.sfu_bytes : null, sfu_fonte: s.sfu_fonte === 'graphql' ? 'graphql' : 'estimativa' }
     await this.ctx.storage.put('snapshot', snapshot)
-    await this.ctx.storage.put('reservas', podar(est.reservas, snapshot, Date.now()))
+    await this.ctx.storage.put('reservas', prune(est.reservas, snapshot, Date.now()))
     const r = avaliar({ snapshot, reservas: Object.values(est.reservas), agora: Date.now(), recurso: 'sfu' })
     this.#registrar('orcamento_snapshot', { mes: snapshot.mes, completo: snapshot.completo, sfu_fonte: snapshot.sfu_fonte,
       turn_gb: gb(snapshot.turn_bytes), turn_sfu_gb: gb(snapshot.turn_bytes_sfu),
@@ -325,8 +325,8 @@ export class Orcamento extends DurableObject {
 
   async estado() {
     const est = await this.#ler(), agora = Date.now()
-    const medido = comMedicao(this.env)
-    const snapshot = medido ? est.snapshot : retratoSemMedicao(agora)
+    const medido = withMeasurement(this.env)
+    const snapshot = medido ? est.snapshot : snapshotWithoutMeasurement(agora)
     return { ...avaliar({ snapshot, reservas: Object.values(est.reservas), agora, recurso: 'sfu' }),
       modo: medido ? 'medido' : 'sem_medicao', snapshot: est.snapshot, reservas: Object.keys(est.reservas).length }
   }
@@ -334,12 +334,12 @@ export class Orcamento extends DurableObject {
   // Collect outside cron: first deployment, failed cron, month rollover.
   async #coletarSobDemanda(agora, r) {
     const ultima = await this.ctx.storage.get('coleta_tentativa')
-    if (ultima && agora - ultima < COLETA_MIN_MS) return false
+    if (ultima && agora - ultima < MIN_COLLECT_MS) return false
     await this.ctx.storage.put('coleta_tentativa', agora)
     this.#registrar('orcamento_snapshot_vencido', { motivo: r.motivo, medicao_idade_s: r.medicao_idade_s })
     const res = await coletarUso(this.env, new Date(agora))
     if (!res) return false
-    const envio = enviarLogs(this.env, res.linhas)
+    const envio = sendLogs(this.env, res.linhas)
     if (this.ctx.waitUntil) this.ctx.waitUntil(envio)
     return res.snapshot.completo && await this.gravarSnapshot(res.snapshot)
   }
@@ -347,9 +347,9 @@ export class Orcamento extends DurableObject {
   // Consecutive identical denials become one line with a repetition count.
   async #bloqueio(pedido, r, agora) {
     const chave = `${pedido.recurso}|${pedido.op ?? ''}|${r.motivo}`
-    const anterior = await this.ctx.storage.get('bloqueio')
-    if (anterior?.chave === chave && agora - anterior.desde < COALESCER_MS) {
-      await this.ctx.storage.put('bloqueio', { ...anterior, repeticoes: anterior.repeticoes + 1 })
+    const previous = await this.ctx.storage.get('bloqueio')
+    if (previous?.chave === chave && agora - previous.desde < COALESCE_MS) {
+      await this.ctx.storage.put('bloqueio', { ...previous, repeticoes: previous.repeticoes + 1 })
       return
     }
     await this.ctx.storage.put('bloqueio', { chave, desde: agora, repeticoes: 0 })
@@ -357,19 +357,19 @@ export class Orcamento extends DurableObject {
       sala: pedido.sala ?? null, motivo: r.motivo, cota_pct: r.cota_pct, uso_protegido_pct: r.uso_protegido_pct,
       limiar_pct: r.limiar_pct, medicao_idade_s: r.medicao_idade_s, medicao_completa: r.medicao_completa,
       sfu_fonte: r.sfu_fonte, reserva_bytes: r.reserva_bytes, acao: 'negado',
-      repeticoes_anteriores: anterior?.chave === chave ? anterior.repeticoes : 0 })
+      repeticoes_anteriores: previous?.chave === chave ? previous.repeticoes : 0 })
   }
 }
 
 // Account object, or null without the binding (then all billable use is denied).
-export const orcamentoDa = env => env?.ORCAMENTO ? env.ORCAMENTO.get(env.ORCAMENTO.idFromName('conta')) : null
+export const budgetOf = env => env?.ORCAMENTO ? env.ORCAMENTO.get(env.ORCAMENTO.idFromName('conta')) : null
 
 // Safe query: a missing binding or call error denies, never grants.
 export async function autorizarCom(env, pedido) {
-  const o = orcamentoDa(env)
+  const o = budgetOf(env)
   if (!o) return { ok: false, motivo: 'sem_orcamento' }
   try { return await o.autorizar(pedido) } catch (e) { return { ok: false, motivo: 'erro', erro: String(e.message).slice(0, 200) } }
 }
-export async function liberarCom(env, pedido) {
-  try { return await orcamentoDa(env)?.liberar(pedido) } catch { return 0 }
+export async function releaseWith(env, pedido) {
+  try { return await budgetOf(env)?.liberar(pedido) } catch { return 0 }
 }

@@ -3,26 +3,26 @@
 // through a neural network in an AudioWorklet before reaching peers. Other
 // modes use the getUserMedia track directly, as before.
 (() => {
-  const CHAVE = 'disgalm.ruido'
-  const CHAVE_MIC = 'disgalm.microfone'
+  const KEY = 'disgalm.ruido'
+  const MIC_KEY = 'disgalm.microfone'
   const MODOS = ['rnnoise', 'deepfilter', 'navegador', 'desligado']
-  const ERROS_DE_CAPTURA = ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'OverconstrainedError', 'SecurityError', 'AbortError']
-  const ROTULOS = { rnnoise: 'Com RNNoise', deepfilter: 'Com DeepFilterNet', navegador: 'Com o filtro do navegador', desligado: 'Sem filtro de ruído' }
+  const CAPTURE_ERRORS = ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'OverconstrainedError', 'SecurityError', 'AbortError']
+  const LABELS = { rnnoise: 'Com RNNoise', deepfilter: 'Com DeepFilterNet', navegador: 'Com o filtro do navegador', desligado: 'Sem filtro de ruído' }
 
   const modo = () => {
-    const salvo = localStorage.getItem(CHAVE)
-    return MODOS.includes(salvo) ? salvo : 'rnnoise'
+    const storedMode = localStorage.getItem(KEY)
+    return MODOS.includes(storedMode) ? storedMode : 'rnnoise'
   }
-  const definirModo = m => { if (MODOS.includes(m)) localStorage.setItem(CHAVE, m) }
+  const definirModo = m => { if (MODOS.includes(m)) localStorage.setItem(KEY, m) }
 
   // Empty means system default. Chromium ignores ideal deviceId, so use exact;
   // if the device disappeared (headset disconnected), fall back to default
   // rather than leaving the person without voice.
-  const microfone = () => localStorage.getItem(CHAVE_MIC) || ''
-  const definirMicrofone = id => { id ? localStorage.setItem(CHAVE_MIC, id) : localStorage.removeItem(CHAVE_MIC) }
+  const microfone = () => localStorage.getItem(MIC_KEY) || ''
+  const definirMicrofone = id => { id ? localStorage.setItem(MIC_KEY, id) : localStorage.removeItem(MIC_KEY) }
 
-  async function capturar(filtroDoNavegador) {
-    const audio = { echoCancellation: true, noiseSuppression: filtroDoNavegador, autoGainControl: true }
+  async function capturar(browserFilter) {
+    const audio = { echoCancellation: true, noiseSuppression: browserFilter, autoGainControl: true }
     const id = microfone()
     if (id) {
       try { return await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: id } } }) }
@@ -39,10 +39,10 @@
 
   // Without a user gesture (automatic entry after login), the context starts
   // suspended and the destination outputs silence; the first click or key resumes it.
-  function destravar(ctx) {
+  function unlock(ctx) {
     if (ctx.state === 'running') return
-    const retomar = () => ctx.resume()
-    for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, retomar, { once: true, capture: true })
+    const resume = () => ctx.resume()
+    for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, resume, { once: true, capture: true })
   }
 
   const carregar = (url, ler) => fetch(url).then(r => {
@@ -53,7 +53,7 @@
   // DeepFilterNet WASM is 32 MiB and Workers accepts 25 MiB per asset, so use
   // gzip. If a server sends Content-Encoding: gzip, fetch already returns WASM;
   // the first bytes distinguish the two cases.
-  async function descompactar(r) {
+  async function decompress(r) {
     const bytes = new Uint8Array(await r.arrayBuffer())
     if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes
     return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
@@ -61,7 +61,7 @@
 
   // Each filter: worklet, processor and its input. The module comes prepared
   // from the main thread because the worklet has no fetch.
-  const FILTROS = {
+  const FILTERS = {
     rnnoise: {
       worklet: '/rnnoise-worklet.js',
       processador: 'rnnoise',
@@ -73,11 +73,11 @@
       // The worklet responds only after instantiating the model; otherwise a
       // failure would send silent audio to peers.
       esperarPronto: true,
-      opcoes: () => carregar('/vendor/deepfilternet/df_bg.wasm.gz', descompactar)
+      opcoes: () => carregar('/vendor/deepfilternet/df_bg.wasm.gz', decompress)
         .then(b => WebAssembly.compile(b)).then(modulo => ({ modulo })),
     },
   }
-  const opcoesCache = {}
+  const cacheOptions = {}
 
   function pronto(filtro) {
     return new Promise((ok, falha) => {
@@ -90,11 +90,11 @@
     })
   }
 
-  async function comWorklet(m) {
-    const cfg = FILTROS[m]
-    opcoesCache[m] ??= cfg.opcoes()
-    opcoesCache[m].catch(() => { delete opcoesCache[m] })
-    const processorOptions = await opcoesCache[m]
+  async function withWorklet(m) {
+    const cfg = FILTERS[m]
+    cacheOptions[m] ??= cfg.opcoes()
+    cacheOptions[m].catch(() => { delete cacheOptions[m] })
+    const processorOptions = await cacheOptions[m]
     const ctx = new AudioContext({ sampleRate: 48000 })
     let bruto
     try {
@@ -113,25 +113,25 @@
       const destino = ctx.createMediaStreamDestination()
       destino.channelCount = 1     // voz mono; sem isso o destino duplica em estéreo
       fonte.connect(filtro).connect(destino)
-      destravar(ctx)
+      unlock(ctx)
       return {
         modo: m,
-        rotulo: ROTULOS[m],
+        rotulo: LABELS[m],
         stream: destino.stream,
         dispositivo: dispositivo(bruto),
         // Recording uses separate destinations: the peer track may be muted,
         // and comparison needs the same speech before and after filtering.
         tapar() {
-          const dBruto = ctx.createMediaStreamDestination()
-          const dFiltrado = ctx.createMediaStreamDestination()
-          fonte.connect(dBruto)
-          filtro.connect(dFiltrado)
+          const dRaw = ctx.createMediaStreamDestination()
+          const dFiltered = ctx.createMediaStreamDestination()
+          fonte.connect(dRaw)
+          filtro.connect(dFiltered)
           return {
-            bruto: dBruto.stream,
-            filtrado: dFiltrado.stream,
+            bruto: dRaw.stream,
+            filtrado: dFiltered.stream,
             soltar() {
-              try { fonte.disconnect(dBruto) } catch {}
-              try { filtro.disconnect(dFiltrado) } catch {}
+              try { fonte.disconnect(dRaw) } catch {}
+              try { filtro.disconnect(dFiltered) } catch {}
             },
           }
         },
@@ -151,7 +151,7 @@
   function direto(stream, m) {
     return {
       modo: m,
-      rotulo: ROTULOS[m],
+      rotulo: LABELS[m],
       stream,
       dispositivo: dispositivo(stream),
       tapar() {
@@ -165,12 +165,12 @@
 
   // If the neural filter fails (no AudioWorklet, unavailable WASM), continue
   // the call with the browser filter and let the caller record the reason.
-  async function abrir(m = modo(), aoFalhar = () => {}) {
-    if (FILTROS[m]) {
-      try { return await comWorklet(m) } catch (e) {
+  async function abrir(m = modo(), onFailure = () => {}) {
+    if (FILTERS[m]) {
+      try { return await withWorklet(m) } catch (e) {
         // Switching filters cannot fix denied permission or a missing microphone.
-        if (ERROS_DE_CAPTURA.includes(e.name)) throw e
-        aoFalhar(e)
+        if (CAPTURE_ERRORS.includes(e.name)) throw e
+        onFailure(e)
         m = 'navegador'
       }
     }

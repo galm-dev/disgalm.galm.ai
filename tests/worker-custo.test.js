@@ -4,12 +4,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
-import { carregarWorker } from './worker.js'
+import { loadWorker } from './worker.js'
 
 globalThis.crypto ||= webcrypto
 
 const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
-const publica = await crypto.subtle.exportKey('jwk', pair.publicKey)
+const publicJwk = await crypto.subtle.exportKey('jwk', pair.publicKey)
 const b64 = v => Buffer.from(typeof v === 'string' ? v : new Uint8Array(v)).toString('base64url')
 const agora = () => Math.floor(Date.now() / 1000)
 async function token(kid) {
@@ -22,27 +22,27 @@ async function token(kid) {
 }
 
 // Each load is a new module with an empty JWKS cache.
-async function comJwks(fn) {
-  const { default: worker } = await carregarWorker()
+async function withJwks(fn) {
+  const { default: worker } = await loadWorker()
   const jwks = { kids: ['k1'], buscas: 0 }
   const fetchOriginal = globalThis.fetch, nowOriginal = Date.now
-  let deslocamento = 0
+  let offset = 0
   globalThis.fetch = async () => {
     jwks.buscas++
-    return Response.json({ keys: jwks.kids.map(kid => ({ ...publica, kid })) })
+    return Response.json({ keys: jwks.kids.map(kid => ({ ...publicJwk, kid })) })
   }
-  Date.now = () => nowOriginal() + deslocamento
+  Date.now = () => nowOriginal() + offset
   const ice = async kid => (await worker.fetch(new Request('https://disgalm.galm.ai/ice',
     { headers: { authorization: `Bearer ${await token(kid)}` } }), {})).status
-  try { await fn({ worker, jwks, ice, avancar: ms => { deslocamento += ms } }) }
+  try { await fn({ worker, jwks, ice, avancar: ms => { offset += ms } }) }
   finally { globalThis.fetch = fetchOriginal; Date.now = nowOriginal }
 }
 
 // Worker response or 'sem resposta' if it keeps reading the body indefinitely.
-const comPrazo = promessa => Promise.race([promessa,
+const withDeadline = promise => Promise.race([promise,
   new Promise(ok => setTimeout(() => ok({ status: 'sem resposta' }), 2000))])
 
-test('JWKS: known kid uses cache and refreshes only when it expires', () => comJwks(async ({ jwks, ice, avancar }) => {
+test('JWKS: known kid uses cache and refreshes only when it expires', () => withJwks(async ({ jwks, ice, avancar }) => {
   for (let i = 0; i < 10; i++) assert.equal(await ice('k1'), 200)
   assert.equal(jwks.buscas, 1)
   avancar(6 * 60_000)
@@ -50,14 +50,14 @@ test('JWKS: known kid uses cache and refreshes only when it expires', () => comJ
   assert.equal(jwks.buscas, 2)
 }))
 
-test('JWKS: repeated unknown kid does not fetch on every request', () => comJwks(async ({ jwks, ice }) => {
+test('JWKS: repeated unknown kid does not fetch on every request', () => withJwks(async ({ jwks, ice }) => {
   assert.equal(await ice('k1'), 200)
   for (let i = 0; i < 50; i++) assert.equal(await ice('forjado'), 401)
   // One initial cache fetch and at most one refresh for the new kid.
   assert.ok(jwks.buscas <= 2, `buscou o JWKS ${jwks.buscas} vezes`)
 }))
 
-test('JWKS: simultaneous unknown kid with cache does not multiply fetches', () => comJwks(async ({ jwks, ice, avancar }) => {
+test('JWKS: simultaneous unknown kid with cache does not multiply fetches', () => withJwks(async ({ jwks, ice, avancar }) => {
   assert.equal(await ice('k1'), 200)
   avancar(60_000)
   const r = await Promise.all(Array.from({ length: 20 }, () => ice('forjado')))
@@ -65,7 +65,7 @@ test('JWKS: simultaneous unknown kid with cache does not multiply fetches', () =
   assert.ok(jwks.buscas <= 2, `buscou o JWKS ${jwks.buscas} vezes`)
 }))
 
-test('JWKS: a failed refresh also respects the 30 s limit', () => comJwks(async ({ jwks, ice, avancar }) => {
+test('JWKS: a failed refresh also respects the 30 s limit', () => withJwks(async ({ jwks, ice, avancar }) => {
   assert.equal(await ice('k1'), 200)
   avancar(60_000)
   const fetchMock = globalThis.fetch
@@ -77,7 +77,7 @@ test('JWKS: a failed refresh also respects the 30 s limit', () => comJwks(async 
   assert.equal(jwks.buscas, 2)
 }))
 
-test('JWKS: new auth key arrives through unknown-kid refresh', () => comJwks(async ({ jwks, ice, avancar }) => {
+test('JWKS: new auth key arrives through unknown-kid refresh', () => withJwks(async ({ jwks, ice, avancar }) => {
   assert.equal(await ice('k1'), 200)
   avancar(60_000)
   jwks.kids = ['k1', 'k2']
@@ -86,7 +86,7 @@ test('JWKS: new auth key arrives through unknown-kid refresh', () => comJwks(asy
 }))
 
 // 64 MiB body in 16 KiB chunks, counting how many were read.
-function corpoSemFim() {
+function endlessBody() {
   const c = { puxados: 0 }
   c.stream = new ReadableStream({ pull(ctrl) {
     if (++c.puxados > 4096) return ctrl.close()
@@ -94,73 +94,73 @@ function corpoSemFim() {
   } })
   return c
 }
-const ORIGEM = 'https://disgalm.galm.ai'
+const ORIGIN = 'https://disgalm.galm.ai'
 
-test('telemetry: large body stops at the limit without being read fully', () => comJwks(async ({ worker }) => {
-  const corpo = corpoSemFim()
-  const pedido = new Request(`${ORIGEM}/telemetria?sala=galm`, { method: 'POST', duplex: 'half', body: corpo.stream,
-    headers: { origin: ORIGEM, authorization: `Bearer ${await token('k1')}` } })
-  const r = await comPrazo(worker.fetch(pedido, {}, { waitUntil() {} }))
+test('telemetry: large body stops at the limit without being read fully', () => withJwks(async ({ worker }) => {
+  const corpo = endlessBody()
+  const pedido = new Request(`${ORIGIN}/telemetria?sala=galm`, { method: 'POST', duplex: 'half', body: corpo.stream,
+    headers: { origin: ORIGIN, authorization: `Bearer ${await token('k1')}` } })
+  const r = await withDeadline(worker.fetch(pedido, {}, { waitUntil() {} }))
   assert.equal(r.status, 413)
   assert.ok(corpo.puxados <= 8, `puxou ${corpo.puxados} pedaços`)
 }))
 
-test('telemetry: content-length above the limit is rejected without reading the body', () => comJwks(async ({ worker }) => {
-  const corpo = corpoSemFim()
-  const pedido = new Request(`${ORIGEM}/telemetria?sala=galm`, { method: 'POST', duplex: 'half', body: corpo.stream,
-    headers: { origin: ORIGEM, authorization: `Bearer ${await token('k1')}`, 'content-length': String(10 * 1024 * 1024) } })
-  const r = await comPrazo(worker.fetch(pedido, {}, { waitUntil() {} }))
+test('telemetry: content-length above the limit is rejected without reading the body', () => withJwks(async ({ worker }) => {
+  const corpo = endlessBody()
+  const pedido = new Request(`${ORIGIN}/telemetria?sala=galm`, { method: 'POST', duplex: 'half', body: corpo.stream,
+    headers: { origin: ORIGIN, authorization: `Bearer ${await token('k1')}`, 'content-length': String(10 * 1024 * 1024) } })
+  const r = await withDeadline(worker.fetch(pedido, {}, { waitUntil() {} }))
   assert.equal(r.status, 413)
   assert.ok(corpo.puxados <= 2, `puxou ${corpo.puxados} pedaços`)
 }))
 
-test('telemetry: a batch within the limit remains accepted', () => comJwks(async ({ worker }) => {
+test('telemetry: a batch within the limit remains accepted', () => withJwks(async ({ worker }) => {
   const tarefas = []
-  const r = await worker.fetch(new Request(`${ORIGEM}/telemetria?sala=galm`, { method: 'POST',
+  const r = await worker.fetch(new Request(`${ORIGIN}/telemetria?sala=galm`, { method: 'POST',
     body: JSON.stringify({ eventos: [{ evento: 'teste', n: 1 }] }),
-    headers: { origin: ORIGEM, authorization: `Bearer ${await token('k1')}` } }), {},
+    headers: { origin: ORIGIN, authorization: `Bearer ${await token('k1')}` } }), {},
   { waitUntil: p => tarefas.push(p) })
   assert.equal(r.status, 204)
   await Promise.all(tarefas)
 }))
 
-test('/sfu: large body stops at the limit before authentication', () => comJwks(async ({ worker, jwks }) => {
-  const corpo = corpoSemFim()
-  const repassados = []
+test('/sfu: large body stops at the limit before authentication', () => withJwks(async ({ worker, jwks }) => {
+  const corpo = endlessBody()
+  const relayedOnes = []
   const env = { SFU_SALAS: 'ensaio', SFU_APP_ID: 'app', SFU_APP_SECRET: 'segredo',
-    SALA: { idFromName: n => n, get: () => ({ fetch: async r => { repassados.push(r); return Response.json({}) } }) } }
-  const pedido = new Request(`${ORIGEM}/sfu?sala=ensaio`, { method: 'POST', duplex: 'half', body: corpo.stream,
-    headers: { origin: ORIGEM, 'content-type': 'application/json', 'x-disgalm-sfu': 'a'.repeat(64),
+    SALA: { idFromName: n => n, get: () => ({ fetch: async r => { relayedOnes.push(r); return Response.json({}) } }) } }
+  const pedido = new Request(`${ORIGIN}/sfu?sala=ensaio`, { method: 'POST', duplex: 'half', body: corpo.stream,
+    headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-disgalm-sfu': 'a'.repeat(64),
       authorization: `Bearer ${await token('k1')}` } })
-  const r = await comPrazo(worker.fetch(pedido, env, {}))
+  const r = await withDeadline(worker.fetch(pedido, env, {}))
   assert.equal(r.status, 413)
   assert.ok(corpo.puxados <= 12, `puxou ${corpo.puxados} pedaços`)
   assert.equal(jwks.buscas, 0)
-  assert.equal(repassados.length, 0)
+  assert.equal(relayedOnes.length, 0)
 }))
 
-test('/auth/code: large body stops at the limit without calling auth', () => comJwks(async ({ worker, jwks }) => {
-  const corpo = corpoSemFim()
-  const pedido = new Request(`${ORIGEM}/auth/code`, { method: 'POST', duplex: 'half', body: corpo.stream,
-    headers: { origin: ORIGEM, 'content-type': 'application/json' } })
-  const r = await comPrazo(worker.fetch(pedido, {}, {}))
+test('/auth/code: large body stops at the limit without calling auth', () => withJwks(async ({ worker, jwks }) => {
+  const corpo = endlessBody()
+  const pedido = new Request(`${ORIGIN}/auth/code`, { method: 'POST', duplex: 'half', body: corpo.stream,
+    headers: { origin: ORIGIN, 'content-type': 'application/json' } })
+  const r = await withDeadline(worker.fetch(pedido, {}, {}))
   assert.equal(r.status, 413)
   assert.ok(corpo.puxados <= 2, `puxou ${corpo.puxados} pedaços`)
   assert.equal(jwks.buscas, 0)
 }))
 
-test('/guest/redeem: interrupted upload remains 401, not 500', () => comJwks(async ({ worker }) => {
+test('/guest/redeem: interrupted upload remains 401, not 500', () => withJwks(async ({ worker }) => {
   const stream = new ReadableStream({ pull(ctrl) { ctrl.error(new Error('conexão caiu')) } })
-  const r = await worker.fetch(new Request(`${ORIGEM}/guest/redeem?sala=galm`, { method: 'POST', duplex: 'half',
-    body: stream, headers: { origin: ORIGEM, 'content-type': 'application/json' } }), {}, {})
+  const r = await worker.fetch(new Request(`${ORIGIN}/guest/redeem?sala=galm`, { method: 'POST', duplex: 'half',
+    body: stream, headers: { origin: ORIGIN, 'content-type': 'application/json' } }), {}, {})
   assert.equal(r.status, 401)
 }))
 
-test('/guest/redeem: large body stops at the limit', () => comJwks(async ({ worker }) => {
-  const corpo = corpoSemFim()
-  const pedido = new Request(`${ORIGEM}/guest/redeem?sala=galm`, { method: 'POST', duplex: 'half', body: corpo.stream,
-    headers: { origin: ORIGEM, 'content-type': 'application/json' } })
-  const r = await comPrazo(worker.fetch(pedido, {}, {}))
+test('/guest/redeem: large body stops at the limit', () => withJwks(async ({ worker }) => {
+  const corpo = endlessBody()
+  const pedido = new Request(`${ORIGIN}/guest/redeem?sala=galm`, { method: 'POST', duplex: 'half', body: corpo.stream,
+    headers: { origin: ORIGIN, 'content-type': 'application/json' } })
+  const r = await withDeadline(worker.fetch(pedido, {}, {}))
   assert.equal(r.status, 413)
   assert.ok(corpo.puxados <= 2, `puxou ${corpo.puxados} pedaços`)
 }))

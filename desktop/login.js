@@ -4,14 +4,14 @@
 // with the PKCE verifier retained by the app.
 const http = require('node:http')
 
-const PAGINA = `<!doctype html><meta charset="utf-8"><title>Disgalm</title>
+const PAGE = `<!doctype html><meta charset="utf-8"><title>Disgalm</title>
 <style>body{font:16px system-ui;display:grid;place-items:center;height:90vh;margin:0}</style>
 <p>Login feito. Pode fechar esta aba e voltar ao Disgalm.</p>`
 
 // aoVoltar(query) receives the full query (code, state, iss or error) when
 // state matches. One login may be pending at a time; the server stays up for
 // the app's lifetime and responds only to /callback.
-function criarRetorno(aoVoltar) {
+function criarRetorno(onReturn) {
   let esperado = null
   let porta = null
   const servidor = http.createServer((req, res) => {
@@ -24,8 +24,8 @@ function criarRetorno(aoVoltar) {
     }
     esperado = null
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-    res.end(PAGINA)
-    aoVoltar(url.searchParams)
+    res.end(PAGE)
+    onReturn(url.searchParams)
   })
 
   return {

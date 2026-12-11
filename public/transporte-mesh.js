@@ -5,42 +5,42 @@
 (() => {
   // ---------- Opus profiles and codec preference ----------
 
-  const opusEstereo = (sdp, perfis, fontes) => disgalmTransporte.ajustarOpus(sdp, perfis, fontes)
+  const opusEstereo = (sdp, profiles, fontes) => disgalmTransporte.ajustarOpus(sdp, profiles, fontes)
 
-  async function definirLocal(pc, fontes, ordemCodecs) {
+  async function setLocal(pc, fontes, ordemCodecs) {
     disgalmTransporte.aplicarPreferenciaCodec(pc, ordemCodecs)
     const sd = pc.signalingState === 'have-remote-offer' ? await pc.createAnswer() : await pc.createOffer()
-    const perfis = disgalmTransporte.perfisOpusDoPc(pc, fontes, pc.remoteDescription?.sdp)
-    sd.sdp = opusEstereo(sd.sdp, perfis, fontes)
+    const profiles = disgalmTransporte.perfisOpusDoPc(pc, fontes, pc.remoteDescription?.sdp)
+    sd.sdp = opusEstereo(sd.sdp, profiles, fontes)
     await pc.setLocalDescription(sd)
   }
 
-  const morto = pc => pc.connectionState === 'failed' || pc.connectionState === 'closed'
+  const dead = pc => pc.connectionState === 'failed' || pc.connectionState === 'closed'
 
   function criarTransporteMesh(app) {
     disgalmTransporte.conferirGanchos(app)
     const { log, telemetria } = app
     const pares = new Map()
-    let ultimosLimites = null
+    let lastLimits = null
 
-    async function aplicarNoPar(pc, limites) {
-      if (!limites) return
+    async function applyToPeer(pc, limits) {
+      if (!limits) return
       for (const s of pc.getSenders()) {
         if (!s.track) continue
         const fonte = app.fontes.porTrack(s.track)
-        const lim = fonte && limites(fonte)
+        const lim = fonte && limits(fonte)
         if (lim) await disgalmTransporte.aplicarParametrosSender(s, lim, log)
       }
     }
 
     // Each connection has its own id in every message: this reveals when the
     // other side recreated its connection and left ours orphaned.
-    const sinalizarPar = (id, data) => app.sinalizar(id, { ...data, de: pares.get(id)?.conexao })
+    const signalPeer = (id, data) => app.sinalizar(id, { ...data, de: pares.get(id)?.conexao })
 
     // Perfect negotiation roles follow id order, not arrival order: both sides
     // can recreate a connection at once after an outage, so a symmetric rule
     // is needed to guarantee one polite and one impolite peer.
-    function criarPar(id, nome) {
+    function createPeer(id, nome) {
       const polite = app.meuId() < id
       // 'relay' discards host and srflx candidates, ensuring a real TURN
       // connection. Otherwise peers almost always connect directly and skip TURN.
@@ -84,7 +84,7 @@
           tipos.add(e.candidate.type)
           log(`candidato ${e.candidate.type}/${e.candidate.protocol} para ${app.nome(id)}`)
         }
-        sinalizarPar(id, { candidate: e.candidate })
+        signalPeer(id, { candidate: e.candidate })
       }
       pc.onicecandidateerror = e => {
         log(`ICE erro ${e.errorCode} em ${e.url} — ${e.errorText}`)
@@ -94,9 +94,9 @@
       pc.oniceconnectionstatechange = () => {
         log(`${app.nome(id)}: ${pc.iceConnectionState}`)
         telemetria('ice', { par: id, estado: pc.iceConnectionState })
-        if (pc.iceConnectionState === 'connected') { tipoDeCaminho(id, pc); acompanhar(id, pc) }
+        if (pc.iceConnectionState === 'connected') { pathType(id, pc); monitor(id, pc) }
         if (pc.iceConnectionState === 'failed') {
-          porQueFalhou(id, pc)
+          whyFailed(id, pc)
           // Network changed during a call: new candidates, same connection.
           if (app.sinalizacaoAberta()) pc.restartIce()
         }
@@ -117,36 +117,36 @@
       pc.onnegotiationneeded = async () => {
         if (polite && !pc.remoteDescription) {
           if (!p.esperandoOferta) p.esperandoOferta = setTimeout(() => {
-            if (pares.get(id) === p && !pc.remoteDescription && pc.signalingState === 'stable') negociar()
+            if (pares.get(id) === p && !pc.remoteDescription && pc.signalingState === 'stable') negotiate()
           }, 3000)
           return
         }
-        return negociar()
+        return negotiate()
       }
-      const negociar = async () => {
+      const negotiate = async () => {
         if (p.fazendoOferta) { p.renegociarDepois = true; return }
         try {
           p.fazendoOferta = true
-          await definirLocal(pc, app.fontes, app.ordemCodecs?.())
-          if (pares.get(id) === p) sinalizarPar(id, { description: pc.localDescription })
+          await setLocal(pc, app.fontes, app.ordemCodecs?.())
+          if (pares.get(id) === p) signalPeer(id, { description: pc.localDescription })
         } catch (e) { log('negotiationneeded:', e.message); telemetria('negociacao_erro', { par: id, erro: e.message }) }
         finally {
           p.fazendoOferta = false
           if (p.renegociarDepois && pares.get(id) === p && pc.signalingState === 'stable') {
             p.renegociarDepois = false
-            negociar()
+            negotiate()
           }
         }
       }
       return p
     }
 
-    async function tipoDeCaminho(id, pc) {
+    async function pathType(id, pc) {
       const st = await pc.getStats()
-      let atual
-      st.forEach(r => { if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) atual = r })
-      if (!atual) return
-      const l = st.get(atual.localCandidateId), r = st.get(atual.remoteCandidateId)
+      let current
+      st.forEach(r => { if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) current = r })
+      if (!current) return
+      const l = st.get(current.localCandidateId), r = st.get(current.remoteCandidateId)
       const via = l?.candidateType === 'relay' || r?.candidateType === 'relay' ? 'RELAY (TURN)' : 'direto'
       // With two TURN servers, knowing relay was used does not identify which
       // responded. The relay candidate address identifies the allocating server.
@@ -156,7 +156,7 @@
         remoto: r?.candidateType, relay: l?.candidateType === 'relay' ? l.url ?? null : null })
     }
 
-    async function porQueFalhou(id, pc) {
+    async function whyFailed(id, pc) {
       const st = await pc.getStats()
       const cand = new Map()
       st.forEach(r => { if (r.type.endsWith('candidate')) cand.set(r.id, r) })
@@ -166,37 +166,37 @@
         const l = cand.get(r.localCandidateId), rm = cand.get(r.remoteCandidateId)
         linhas.push(`  ${l?.candidateType}/${l?.protocol} → ${rm?.candidateType}: ${r.state}`)
       })
-      const remotos = new Set([...cand.values()].filter(c => c.type === 'remote-candidate').map(c => c.candidateType))
+      const remotes = new Set([...cand.values()].filter(c => c.type === 'remote-candidate').map(c => c.candidateType))
       telemetria('ice_falhou', { par: id, pares: linhas.map(l => l.trim()).slice(0, 30),
-        candidatosRemotos: [...remotos].join(',') || 'nenhum' })
+        candidatosRemotos: [...remotes].join(',') || 'nenhum' })
       log(`por que falhou com ${app.nome(id)}:\n${linhas.join('\n') || '  nenhum par formado'}`)
     }
 
-    function acompanhar(id, pc) {
+    function monitor(id, pc) {
       const p = pares.get(id)
       // ICE returns to 'connected' after each 'disconnected': without the guard,
       // each return added another timer and duplicated samples.
       if (!p || p.timer) return
-      const anteriores = new Map()
+      const previousStats = new Map()
       p.timer = setInterval(async () => {
         if (pares.get(id) !== p) return clearInterval(p.timer)
-        try { await app.amostrar(id, pc, anteriores) }
+        try { await app.amostrar(id, pc, previousStats) }
         catch (e) { log(`estatísticas de vídeo: ${e.message}`) }
       }, 2000)
     }
 
     // An offer sent over the failed socket, or to the other's dead socket,
     // never arrived. localDescription already includes gathered candidates.
-    function ressincronizar(id) {
+    function resync(id) {
       const p = pares.get(id)
       if (p.pc.signalingState === 'have-local-offer') {
         log(`reenviando oferta pendente para ${app.nome(id)}`)
-        sinalizarPar(id, { description: p.pc.localDescription })
+        signalPeer(id, { description: p.pc.localDescription })
       }
       if (p.pc.iceConnectionState === 'failed') p.pc.restartIce()
     }
 
-    function removerPar(id) {
+    function removePeer(id) {
       const p = pares.get(id)
       if (!p) return
       // Departing peers take their samples with them: the room saves them first.
@@ -209,8 +209,8 @@
 
     // Resume without a live connection, or an unknown person: start from scratch.
     function recriar(id, nome) {
-      removerPar(id)
-      return criarPar(id, nome)
+      removePeer(id)
+      return createPeer(id, nome)
     }
 
     // Receive only transport data: description and candidates. Announced person
@@ -245,8 +245,8 @@
           // connection is in have-local-offer. This is not a collision; the
           // browser applies both in order. Only crossed offers collide.
           const pronto = !p.fazendoOferta && (pc.signalingState === 'stable' || p.respostaPendente)
-          const colisao = data.description.type === 'offer' && !pronto
-          p.ignorandoOferta = !p.polite && colisao
+          const collision = data.description.type === 'offer' && !pronto
+          p.ignorandoOferta = !p.polite && collision
           if (p.ignorandoOferta) {
             telemetria('oferta_ignorada', { par: id })
             return log(`oferta ignorada de ${app.nome(id)} (impolite)`)
@@ -258,11 +258,11 @@
           // be sent with the new connection's id.
           if (pares.get(id) !== p) return
           if (data.description.type === 'offer') {
-            await definirLocal(pc, app.fontes, app.ordemCodecs?.())
-            if (pares.get(id) === p) sinalizarPar(id, { description: pc.localDescription })
+            await setLocal(pc, app.fontes, app.ordemCodecs?.())
+            if (pares.get(id) === p) signalPeer(id, { description: pc.localDescription })
           }
-          if (pares.get(id) === p && ultimosLimites && pc.signalingState === 'stable')
-            await aplicarNoPar(pc, ultimosLimites)
+          if (pares.get(id) === p && lastLimits && pc.signalingState === 'stable')
+            await applyToPeer(pc, lastLimits)
         } else if (data.candidate) {
           try { await pc.addIceCandidate(data.candidate) } catch (e) { if (!p.ignorandoOferta) throw e }
         }
@@ -276,10 +276,10 @@
       // New id: others see a different person and old peers never get signals.
       // On resumption peers remain; only negotiation is checked.
       entrar(presentes, { retomada } = {}) {
-        if (!retomada) for (const id of [...pares.keys()]) removerPar(id)
+        if (!retomada) for (const id of [...pares.keys()]) removePeer(id)
         for (const { id, nome } of presentes) {
           const p = pares.get(id)
-          if (p && !morto(p.pc)) ressincronizar(id)
+          if (p && !dead(p.pc)) resync(id)
           else recriar(id, nome)
         }
       },
@@ -290,7 +290,7 @@
       // socket may have been lost.
       pessoaVoltou(id, nome) {
         const p = pares.get(id)
-        if (p && !morto(p.pc)) { ressincronizar(id); return false }
+        if (p && !dead(p.pc)) { resync(id); return false }
         recriar(id, nome)
         return true
       },
@@ -299,7 +299,7 @@
       // should resume the id in seconds. limparAusentes removes it if media dies.
       pessoaSaiu(id, { volta } = {}) {
         if (volta && pares.get(id)?.pc.connectionState === 'connected') return false
-        removerPar(id)
+        removePeer(id)
         return true
       },
 
@@ -308,13 +308,13 @@
       // unlisted peer with live media: it may be reconnecting.
       limparAusentes(presentes) {
         for (const [id, p] of pares)
-          if (!presentes.has(id) && (morto(p.pc) || p.pc.connectionState === 'disconnected')) {
+          if (!presentes.has(id) && (dead(p.pc) || p.pc.connectionState === 'disconnected')) {
             log(`${app.nome(id)} não está na sala e a conexão está ${p.pc.connectionState} — removendo`)
-            removerPar(id)
+            removePeer(id)
           }
       },
 
-      sair() { for (const id of [...pares.keys()]) removerPar(id) },
+      sair() { for (const id of [...pares.keys()]) removePeer(id) },
 
       receberSinal,
 
@@ -354,9 +354,9 @@
         return { copias, kbpsPorCopia, kbpsPorTela: Math.floor(kbpsPorCopia / Math.max(1, telas)) }
       },
 
-      async aplicarEnvio(limites) {
-        ultimosLimites = limites
-        for (const [, p] of pares) await aplicarNoPar(p.pc, limites)
+      async aplicarEnvio(limits) {
+        lastLimits = limits
+        for (const [, p] of pares) await applyToPeer(p.pc, limits)
       },
 
       stats: () => Promise.all([...pares].map(async ([id, p]) => ({ pessoa: id, relatorio: await p.pc.getStats() }))),
@@ -366,12 +366,12 @@
       // Without TURN in the new list (budget denied it), restarting ICE cannot
       // find a relay: the connection continues until allocation drops, then
       // failure handling takes over.
-      async atualizarIce(servidores) {
-        const comTurn = disgalmTransporte.temTurn(servidores)
+      async atualizarIce(servers) {
+        const comTurn = disgalmTransporte.temTurn(servers)
         let reiniciados = 0
         for (const [id, p] of pares) {
-          try { disgalmTransporte.trocarIce(p.pc, servidores) } catch (e) { log(`setConfiguration: ${e.message}`); continue }
-          if (comTurn && !morto(p.pc) && await disgalmTransporte.usaRelay(p.pc)) {
+          try { disgalmTransporte.trocarIce(p.pc, servers) } catch (e) { log(`setConfiguration: ${e.message}`); continue }
+          if (comTurn && !dead(p.pc) && await disgalmTransporte.usaRelay(p.pc)) {
             log(`credencial TURN renovada: refazendo o ICE com ${app.nome(id)}`)
             p.pc.restartIce()
             reiniciados++
