@@ -87,6 +87,34 @@ test('only sustained H264 compression switches the affected screen and recovery 
   assert.deepEqual(sender.getParameters().encodings, [{ maxFramerate: 30, maxBitrate: 8000000 }])
 })
 
+for (const reason of ['cpu', 'recovery', 'manual']) {
+  test(`recapture preserves the sender codec override until ${reason}`, async () => {
+    const f = fixture()
+    const { tick, sender, codecs, writes } = screenEncoder(f)
+    await tick()
+    await tick()
+    const replace = () => { sender.track = { id: 'recaptured' } }
+    if (reason === 'cpu') {
+      // replaceTrack may finish while the encoder change is still pending.
+      const apply = sender.setParameters
+      sender.setParameters = async params => {
+        await apply(params)
+        sender.setParameters = apply
+        replace()
+      }
+    }
+    await tick()
+    assert.deepEqual(writes, [45])
+    if (reason !== 'cpu') replace()
+    const sample = out({ codecId: 'av1', targetBitrate: reason === 'recovery' ? 2000000 : 35000,
+      qualityLimitationReason: reason === 'cpu' ? 'cpu' : 'none' })
+    for (let i = 0; i < (reason === 'manual' ? 1 : 3); i++)
+      await f.state.adaptScreenCodec(sender, sample, codecs[1], reason !== 'manual')
+    assert.deepEqual(writes, reason === 'manual' ? [45, undefined] : [45, 102, undefined])
+    assert.equal(sender.getParameters().encodings[0].codec, undefined)
+  })
+}
+
 test('changing to a manual preference releases a previous automatic codec override', async () => {
   const f = fixture()
   const { tick, writes } = screenEncoder(f)

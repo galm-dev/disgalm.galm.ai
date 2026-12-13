@@ -1741,9 +1741,16 @@
     const screenCodecs = new WeakMap()
     async function adaptScreenCodec(sender, r, codec, automatic) {
       let state = screenCodecs.get(sender)
-      if (!state || state.track !== sender.track) {
-        state = { track: sender.track, samples: 0 }
+      if (!state) {
+        state = {}
         screenCodecs.set(sender, state)
+      }
+      // replaceTrack keeps the sender's encoding and any pending setParameters.
+      // Only the measurement history belongs to the old capture.
+      if (state.track !== sender.track) {
+        state.track = sender.track
+        state.last = undefined
+        state.samples = 0
       }
       if (state.busy || state.unsupported) return
       const prev = state.last
@@ -1776,7 +1783,6 @@
       state.busy = true
       try {
         await sender.setParameters(params)
-        if (sender.track !== state.track) return
         if (encoding.codec && sender.getParameters().encodings[0]?.codec?.mimeType !== next.mimeType) {
           state.unsupported = true
           return
