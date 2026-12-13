@@ -30,6 +30,8 @@ function sala() {
   class FakeElement {
     constructor() {
       this.textContent = ''; this.value = ''; this.hidden = false; this.dataset = {}
+      this.readyState = 2
+      this.paused = true
       this.options = []; this.filhos = new Map(); this.entradas = []
       const classes = new Set()
       this.classList = {
@@ -39,14 +41,19 @@ function sala() {
       }
       this.style = { setProperty() {} }
     }
+    pause() { this.paused = true }
+    async play() { this.paused = false }
+    contains(el) { return [...this.filhos.values()].includes(el) }
     set innerHTML(html) {
       this.html = html; this.filhos.clear(); this.entradas = []
+      if (html.includes('class="nome"')) this.filhos.set('.nome', new FakeElement())
       for (const m of html.matchAll(/<video class="([^"]+)"/g)) {
         const v = new FakeElement()
         for (const c of m[1].split(' ')) this.filhos.set('.' + c, v)
       }
       for (const m of html.matchAll(/data-tipo="([^"]+)"/g)) {
         const i = new FakeElement(); i.dataset.tipo = m[1]; this.entradas.push(i)
+        this.filhos.set(`.vols input[data-tipo="${m[1]}"]`, i)
       }
     }
     get innerHTML() { return this.html || '' }
@@ -65,11 +72,17 @@ function sala() {
   const state = {
     document: {
       getElementById: $, createElement: () => new FakeElement(), querySelector: () => null,
-      querySelectorAll: s => s === '.tile' ? [...elementNodes.values()].filter(e => e.id?.startsWith('t-')) : [],
+      querySelectorAll(s) {
+        const tiles = [...elementNodes.values()].filter(e => e.id?.startsWith('t-'))
+        if (s === '.tile') return tiles
+        if (s === '#v-palco, #v-palco-mini, .tile video')
+          return [$('v-palco'), $('v-palco-mini'), ...tiles.flatMap(t => [t.querySelector('.v-tela'), t.querySelector('.v-cam')])].filter(Boolean)
+        return []
+      },
       addEventListener() {},
     },
     addEventListener() {}, setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
-    MediaStream: Stream,
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 }, MediaStream: Stream,
     navigator: {
       mediaDevices: {
         enumerateDevices: async () => [],
@@ -238,4 +251,58 @@ test('remote: multiple screens and camera keep one camera in the selected screen
   assert.equal(s.quadro('b').palcoMini, 'C'); assert.equal(s.quadro('b').tileCam, 'C')
   s.anunciar(['S1', 'S2'], 'C')
   assert.equal(s.quadro('b').palco, 'S1'); assert.equal(s.quadro('b').palcoMini, 'C')
+})
+
+test('stage volume and metadata updates keep the same tile video', () => {
+  const s = sala()
+  s.run("novaPessoa('b', 'B')")
+  s.anunciar(['S']); s.receber('S'); s.run("focar('b')")
+  const tile = s.$('t-b'), video = tile.querySelector('.v-tela')
+  const slider = tile.querySelector('.vols input[data-tipo="tela"]')
+  for (let i = 1; i <= 100; i++) {
+    s.$('palco-vol').oninput({ target: { value: String(i / 100) } })
+    assert.equal(slider.value, String(i / 100))
+    assert.equal(tile.querySelector('.v-tela'), video)
+  }
+  s.run("pessoas.get('b').nome = 'Renamed'; desenharTile('b')")
+  assert.match(tile.querySelector('.nome').innerHTML, /Renamed/)
+  assert.equal(tile.querySelector('.v-tela'), video)
+})
+
+test('stage, grid, hidden tab and PiP play only the required display copies', async () => {
+  const s = sala(), doc = s.state.document
+  await s.run('alternarCam()'); await s.run('adicionarTela()')
+  const stage = s.$('v-palco'), mini = s.$('v-palco-mini')
+  const tile = s.$('t-local'), screen = tile.querySelector('.v-tela'), cam = tile.querySelector('.v-cam')
+  const paused = () => [stage, mini, screen, cam].map(v => v.paused)
+  assert.deepEqual(paused(), [false, false, true, true])
+  doc.visibilityState = 'hidden'; doc.onvisibilitychange()
+  assert.deepEqual(paused(), [true, true, true, true])
+  assert.equal(screen.srcObject.getVideoTracks()[0].readyState, 'live')
+  doc.pictureInPictureElement = stage; stage.onenterpictureinpicture()
+  assert.deepEqual(paused(), [false, false, true, true])
+  doc.pictureInPictureElement = null; stage.onleavepictureinpicture()
+  assert.deepEqual(paused(), [true, true, true, true])
+  doc.visibilityState = 'visible'; doc.onvisibilitychange()
+  assert.deepEqual(paused(), [false, false, true, true])
+  s.run('focar(null)')
+  assert.equal(screen.paused || cam.paused, false)
+})
+
+test('hiding or maximizing the strip pauses unfocused participant tile videos and resumes them when shown', async () => {
+  const s = sala()
+  s.run("novaPessoa('b', 'B'); novaPessoa('c', 'C')")
+  s.anunciar(['S']); s.receber('S')
+  s.run(`receberSinal('c', { de: 'x', estado: { compartilhando: true, idsTelas: ['SC'] } }); receberTrack('c', { id: 'SC', kind: 'video', readyState: 'live', enabled: true, muted: false, stop() {}, addEventListener() {} }, { id: 'SC' })`)
+  s.run("focar('b')")
+  const stage = s.$('v-palco'), tileB = s.$('t-b').querySelector('.v-tela'), tileC = s.$('t-c').querySelector('.v-tela')
+  assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, false])
+  s.run("$('sala').classList.toggle('participantes-ocultos'); updateLayout()")
+  assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, true])
+  s.run("$('sala').classList.toggle('participantes-ocultos'); updateLayout()")
+  assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, false])
+  s.run('setMaximized(true)')
+  assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, true])
+  s.run('setMaximized(false)')
+  assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, false])
 })

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { runClient } from './cliente.js'
+import { readPublic, runClient } from './cliente.js'
 
 // In mesh, stopping screen calls removeTrack on the sender: the track here only
 // becomes silent, without 'ended'. The announcement says screen audio ended.
@@ -56,10 +56,14 @@ function fixture({ tiles = false, localStorage } = {}) {
     resume() {}
     close() { this.closed = true }
     createAnalyser() {
-      return { fftSize: 0, getFloatTimeDomainData: buf => buf.fill(this.fonte.stream.getAudioTracks()[0]?.nivel ?? 0) }
+      return { fftSize: 0, getFloatTimeDomainData(buf) {
+        const track = this.stream.getAudioTracks()[0]
+        buf.fill(track?.nivel ?? 0)
+        if (track?.silentTail) buf.fill(0, -track.silentTail)
+      } }
     }
     createMediaStreamSource(stream) {
-      this.fonte = { stream, desconectada: false, connect() {}, disconnect() { this.desconectada = true } }
+      this.fonte = { stream, desconectada: false, connect(an) { an.stream = stream }, disconnect() { this.desconectada = true } }
       return this.fonte
     }
   }
@@ -132,7 +136,7 @@ function fixture({ tiles = false, localStorage } = {}) {
   const vivosDe = t => audios.filter(el => el.track === t && ligado(el)).length
   // Tile voice or screen slider as left by desenharTile.
   const slider = tipo => $('t-' + par).querySelectorAll('.vols input').find(i => i.dataset.tipo === tipo)
-  return { run, receber, anunciar, tipos, tamanho, vivos, ligado, doStream, audios, track, $, slider,
+  return { state, run, receber, anunciar, tipos, tamanho, vivos, ligado, doStream, audios, track, $, slider,
            quadro, pendentes, rodarQuadro, frames: () => frames.size, rafs: () => rafs, medidorMs, falando, contextos, abertos, recriar, associacoes, vivosDe }
 }
 
@@ -259,6 +263,15 @@ test('the ring lights immediately and clears only after the silence hold', () =>
   assert.equal(f.falando(), false)
 })
 
+test('the speech meter still hears voice preceding a 20 ms gap at 48 kHz', () => {
+  const f = fixture()
+  const voice = f.track(0.1)
+  voice.silentTail = 960
+  f.receber(voice, 'voz')
+  f.quadro()
+  assert.equal(f.falando(), true)
+})
+
 test('the speech meter samples by timer without following vsync', () => {
   const f = fixture()
   f.receber(f.track(1), 'voz')
@@ -273,14 +286,14 @@ test('the old person’s meter stops when another takes the id', () => {
   const f = fixture()
   f.receber(f.track(0), 'voz')
   const [old] = f.pendentes()
-  const oldCtx = f.contextos[0]
+  const oldSource = f.contextos[0].fonte
   // Replace the person without removerPessoa: nobody calls the canceller.
   f.run("pessoas.delete('bbbb0002'); novaPessoa('bbbb0002', 'B')")
   f.receber(f.track(1), 'voz')
   assert.equal(f.falando(), true)
   f.rodarQuadro(old)
-  assert.equal(oldCtx.closed, true)
-  assert.equal(oldCtx.fonte.desconectada, true)
+  assert.equal(f.contextos.length, 1)
+  assert.equal(oldSource.desconectada, true)
   assert.equal(f.frames(), 1)
   assert.equal(f.abertos().length, 1)
   assert.equal(f.falando(), true)                    // old person does not clear the new ring
@@ -510,7 +523,7 @@ function audioProfile() {
     f.run('bip = () => {}')
     f.run('globalThis').openMic = async () => {
       if (!micAvailable) throw new Error('No microphone')
-      return { stream: { getAudioTracks: () => [mic] } }
+      return { stream: { getAudioTracks: () => [mic] }, setMuted(muted) { mic.enabled = !muted } }
     }
     await f.run('getMic()')
     const voice = f.track()
@@ -596,7 +609,7 @@ function preparar(opcoes) {
   const mic = { kind: 'audio', enabled: true, getSettings: () => ({}) }
   f.run("novaPessoa('cccc0003', 'C'); bip = () => {}; controle = () => {}")
   f.run('globalThis').__mic = mic
-  f.run('micStream = new MediaStream([__mic])')
+  f.run('micStream = new MediaStream([__mic]); mic = { parar() {}, setMuted(mudo) { __mic.enabled = !mudo } }')
   const anunciarA = (id, estado) => f.run(`receberSinal('${id}', ${JSON.stringify({ de: 'x', estado })})`)
   const receberEm = (id, sid) => {
     const t = f.track()
@@ -902,4 +915,211 @@ test('tile sliders change volume and survive redraw and recreation', async () =>
   assert.deepEqual([f.slider('voz').value, f.slider('tela').value], [0.8, 0])
   const voz2 = f.doStream(receberEm('bbbb0002', 'voz'))
   assert.equal(voz2.volume, 0.8)
+})
+
+test('changing and stopping the local mic releases its meter while remote speech continues', async () => {
+  const f = fixture()
+  f.receber(f.track(1), 'voz')
+  f.run(`openMic = async () => ({
+    setMuted() {},
+    stream: new MediaStream([{ kind: 'audio', enabled: true, readyState: 'live', nivel: 0 }]),
+    parar() {}, modo: 'navegador'
+  })`)
+  await f.run('getMic()')
+  assert.equal(f.frames(), 2)
+  const first = f.abertos()[0].fonte
+  await f.run('reopenMic()')
+  assert.equal(first.desconectada, true)
+  assert.equal(f.frames(), 2)
+  assert.equal(f.contextos.length, 1)
+  const second = f.abertos()[0].fonte
+  f.run('stopMic()')
+  assert.equal(second.desconectada, true)
+  assert.equal(f.frames(), 1)
+  f.quadro()
+  assert.equal(f.falando(), true)
+  f.run("removerPessoa('bbbb0002')")
+  assert.equal(f.abertos().length, 0)
+  assert.equal(f.frames(), 0)
+})
+
+test('leaving a room immediately stops the last local speech meter', async () => {
+  const f = fixture()
+  f.run(`openMic = async () => ({
+    setMuted() {},
+    stream: new MediaStream([{ kind: 'audio', enabled: true, readyState: 'live' }]),
+    parar() {}
+  })`)
+  await f.run('getMic()')
+  assert.equal(f.frames(), 1)
+  f.run('sairDaSala()')
+  assert.equal(f.frames(), 0)
+  assert.equal(f.abertos().length, 0)
+})
+
+test('mute follows microphone replacement and only local taps resume inference', async () => {
+  const localStorage = { getItem: key => key === 'disgalm.audio' ? '{"muted":true}' : null, setItem() {} }
+  const { run, track } = fixture({ localStorage })
+  const state = run('globalThis')
+  const stream = () => new state.MediaStream([{ ...track(), enabled: true, getSettings: () => ({}) }])
+  const pauses = []
+  state.window = state
+  state.navigator = { mediaDevices: { getUserMedia: stream } }
+  state.fetch = async () => ({ ok: true, arrayBuffer: () => new ArrayBuffer(0) })
+  state.AudioContext = class extends state.AudioContext {
+    state = 'running'
+    audioWorklet = { addModule() {} }
+    async resume() {}
+    async close() {}
+    createMediaStreamSource(stream) {
+      return { connect(target) { target.stream = stream; return target }, disconnect() {} }
+    }
+    createMediaStreamDestination() { return { stream: stream() } }
+  }
+  state.AudioWorkletNode = class {
+    constructor(ctx, name, opts) {
+      pauses.push(opts.processorOptions.pausado)
+      this.port = { postMessage: data => { if (data !== 'fechar') pauses.push(data.pausado) } }
+    }
+    connect(target) { return target }
+    disconnect() {}
+  }
+  run(readPublic('ruido.js'))
+  await run('bip = () => {}; getMic()')
+  assert.equal(run('micStream.getAudioTracks()[0].enabled'), false)
+  const a = run('mic.tapar()'), b = run('mic.tapar()')
+  assert.equal(a.filtrado.getAudioTracks()[0].enabled, true)
+  assert.equal(run('amMuted()'), true)
+  a.soltar()
+  a.soltar()
+  assert.deepEqual(pauses, [true, false])
+  b.soltar()
+  assert.deepEqual(pauses, [true, false, true])
+  await run('reopenMic()')
+  assert.equal(run('amMuted()'), true)
+  run("$('b-mic').onclick()")
+  assert.equal(run('amMuted()'), false)
+  run("$('b-mic').onclick()")
+  assert.deepEqual(pauses, [true, false, true, true, false, true])
+
+  // Mute may change while replaceTrack awaits the transport.
+  run(`transporte.substituir = async (_, track) => {
+    if (track.enabled) throw new Error('replacement started unmuted')
+    $('b-mic').onclick()
+  }`)
+  await run('trocarFiltroMic("rnnoise")')
+  assert.equal(run('amMuted()'), false)
+  assert.deepEqual(pauses.slice(-3), [true, false, false])
+})
+
+for (const phase of ['open', 'replace']) test('leaving during mic ' + phase + ' stops the replacement', async () => {
+  const f = fixture()
+  const started = Promise.withResolvers(), resume = Promise.withResolvers()
+  let stopped = 0
+  f.state.openMic = async () => ({
+    stream: f.run("new MediaStream([{ kind: 'audio', readyState: 'live' }])"),
+    setMuted() {}, parar() { stopped++ },
+  })
+  await f.run('getMic()')
+  const pause = () => { started.resolve(); return resume.promise }
+  const open = f.state.openMic
+  if (phase === 'open') f.state.openMic = async () => { await pause(); return open() }
+  else f.run('transporte').substituir = pause
+  const change = f.run('reopenMic()')
+  await started.promise
+  f.run('sairDaSala()')
+  resume.resolve()
+  await change
+  assert.equal(stopped, 2)
+  assert.equal(f.run('micStream'), null)
+  assert.equal(f.frames(), 0)
+})
+
+test('leaving flushes relay events and delivers late SFU bytes for the original room', async () => {
+  const f = fixture(), batches = []
+  f.state.queueMicrotask = queueMicrotask
+  f.state.fetch = async (url, init) => batches.push({ url, events: JSON.parse(init.body).eventos })
+  f.run(`transporte.sair = () => {
+    ganchos.telemetria('relay_final')
+    const emit = ganchos.telemetriaFinal()
+    queueMicrotask(() => emit('sfu_bytes', { bytes: 41 }))
+  }
+  sairDaSala()
+  sala = { cod: 'outra' }
+  meuId = 'cccc0003'`)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(batches.map(b => b.url), ['/telemetria?sala=galm', '/telemetria?sala=galm'])
+  assert.ok(batches.some(b => b.events.some(e => e.evento === 'relay_final')))
+  const last = batches.flatMap(b => b.events).find(e => e.evento === 'sfu_bytes')
+  assert.deepEqual([last.evento, last.eu, last.bytes], ['sfu_bytes', 'aaaa0001', 41])
+})
+
+test('concurrent microphone changes replace the sender in order', async () => {
+  const f = fixture()
+  let opened = 0
+  f.state.openMic = async () => ({
+    stream: f.run("new MediaStream([{ kind: 'audio', readyState: 'live' }])"),
+    id: ++opened, setMuted() {}, parar() {},
+  })
+  await f.run('getMic()')
+  const started = Promise.withResolvers(), resume = Promise.withResolvers()
+  const replacements = []
+  f.run('transporte').substituir = async (_, track) => {
+    replacements.push(track)
+    started.resolve()
+    await resume.promise
+  }
+  const first = f.run('reopenMic()')
+  await started.promise
+  const second = f.run('reopenMic()')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(replacements.length, 1)
+  resume.resolve()
+  await Promise.all([first, second])
+  assert.equal(replacements.length, 2)
+  assert.equal(f.run('mic.id'), 3)
+  assert.equal(f.run('micSource.track'), replacements[1])
+})
+
+test('speech meter skips FFT sampling when tab is hidden or all tracks are muted', () => {
+  const f = fixture()
+  let reads = 0
+  const OrigAC = f.state.AudioContext
+  f.state.AudioContext = class extends OrigAC {
+    createAnalyser() {
+      const an = super.createAnalyser()
+      const orig = an.getFloatTimeDomainData.bind(an)
+      an.getFloatTimeDomainData = buf => { reads++; return orig(buf) }
+      return an
+    }
+  }
+  const scheduled = []
+  const origSetTimeout = f.state.setTimeout
+  f.state.setTimeout = (fn, ms) => { scheduled.push(ms); return origSetTimeout(fn, ms === 500 ? f.medidorMs : ms) }
+  const t = f.track(0.4)
+  t.enabled = true
+  f.receber(t, 'voz')
+  assert.equal(f.falando(), true)
+  const readsAtStart = reads
+  assert.ok(readsAtStart >= 1)
+
+  // Muted track skips FFT and clears speaking ring.
+  t.enabled = false
+  f.quadro()
+  assert.equal(reads, readsAtStart)
+  assert.equal(f.falando(), false)
+
+  // Re-enabled track while document is hidden skips FFT and backs off to 500 ms.
+  t.enabled = true
+  f.state.document.visibilityState = 'hidden'
+  f.quadro()
+  assert.equal(reads, readsAtStart)
+  assert.equal(f.falando(), false)
+  assert.equal(scheduled.at(-1), 500)
+
+  // Visible again resumes normal FFT sampling.
+  f.state.document.visibilityState = 'visible'
+  f.quadro()
+  assert.equal(reads, readsAtStart + 1)
+  assert.equal(f.falando(), true)
 })

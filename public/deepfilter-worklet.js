@@ -9,7 +9,22 @@ const MAX_ATTENUATION_DB = 100
 class DeepFilterProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super()
-    this.port.onmessage = ev => { if (ev.data === 'fechar') this.fechar() }
+    this.pausado = !!options.processorOptions.pausado
+    this.port.onmessage = ({ data }) => {
+      if (data === 'fechar') return this.fechar()
+      if (!this.wasm || typeof data?.pausado !== 'boolean' || data.pausado === this.pausado) return
+      this.pausado = data.pausado
+      if (this.pausado) {
+        this.preenchido = 0
+        this.entrada.fill(0)
+        this.fila.fill(0)
+        this.ler = 0
+        this.escrever = FRAME
+      } else {
+        // Discard the model's 30 ms lookahead while feeding fresh speech.
+        this.descartar = 3
+      }
+    }
     try {
       this.iniciar(options.processorOptions.modulo)
       this.port.postMessage({ pronto: true })
@@ -56,6 +71,7 @@ class DeepFilterProcessor extends AudioWorkletProcessor {
     this.wasm = e
     this.estado = e.df_create_default(MAX_ATTENUATION_DB) >>> 0
     if (e.df_get_frame_length(this.estado) !== FRAME) throw new Error('quadro do modelo diferente de 480')
+    this.descartar = 0
     this.entrada = new Float32Array(FRAME)
     this.preenchido = 0
     this.fila = new Float32Array(FRAME * 4)
@@ -73,6 +89,7 @@ class DeepFilterProcessor extends AudioWorkletProcessor {
     if (!this.wasm) return false
     const entrada = inputs[0][0]
     const saida = outputs[0][0]
+    if (this.pausado) { saida.fill(0); return true }
     const n = saida.length
     const tam = this.fila.length
     const e = this.wasm
@@ -84,6 +101,7 @@ class DeepFilterProcessor extends AudioWorkletProcessor {
       const ptr = e.__wbindgen_malloc_command_export(FRAME * 4, 4) >>> 0
       new Float32Array(e.memory.buffer, ptr, FRAME).set(this.entrada)
       const clean = e.df_process_frame(this.estado, ptr, FRAME)
+      if (this.descartar) { clean.fill(0); this.descartar-- }
       for (let k = 0; k < FRAME; k++) this.fila[(this.escrever + k) % tam] = clean[k]
       this.escrever = (this.escrever + FRAME) % tam
     }

@@ -46,6 +46,7 @@ function fixture() {
     sessionStorage: { getItem: k => sessao.get(k) ?? null, setItem: (k, v) => sessao.set(k, v) },
     crypto: { randomUUID: () => `aba-${++uuid}` }, alert() {},
   }
+  $('logbox').open = true
   runClient(state)
   for (const f of ['desenharTile', 'focar', 'classificar', 'classificarVideo', 'atualizarParticipantes', 'aplicarQualidade'])
     state[f] = () => {}

@@ -121,3 +121,47 @@ test('a late result from a removed connection does not update the screen', async
   await f.tick([source(), out()])
   assert.equal(f.$('env').textContent, '')
 })
+
+test('stage follows the second selected screen and then the enlarged camera', async () => {
+  const f = fixture()
+  f.p.telas.set('two', { ...stream('second'), id: 'two' })
+  const rows = [incoming(), incoming({ id: 'two', trackIdentifier: 'second', frameHeight: 900 }),
+    incoming({ id: 'cam', trackIdentifier: 'remote-camera', frameHeight: 480 })]
+  runInNewContext("seenScreen.set('peer', 'two')", f.state)
+  await f.tick(rows)
+  assert.match(f.$('palco-stats').textContent, /1280x900/)
+  runInNewContext('camNoCentro = true', f.state)
+  await f.tick(rows)
+  assert.match(f.$('palco-stats').textContent, /1280x480/)
+})
+
+test('one SFU connection reports both directions, without peer entries or duplicate transitions', async () => {
+  const f = fixture()
+  f.state.navigator = { userAgent: 'test' }
+  f.state.document.querySelector = f.$
+  runInNewContext(`pares.clear()
+    transporte = { nome: 'sfu', pares, diagnostico: { pc, amostras: [], anteriores: new Map(), transicoes: new Map() } }`, f.state)
+  const midias = new Map([
+    ['0', { mid: '0', direcao: 'envio', dono: 'me', track: 'screen', fonte: 'tela-1/video' }],
+    ['1', { mid: '1', direcao: 'recebe', dono: 'peer', track: 'remote-screen', fonte: 'tela-1/video' }],
+  ])
+  for (const timestamp of [1000, 3000]) {
+    const relatorio = new Map([['out', out({ timestamp, mid: '0' })],
+      ['in', incoming({ timestamp, mid: '1', trackIdentifier: undefined, framesDecoded: timestamp * 0.03 })]])
+    await f.state.atualizarVideo('sfu', f.state.pc, runInNewContext('transporte.diagnostico.anteriores', f.state), { midias, relatorio })
+  }
+  assert.match(f.$('#t-local .env').textContent, /→ SFU · 1920x1080/)
+  assert.match(f.$('#t-peer .env').textContent, /← SFU · 1280x720/)
+  assert.match(f.$('palco-stats').textContent, /30.0fps/)
+  assert.doesNotMatch(f.$('palco-stats').textContent, /sem relato/)
+  const report = JSON.parse(f.state.relatorio())
+  assert.deepEqual(report.pares, [])
+  assert.equal(report.sfu.amostras.length, 2)
+  assert.deepEqual(report.sfu.amostras[1].fluxos.map(a => a.midia.dono), ['me', 'peer'])
+  const changes = () => runInNewContext("filaTelemetria.filter(e => e.evento === 'video')", f.state)
+  assert.equal(changes().length, 2)
+  await f.state.atualizarVideo('sfu', f.state.pc, new Map(), { midias, relatorio: new Map() })
+  assert.equal(changes().length, 4)
+  assert.equal(changes().at(-1).recebe, null)
+  assert.equal(f.$('palco-stats').textContent, '')
+})

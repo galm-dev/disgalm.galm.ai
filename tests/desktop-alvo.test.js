@@ -66,3 +66,9 @@ test('when parent and child play, capturing the parent suffices', () => {
 test('a session PID that has exited is excluded', () => {
   assert.deepEqual(planejarInclusoes(tree, [sessao(999)], { pidApp: 200, nomes: NAMES }), [])
 })
+
+test('an active child prioritizes its inactive root once, after exclusions', () => {
+  const sessions = [{ pid: 300 }, { pid: 250 }, sessao(301), sessao(301), sessao(201), { pid: 400 }]
+  const procs = [...tree, p(250, 1, 'music.exe')]
+  assert.deepEqual(planejarInclusoes(procs, sessions, { pidApp: 200, nomes: NAMES }), [300, 250, 400])
+})

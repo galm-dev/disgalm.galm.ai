@@ -18,6 +18,7 @@ function fixture(storage = new Map()) {
     setItem(key, value) { storage.set(key, String(value)) },
   }
   const state = { document: {getElementById:get}, addEventListener() {}, setInterval() {}, localStorage, URL }
+  get('logbox').open = true
   runClient(state)
   return { get, state, execute: code => runInNewContext(code, state) }
 }
@@ -68,4 +69,21 @@ test('losing signaling does not stop media that may still be working', () => {
   runInNewContext("pares.set('p', peer); pessoas.set('p', peer)",state)
   state.sinalizacaoFechada({code:1006,reason:'',wasClean:false})
   assert.match(get('log').textContent, /conexão com Teste: connected; ICE=connected/)
+})
+
+test('closed log skips DOM writes and reopens with only the latest 2000 events', () => {
+  const { get, execute } = fixture()
+  const box = get('logbox'), output = get('log')
+  box.open = false
+  execute('for (let i = 0; i <= 2000; i++) log("event", i)')
+  assert.equal(output.textContent, '')
+  assert.equal(output.scrollTop, undefined)
+  box.open = true
+  box.ontoggle()
+  assert.equal(output.textContent, execute("eventos.join('\\n')"))
+  assert.equal(output.textContent.split('\n').length, 2000)
+  assert.match(output.textContent.split('\n')[0], /event 1$/)
+  execute('log("last")')
+  assert.equal(output.textContent.split('\n').length, 2000)
+  assert.match(output.textContent, /last$/)
 })

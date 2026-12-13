@@ -74,13 +74,13 @@ test('non-signal frames are ignored without effects even with an expired or miss
   }
 })
 
-test('signal preserves forwarding, unknown destination and rejection of expired or missing senders', async t => {
-  for (const estado of ['ativo', 'destino desconhecido', 'expirado', 'ausente']) {
+test('signal only forwards between live peers', async t => {
+  for (const estado of ['ativo', 'destino desconhecido', 'destino expirado', 'expirado', 'ausente']) {
     await t.test(estado, async () => {
       const a = new Socket(), b = new Socket(), c = new Socket()
       const exp = Math.floor(Date.now() / 1000) + 600
       a.att = estado === 'ausente' ? null : { id: 'a', exp: estado === 'expirado' ? 1 : exp }
-      b.att = { id: 'b', exp }
+      b.att = { id: 'b', exp: estado === 'destino expirado' ? 1 : exp }
       c.att = { id: 'c', exp }
       const { s, ctx } = sala([a, b, c])
       const chamadas = []

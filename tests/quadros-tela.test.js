@@ -109,3 +109,34 @@ test('intervaloMinMs limits GPU readbacks while closing every frame', async () =
   assert.equal(r.quadrosObservados, 3)
   assert.equal(r.mudancas, 2)
 })
+
+test('SFU screen samples use local mids without track identifiers and reject a rebuilt connection', async () => {
+  const ctx = { setTimeout: f => f(), document: { visibilityState: 'visible' },
+    resumoTransporte: () => null, resumoEnvio: () => ({}), receiveSummary: () => ({}) }
+  runInNewContext(readPublic('quadros-tela.js'), ctx)
+  const tela = { id: 'tela-1/video', geracao: 1, tipo: 'tela-video',
+    track: { id: 'local', getSettings: () => ({}) }, stream: { id: 'screen' } }
+  const fontes = { lista: () => [tela], porId: () => tela }
+  const pessoas = new Map([['peer', { telas: new Map([['remote', { getVideoTracks: () => [{ id: 'rx' }] }]]) }]])
+  const midias = new Map([
+    ['0', { tipo: tela.tipo, fonte: tela.id, geracao: 1, direcao: 'envio', track: 'local', dono: 'me' }],
+    ['1', { tipo: tela.tipo, fonte: tela.id, geracao: 1, direcao: 'recebe', track: 'rx', dono: 'peer', stream: 'remote' }],
+  ])
+  for (const rebuild of [false, true]) {
+    let n = 0
+    const eventos = []
+    const transporte = { nome: 'sfu', async stats() {
+      const timestamp = ++n * 1500
+      return [{ pessoa: 'sfu', conexao: rebuild ? n : 1, midias, relatorio: new Map([
+        ['tx', { id: 'tx', mid: '0', kind: 'video', type: 'outbound-rtp', timestamp }],
+        ['rx', { id: 'rx', mid: '1', kind: 'video', type: 'inbound-rtp', timestamp }],
+      ]) }]
+    } }
+    await ctx.medirQuadrosTela(fontes, pessoas, transporte, () => true, (e, f) => {
+      if (e !== 'captura_tela') eventos.push([e, f.par, f.dono, f.fonte])
+    })
+    assert.deepEqual(eventos, rebuild ? [] : [
+      ['envio_tela', 'sfu', 'me', tela.id], ['recepcao_tela', 'sfu', 'peer', tela.id],
+    ])
+  }
+})

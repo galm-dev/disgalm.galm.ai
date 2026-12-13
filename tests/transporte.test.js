@@ -370,7 +370,7 @@ test('Opus separates mic (48k mono voice + DTX) from screen audio (128k stereo),
   assert.equal(reuseProfiles.get('0'), 'estereo')
 })
 
-test('ordenarCodecsVideo prioritizes AV1 → VP9 (profile-id=0) → VP8 → H264 while retaining RTX/RED/ULPFEC', () => {
+test('ordenarCodecsVideo prioritizes VP9 (profile-id=0) → H264 → AV1 → VP8 while retaining RTX/RED/ULPFEC', () => {
   const { ctx } = fixture()
   const entrada = [
     { mimeType: 'video/VP8' },
@@ -384,9 +384,9 @@ test('ordenarCodecsVideo prioritizes AV1 → VP9 (profile-id=0) → VP8 → H264
   ]
   const res = ctx.disgalmTransporte.ordenarCodecsVideo(entrada)
   assert.deepEqual(plain(res.map(c => c.mimeType)), [
-    'video/AV1', 'video/VP9', 'video/VP9', 'video/VP8', 'video/H264', 'video/rtx', 'video/red', 'video/ulpfec',
+    'video/VP9', 'video/VP9', 'video/H264', 'video/AV1', 'video/VP8', 'video/rtx', 'video/red', 'video/ulpfec',
   ])
-  assert.equal(res[1].sdpFmtpLine, 'profile-id=0')
+  assert.equal(res[0].sdpFmtpLine, 'profile-id=0')
 })
 
 test('aplicarParametrosSender applies extras and cleanly falls back if the browser rejects scalabilityMode', async () => {
@@ -419,4 +419,109 @@ test('a late answer in stable state is ignored without sinal_erro', async () => 
   await f.t.receberSinal('bbbb0002', { de: 'b1', description: { type: 'answer', sdp: '' } })
   assert.ok(f.eventos.some(e => e.evento === 'resposta_ignorada'))
   assert.ok(!f.eventos.some(e => e.evento === 'sinal_erro'))
+})
+
+test('automatic codec order caches one probe per advertised media codec and keeps a synchronous fallback', async () => {
+  const sw = ['video/vp9', 'video/h264', 'video/av1', 'video/vp8']
+  for (const hardware of [null, [], ['video/h264'], ['video/vp9', 'video/h264'], ['video/av1']]) {
+    const { ctx } = fixture()
+    const codecs = ['video/VP9', 'video/VP9', 'video/H264', 'video/AV1', 'video/rtx'].map(mimeType => ({ mimeType }))
+    ctx.RTCRtpSender = { getCapabilities: () => ({ codecs }) }
+    const probes = []
+    if (hardware) ctx.navigator = { mediaCapabilities: { async encodingInfo(config) {
+      probes.push(plain(config))
+      const type = config.video.contentType
+      if (!hardware.length && type === 'video/av1') throw new Error('unsupported query')
+      return { supported: hardware.length > 0, powerEfficient: !hardware.length || hardware.includes(type) }
+    } } }
+    const { resolverOrdemCodecsVideo, CODECS_VIDEO_PADRAO } = ctx.disgalmTransporte
+    const pending = resolverOrdemCodecsVideo()
+    assert.equal(pending, resolverOrdemCodecsVideo())
+    assert.deepEqual(plain(CODECS_VIDEO_PADRAO), sw)
+    const hw = hardware ?? []
+    assert.deepEqual(plain(await pending), { hardware: hw, ordem: [...hw, ...sw.filter(c => !hw.includes(c))] })
+    assert.deepEqual(probes, (hardware ? ['video/av1', 'video/vp9', 'video/h264'] : []).map(contentType => ({
+      type: 'webrtc', video: { contentType, width: 1920, height: 1080, bitrate: 4000000, framerate: 30 },
+    })))
+  }
+})
+
+test('codec detection probes sdpFmtpLine profiles and prioritizes HW Main/Baseline H.264 over High 5.2 and SW', async () => {
+  const { ctx } = fixture()
+  const caps = [
+    { mimeType: 'video/VP9', sdpFmtpLine: 'profile-id=0' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640034' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f' },
+    { mimeType: 'video/rtx' },
+  ]
+  ctx.RTCRtpSender = { getCapabilities: () => ({ codecs: caps }) }
+  ctx.navigator = { mediaCapabilities: { async encodingInfo({ video: { contentType } }) {
+    // Reproduces Apple Silicon VideoToolbox: bare video/h264 and packetization-mode=0
+    // return powerEfficient=false while packetization-mode=1 42001f/4d001f/640034 return true.
+    const hw = /packetization-mode=1/.test(contentType) && /profile-level-id=(?:42001f|4d001f|640034)/.test(contentType)
+    return { supported: true, powerEfficient: hw }
+  } } }
+  const { resolverOrdemCodecsVideo, ordenarCodecsVideo } = ctx.disgalmTransporte
+  const { hardware, ordem } = await resolverOrdemCodecsVideo()
+  assert.deepEqual(plain(hardware), ['video/h264'])
+  assert.equal(ordem[0], 'video/h264')
+  const sorted = ordenarCodecsVideo(caps, ordem)
+  const h264Profiles = sorted.filter(c => c.mimeType === 'video/H264').map(c => c.sdpFmtpLine)
+  assert.deepEqual(plain(h264Profiles), [
+    'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f',
+    'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f',
+    'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640034',
+    'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f',
+    'level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f',
+  ])
+})
+
+test('aplicarPreferenciaCodec only configures transceivers with a local video sender', () => {
+  const { ctx } = fixture()
+  ctx.RTCRtpSender = { getCapabilities: () => ({ codecs: [{ mimeType: 'video/VP9' }, { mimeType: 'video/H264' }] }) }
+  const calls = []
+  const makeTr = (kind, hasSenderTrack, stopped = false) => ({
+    stopped,
+    sender: { track: hasSenderTrack ? { kind } : null },
+    receiver: { track: { kind } },
+    setCodecPreferences(pref) { calls.push({ kind, hasSenderTrack, first: pref[0].mimeType }) },
+  })
+  const pc = {
+    getTransceivers: () => [
+      makeTr('audio', true),
+      makeTr('video', false),       // receive-only: must NOT overwrite remote sender codec
+      makeTr('video', true, true),  // stopped: must skip
+      makeTr('video', true),        // active local video sender: must apply
+    ],
+  }
+  assert.equal(ctx.disgalmTransporte.aplicarPreferenciaCodec(pc, ['video/h264', 'video/vp9']), true)
+  assert.deepEqual(calls, [{ kind: 'video', hasSenderTrack: true, first: 'video/H264' }])
+})
+
+test('ICE errors group by code and URL, flush on completion, late burst and close', () => {
+  const { t, ctx, eventos, logs } = fixture()
+  let flush
+  ctx.setTimeout = fn => { flush = fn; return 1 }
+  t.entrar([{ id: 'bbbb0002', nome: 'B' }])
+  const [pc] = PC.criadas
+  const errors = () => eventos.filter(e => e.evento === 'ice_erro')
+  const fail = (errorText, url = 'turn:a', errorCode = 701) => pc.onicecandidateerror({ url, errorCode, errorText })
+  for (let i = 0; i < 50; i++) fail(String(i % 4))
+  fail('other', 'turn:b')
+  fail('different', 'turn:a', 500)
+  assert.equal(errors().length, 0)
+  pc.iceGatheringState = 'complete'
+  pc.onicecandidate({ candidate: null })
+  assert.deepEqual(errors().map(e => [e.contagem, e.texto]), [[50, '0 | 1 | 2'], [1, 'other'], [1, 'different']])
+  assert.equal(logs.filter(l => l.includes('ICE erro')).length, 3)
+  fail('late')
+  fail('late')
+  flush()
+  assert.equal(errors()[3].contagem, 2)
+  fail('last')
+  t.sair()
+  assert.equal(errors()[4].texto, 'last')
 })

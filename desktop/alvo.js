@@ -51,7 +51,13 @@ function planejarInclusoes(procs, sessoes, { pidApp, nomes }) {
   const excluded = pid => ancestors(pid).some(a => a === pidApp || lowerNames.has(byPid.get(a)?.nome.toLowerCase()))
   const candidatos = [...new Set(sessoes.map(s => s.pid))].filter(pid => pid > 4 && byPid.has(pid) && !excluded(pid))
   const conjunto = new Set(candidatos)
-  return candidatos.filter(pid => !ancestors(pid).slice(1).some(a => conjunto.has(a))).sort((a, b) => a - b)
+  // INCLUDE captures a tree, so an active child also prioritizes its root.
+  const ativas = new Set()
+  for (const { pid, ativa } of sessoes) {
+    if (ativa && conjunto.has(pid)) for (const a of ancestors(pid)) ativas.add(a)
+  }
+  return candidatos.filter(pid => !ancestors(pid).slice(1).some(a => conjunto.has(a)))
+    .sort((a, b) => Number(ativas.has(b)) - Number(ativas.has(a)) || a - b)
 }
 
 // macOS: the tap excludes a list of Core Audio process objects. Exclude audio

@@ -28,6 +28,7 @@ function fixture() {
     navigator: { userAgent: 'teste' },
     addEventListener() {}, setInterval() {}, clearInterval() {},
   }
+  $('logbox').open = true
   runClient(state)
   Object.assign(state, { pc, p, screen: stream('screen') })
   runInNewContext("pares.set('peer', p); pessoas.set('peer', p); telas.splice(0, telas.length, screen); foco = 'peer'", state)
@@ -244,4 +245,81 @@ test('tipoIp classifies ipv4, ipv6 and vpn without exposing addresses; bitrateAu
   assert.equal(state.bitrateAutomatico(1920, 1080, 60), 12000)
   assert.equal(state.bitrateAutomatico(2560, 1440, 60), 21000)
   assert.ok(state.bitrateAutomatico(3840, 2160, 60) >= 30000)
+})
+
+test('screen preserves resolution and uses a single temporal layer from 30 fps up', async () => {
+  const f = fixture()
+  const tela = { id: 'screen', kind: 'video', applyConstraints: async () => {}, getSettings: () => ({}) }
+  let params
+  f.pc.getSenders = () => [{ track: tela, getParameters: () => params ?? { encodings: [{}] },
+    setParameters: async p => { params = p } }]
+  f.state.tela = tela
+  f.run(`telas.splice(0, telas.length, { getVideoTracks: () => [tela] })
+    fontes.abrir('tela-video', tela, telas[0], { tela: fontes.novaTela() })`)
+  for (const preset of ['codigo', 'equil', 'fluido60', 'fluido', 'jogo', 'max']) {
+    await f.run(`qualidade = copyPreset(PRESETS.${preset}); aplicarQualidade()`)
+    assert.equal(params.degradationPreference, 'maintain-resolution', preset)
+    if (preset !== 'codigo') assert.equal(params.encodings[0].scalabilityMode, 'L1T1', preset)
+  }
+  await f.run('qualidade.captura.fps = 30; aplicarQualidade()')
+  assert.equal(params.encodings[0].scalabilityMode, 'L1T1')
+  assert.equal(params.degradationPreference, 'maintain-resolution')
+  await f.run('qualidade.captura.fps = 60; aplicarQualidade()')
+  assert.equal(params.encodings[0].scalabilityMode, 'L1T1')
+  assert.equal(params.degradationPreference, 'maintain-resolution')
+})
+
+test('video counters reflect the sample window, with cumulative buffer on first or idle sample', async () => {
+  const f = fixture()
+  await f.tick([source, out({ qpSum: 600, keyFramesEncoded: 5 }),
+    incoming({ jitterBufferDelay: 1, jitterBufferEmittedCount: 100, keyFramesDecoded: 4 })])
+  assert.equal(f.p.amostras[0].recebe.bufferMs, 10)
+  assert.equal(f.p.amostras[0].envio.qpMedio, undefined)
+  const received = { jitterBufferDelay: 2, jitterBufferEmittedCount: 110, keyFramesDecoded: 6, powerEfficientDecoder: false }
+  await f.tick([source, out({ timestamp: 3000, qpSum: 900, framesEncoded: 40, keyFramesEncoded: 8, scalabilityMode: 'L1T2' }),
+    incoming({ ...received, timestamp: 3000 })])
+  const { envio, recebe } = f.p.amostras[1]
+  assert.equal(envio.qpMedio, 30)
+  assert.equal(envio.keyframes, 3)
+  assert.equal(envio.escalabilidade, 'L1T2')
+  assert.equal(recebe.bufferMs, 100)
+  assert.equal(recebe.keyframes, 2)
+  assert.equal(recebe.eficiente, false)
+  await f.tick([source, out({ timestamp: 5000, qpSum: 1, keyFramesEncoded: 1 }),
+    incoming({ ...received, timestamp: 5000 })])
+  assert.equal(f.p.amostras[2].recebe.bufferMs, 18)
+  assert.equal(f.p.amostras[2].envio.keyframes, undefined)
+  assert.equal(f.p.amostras[2].envio.qpMedio, undefined)
+})
+
+test('screen telemetry uses its own two snapshots for receiver buffer and keyframes', async () => {
+  const f = fixture()
+  f.state.setTimeout = fn => fn()
+  const reports = [incoming({ jitterBufferDelay: 1, jitterBufferEmittedCount: 100, keyFramesDecoded: 8 }),
+    incoming({ timestamp: 2500, jitterBufferDelay: 1.5, jitterBufferEmittedCount: 110, keyFramesDecoded: 9 })]
+  let summary
+  await f.state.medirQuadrosTela({ lista: () => [] }, new Map([['peer', f.p]]), {
+    stats: async () => [{ pessoa: 'peer', relatorio: new Map([['in', reports.shift()]]) }],
+  }, () => true, (event, fields) => { if (event === 'recepcao_tela') summary = fields.recebe })
+  assert.equal(summary.bufferMs, 50)
+  assert.equal(summary.keyframes, 1)
+})
+
+test('pending hardware detection never delays negotiation or replaces a manual selection', async () => {
+  const f = fixture()
+  const { promise, resolve } = Promise.withResolvers()
+  f.state.RTCRtpSender = { getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264' }] }) }
+  f.state.navigator.mediaCapabilities = { encodingInfo: () => promise }
+  const selector = f.$('codec')
+  selector.value = 'auto'
+  selector.onchange()
+  assert.equal(f.run('ordemCodecs()[0]'), 'video/vp9')
+  selector.value = 'av1'
+  resolve({ supported: true, powerEfficient: true })
+  await f.state.disgalmTransporte.resolverOrdemCodecsVideo()
+  assert.equal(f.run('ordemCodecs()[0]'), 'video/av1')
+  selector.value = 'auto'
+  assert.equal(f.run('ordemCodecs()[0]'), 'video/h264')
+  f.run("sala = {}; screenCycle({ tipo: 'tela-video', track: {}, stream: {} }, 'inicio')")
+  assert.deepEqual([...f.run('filaTelemetria.at(-1).codecsHW')], ['video/h264'])
 })

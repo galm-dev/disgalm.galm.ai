@@ -31,10 +31,13 @@ sender data to distinguish CPU, upload, relay or loss.
 
 ## Change
 
-Screen sharing now uses `degradationPreference = 'maintain-resolution'`. When
-bandwidth is scarce, frames drop and resolution remains. The camera was not
-changed. If the browser does not apply the preference, the log records the
-value read from the sender.
+Screen sharing uses `maintain-resolution`. At 60 fps and above it requests one
+temporal layer (`L1T1`); from 30 to below 60 fps it retains `L1T2`. In the
+local `canvas60` trial, `balanced` produced queue spikes even without an
+additional bandwidth ceiling. One layer preserved 1080p with more frames when
+bandwidth was available. At 1 Mbps, preserving 1080p reduced smoothness compared
+with allowing a lower resolution. The camera was not changed. If the browser
+does not apply the preference, the log records the value read from the sender.
 
 In this trial Chrome reported `none` during bandwidth limitation. In a call,
 an FPS drop with `none` shows both measured rates. The capture rate also counts

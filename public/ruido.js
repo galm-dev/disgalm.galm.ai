@@ -90,7 +90,7 @@
     })
   }
 
-  async function withWorklet(m) {
+  async function withWorklet(m, mudo) {
     const cfg = FILTERS[m]
     cacheOptions[m] ??= cfg.opcoes()
     cacheOptions[m].catch(() => { delete cacheOptions[m] })
@@ -100,7 +100,7 @@
     try {
       await ctx.audioWorklet.addModule(cfg.worklet)
       const filtro = new AudioWorkletNode(ctx, cfg.processador, {
-        processorOptions,
+        processorOptions: { ...processorOptions, pausado: mudo },
         outputChannelCount: [1],
         channelCount: 1,
         channelCountMode: 'explicit',
@@ -112,12 +112,22 @@
       const fonte = ctx.createMediaStreamSource(bruto)
       const destino = ctx.createMediaStreamDestination()
       destino.channelCount = 1     // voz mono; sem isso o destino duplica em estéreo
+      const track = destino.stream.getAudioTracks()[0]
+      track.enabled = !mudo
+      let testes = 0, pausado = mudo
+      function sincronizar() {
+        const pausa = !track.enabled && testes === 0
+        if (pausa === pausado) return
+        pausado = pausa
+        filtro.port.postMessage({ pausado })
+      }
       fonte.connect(filtro).connect(destino)
       unlock(ctx)
       return {
         modo: m,
         rotulo: LABELS[m],
         stream: destino.stream,
+        setMuted(valor) { track.enabled = !valor; sincronizar() },
         dispositivo: dispositivo(bruto),
         // Recording uses separate destinations: the peer track may be muted,
         // and comparison needs the same speech before and after filtering.
@@ -126,10 +136,17 @@
           const dFiltered = ctx.createMediaStreamDestination()
           fonte.connect(dRaw)
           filtro.connect(dFiltered)
+          testes++
+          sincronizar()
+          let solto = false
           return {
             bruto: dRaw.stream,
             filtrado: dFiltered.stream,
             soltar() {
+              if (solto) return
+              solto = true
+              testes--
+              sincronizar()
               try { fonte.disconnect(dRaw) } catch {}
               try { filtro.disconnect(dFiltered) } catch {}
             },
@@ -148,12 +165,15 @@
     }
   }
 
-  function direto(stream, m) {
+  function direto(stream, m, mudo) {
+    const track = stream.getAudioTracks()[0]
+    track.enabled = !mudo
     return {
       modo: m,
       rotulo: LABELS[m],
       stream,
       dispositivo: dispositivo(stream),
+      setMuted(valor) { track.enabled = !valor },
       tapar() {
         const copia = stream.getAudioTracks()[0].clone()
         copia.enabled = true
@@ -165,16 +185,16 @@
 
   // If the neural filter fails (no AudioWorklet, unavailable WASM), continue
   // the call with the browser filter and let the caller record the reason.
-  async function abrir(m = modo(), onFailure = () => {}) {
+  async function abrir(m = modo(), onFailure = () => {}, mudo = false) {
     if (FILTERS[m]) {
-      try { return await withWorklet(m) } catch (e) {
+      try { return await withWorklet(m, mudo) } catch (e) {
         // Switching filters cannot fix denied permission or a missing microphone.
         if (CAPTURE_ERRORS.includes(e.name)) throw e
         onFailure(e)
         m = 'navegador'
       }
     }
-    return direto(await capturar(m === 'navegador'), m)
+    return direto(await capturar(m === 'navegador'), m, mudo)
   }
 
   window.disgalmRuido = { MODOS, modo, definirModo, microfone, definirMicrofone, abrir }

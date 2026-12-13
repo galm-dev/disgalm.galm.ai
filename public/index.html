@@ -89,8 +89,8 @@
       </div>
       <div class="room-content">
         <div id="palco">
-          <video id="v-palco" autoplay playsinline muted></video>
-          <video id="v-palco-mini" autoplay playsinline muted hidden
+          <video id="v-palco" playsinline muted></video>
+          <video id="v-palco-mini" playsinline muted hidden
             title="Trocar câmera e tela"></video>
           <div id="vazio">
             <span class="empty-icon" data-icon="screen"></span
@@ -211,7 +211,8 @@
         <summary>Ajustes avançados de rede e codec</summary>
         <label for="codec">Codec de vídeo preferido</label>
         <select id="codec" title="ordem de preferência negociada na chamada">
-          <option value="auto" selected>Automático (AV1 → VP9 → VP8)</option>
+          <option value="auto" selected>Automático (prioriza aceleração de hardware)</option>
+          <option value="av1">AV1 (alta compressão, pesado sem aceleração)</option>
           <option value="vp9">VP9 (mais leve que AV1 em CPU antiga)</option>
           <option value="vp8">VP8 (compatibilidade máxima)</option>
           <option value="h264">H.264 (quando suportado pelo app)</option>
@@ -289,9 +290,15 @@
       const line = `${new Date().toISOString().slice(11, 23)} ${a.join(' ')}`
       eventos.push(line)
       if (eventos.length > 2000) eventos.shift()
-      $('log').textContent += line + '\n'
+      renderLog()
+    }
+    function renderLog() {
+      if (!$('logbox').open) return
+      $('log').textContent = eventos.join('\n')
       $('log').scrollTop = 1e9
     }
+
+    $('logbox').ontoggle = renderLog
 
     // ---------- remote telemetry ----------
     // The log above exists only in the affected tab. These events go to the
@@ -315,10 +322,10 @@
       if (filaTelemetria.length >= 50) sendTelemetry()
     }
     // saindo: the page is closing and there is no time to renew the token.
-    async function sendTelemetry(leaving) {
-      if (!filaTelemetria.length || !sala || typeof fetch !== 'function') return
-      const cod = sala.cod
-      const lote = filaTelemetria.splice(0, 100)
+    async function sendTelemetry(leaving, room = sala, queue = filaTelemetria) {
+      if (!queue.length || !room || typeof fetch !== 'function') return
+      const cod = room.cod
+      const lote = queue.splice(0, 100)
       let token = null
       try {
         if (!disgalmAuth.isGuest(cod))
@@ -378,10 +385,19 @@
       max:      { captura: { w: 3840, h: 2160, fps: 60,  hint: 'motion' }, envio: { kbps: 30000 } },
     }
     const CODEC_OPTIONS = {
-      auto: ['video/av1', 'video/vp9', 'video/vp8', 'video/h264'],
+      auto: disgalmTransporte.CODECS_VIDEO_PADRAO,
+      av1:  ['video/av1', 'video/vp9', 'video/vp8', 'video/h264'],
       vp9:  ['video/vp9', 'video/av1', 'video/vp8', 'video/h264'],
       vp8:  ['video/vp8', 'video/vp9', 'video/av1', 'video/h264'],
       h264: ['video/h264', 'video/av1', 'video/vp9', 'video/vp8'],
+    }
+    let codecsHW
+    function detectarCodecs() {
+      if (!$('codec')?.value) return Promise.resolve()
+      return disgalmTransporte.resolverOrdemCodecsVideo().then(({ hardware, ordem }) => {
+        codecsHW = hardware
+        CODEC_OPTIONS.auto = ordem
+      })
     }
     const ordemCodecs = () => CODEC_OPTIONS[$('codec')?.value] ?? CODEC_OPTIONS.auto
     const copyPreset = p => ({ captura: { ...p.captura }, envio: { ...p.envio } })
@@ -415,7 +431,7 @@
       if (!sala || f?.tipo !== 'tela-video') return
       if (acao === 'inicio' || acao === 'recaptura') f.inicioCaptura = Date.now()
       const s = f.track.getSettings?.() || {}
-      telemetria('ciclo_tela', { acao, motivo, fonte: f.id, geracao: f.geracao, stream: f.stream.id,
+      telemetria('ciclo_tela', { acao, codecsHW, motivo, fonte: f.id, geracao: f.geracao, stream: f.stream.id,
         idadeMs: Date.now() - f.inicioCaptura, modo: transporte.nome, superficie: s.displaySurface,
         largura: s.width, altura: s.height, fpsConfigurado: s.frameRate, fpsPedido: qualidade.captura.fps })
     }
@@ -427,7 +443,7 @@
     // Room occupants as shown by the interface: name, photo, announced state
     // and received media. Connections belong to the transport, not this map.
     const pessoas = new Map()
-    const nameOf = id => pessoas.get(id)?.nome ?? nomes.get(id)
+    const nameOf = id => id === 'sfu' ? 'SFU' : pessoas.get(id)?.nome ?? nomes.get(id)
 
     // Room hooks shared by mesh and SFU. Welcome selects the transport; outside
     // SFU trial rooms, always use mesh.
@@ -443,7 +459,16 @@
       log: (...a) => log(...a),
       telemetria: (evento, fields) => telemetria(evento, fields),
       pessoaConectando: (id, nome) => novaPessoa(id, nome),
-      pessoaDesconectando: (id, p) => {
+      telemetriaFinal() {
+        const room = sala, eu = meuId, batch = []
+        return (evento, fields) => {
+          if (room === sala && eu === meuId) return telemetria(evento, fields)
+          batch.push({ dt: new Date().toISOString(), evento, eu, nav: BROWSER, ...fields })
+          if (batch.length === 1) queueMicrotask(() => sendTelemetry(true, room, batch))
+        }
+      },
+      pessoaDesconectando: (id, p) => ganchos.conexaoEncerrada(id, p),
+      conexaoEncerrada: (id, p) => {
         // Departing peers take samples with them; the report still needs them.
         saidos.push({ ...peerState([id, p]), saiuEm: new Date().toISOString() })
         if (saidos.length > 8) saidos.shift()
@@ -453,7 +478,7 @@
       pessoaReconectada: id => { anunciar(id); redividir() },
       trackRecebida: (id, track, stream) => receberTrack(id, track, stream),
       conexaoMudou: () => limparAusentes(),
-      amostrar: (id, pc, previousStats) => atualizarVideo(id, pc, previousStats),
+      amostrar: (...args) => atualizarVideo(...args),
       relayUsado: (id, p) => informarRelay(id, p),
       aviso: codigo => warn(codigo),
     }
@@ -515,13 +540,21 @@
       $('micdev').value = devs.some(d => d.deviceId === chosen) ? chosen : ''
     }
 
+    const micMuted = () => mutedByUser || surdo
+    let pendingMic = null, micChanges = Promise.resolve()
     async function openMic() {
-      const aberto = await disgalmRuido.abrir(undefined, e => log(`RNNoise indisponível (${e.name}: ${e.message}) — usando o filtro do navegador`))
+      const aberto = await disgalmRuido.abrir(undefined, e => log(`RNNoise indisponível (${e.name}: ${e.message}) — usando o filtro do navegador`), micMuted())
       log(`microfone: ${aberto.dispositivo.rotulo || 'sem nome'}, supressão de ruído ${aberto.modo}`)
       return aberto
     }
 
+    let stopLocalMeter
     function stopMic() {
+      micChanges = Promise.resolve()
+      pendingMic?.parar()
+      pendingMic = null
+      stopLocalMeter?.()
+      stopLocalMeter = null
       if (micSource) { transporte.parar(micSource); fontes.fechar(micSource) }
       micSource = null
       mic?.parar()
@@ -545,7 +578,7 @@
         $('b-mic').disabled = false
         applyAudioSettings()
         micSource = fontes.abrir('mic', micStream.getAudioTracks()[0], micStream)
-        measureSpeech('local', micStream)
+        stopLocalMeter = measureSpeech('local', micStream)
       } catch (e) {
         mic = null
         micStream = null
@@ -567,22 +600,39 @@
       await reopenMic()
     }
 
-    async function reopenMic() {
-      if (!micStream) return
+    function reopenMic() {
+      const source = micSource
+      if (!source) return
+      const change = micChanges.then(() => replaceMic(source))
+      micChanges = change.catch(() => {})
+      return change
+    }
+
+    async function replaceMic(source) {
+      if (source !== micSource) return
       stopMicTest()
       const old = mic
       const novo = await openMic()
-      const tOld = micStream.getAudioTracks()[0]
-      const tNew = novo.stream.getAudioTracks()[0]
-      tNew.enabled = tOld.enabled
-      if (micSource) {
-        await transporte.substituir(micSource, tNew)
-        fontes.substituir(micSource, tNew, novo.stream)
+      if (source !== micSource) return novo.parar()
+      pendingMic = novo
+      try {
+        const track = novo.stream.getAudioTracks()[0]
+        novo.setMuted(micMuted())
+        await transporte.substituir(source, track)
+        if (source !== micSource) return // stopMic already stopped the pending capture.
+        fontes.substituir(source, track, novo.stream)
+      } catch (e) {
+        if (source !== micSource) return
+        novo.parar()
+        throw e
+      } finally {
+        if (pendingMic === novo) pendingMic = null
       }
       mic = novo
       micStream = novo.stream
+      stopLocalMeter?.()
       old.parar()
-      measureSpeech('local', micStream)
+      stopLocalMeter = measureSpeech('local', micStream)
       $('ruido').value = novo.modo
     }
 
@@ -905,16 +955,17 @@
       }
 
       const { kbpsPorTela } = sendPlan()
+      // Single temporal layer: neither mesh nor single-track SFU drops temporal
+      // layers, and L1T2 caused severe frame drops on VideoToolbox H.264 (30/60 fps)
+      // and higher pacer queues on libvpx.
       await transporte.aplicarEnvio(fonte =>
         AUDIO_SEND[fonte.tipo]
         // Camera and screen share an uplink but not a ceiling: 800 kbps is
         // good for a face, leaving the rest for screen.
         ?? (fonte.tipo === 'camera' ? { maxBitrate: CAMERA.envio.kbps * 1000, maxFramerate: CAMERA.captura.fps, networkPriority: 'medium' }
-        // An unreadable screen is worse than a slow one: under bandwidth pressure
-        // the encoder drops frames and preserves resolution. At >=30 fps request
-        // L1T2 to smooth drops.
         : fonte.tipo === 'tela-video' ? { maxBitrate: kbpsPorTela * 1000, maxFramerate: q.fps,
-            degradacao: 'maintain-resolution', networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode: 'L1T2' }) }
+            degradacao: 'maintain-resolution',
+            networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode: 'L1T1' }) }
         : null))
 
       const s = vt?.getSettings()
@@ -1007,26 +1058,34 @@
       const hasCam = !!d.cam?.getVideoTracks().length
       const hasVideo = hasScreen || hasCam
       el.style.setProperty('--hue', personColor(d.nome))
-      el.innerHTML =
-        (hasScreen ? '<div class="midia"><video class="v-tela" autoplay playsinline muted></video>' +
-            (hasCam ? '<video class="v-cam mini" autoplay playsinline muted></video>' : '') + '</div>'
-          : hasCam ? '<div class="midia"><video class="v-cam" autoplay playsinline muted></video></div>'
-          : `<div class="semvideo">${avatar(d.nome, d.foto, 'avatar')}</div>`) +
-        (hasVideo ? `<button class="tile-maximize" title="Maximizar vídeo" aria-label="Maximizar vídeo">${svgIcon('maximize')}</button>` : '') +
-        `<div class="env"></div><div class="nome"><span>${htmlText(d.nome)}${d.local ? ' <span class="muted">(você)</span>' : ''}</span><span class="badges">
+      const name = `<span>${htmlText(d.nome)}${d.local ? ' <span class="muted">(você)</span>' : ''}</span><span class="badges">
            ${d.estado?.mudo ? ICONS.mudo : ''}
            ${d.estado?.surdo ? ICONS.surdo : ''}
            ${d.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}
            ${d.estado?.compartilhando && !d.estado?.temAudio ? '<span class="tag semaudio">sem áudio</span>' : ''}
-         </span></div>` +
-        (d.local ? '' : `<div class="vols">
-           <label>voz <input type="range" min="0" max="1" step="0.01" value="1" data-tipo="voz"></label>
-           <label>tela <input type="range" min="0" max="1" step="0.01" value="1" data-tipo="tela"></label>
-         </div>`)
-
+         </span>`
+      const sameMedia = hasVideo &&
+        (el.querySelector('.v-tela')?.srcObject ?? null) === tela &&
+        (el.querySelector('.v-cam')?.srcObject ?? null) === (hasCam ? d.cam : null)
+      if (sameMedia) {
+        el.querySelector('.nome').innerHTML = name
+      } else {
+        el.innerHTML =
+          (hasScreen ? '<div class="midia"><video class="v-tela" playsinline muted></video>' +
+              (hasCam ? '<video class="v-cam mini" playsinline muted></video>' : '') + '</div>'
+            : hasCam ? '<div class="midia"><video class="v-cam" playsinline muted></video></div>'
+            : `<div class="semvideo">${avatar(d.nome, d.foto, 'avatar')}</div>`) +
+          (hasVideo ? `<button class="tile-maximize" title="Maximizar vídeo" aria-label="Maximizar vídeo">${svgIcon('maximize')}</button>` : '') +
+          `<div class="env"></div><div class="nome">${name}</div>` +
+          (d.local ? '' : `<div class="vols">
+             <label>voz <input type="range" min="0" max="1" step="0.01" value="1" data-tipo="voz"></label>
+             <label>tela <input type="range" min="0" max="1" step="0.01" value="1" data-tipo="tela"></label>
+           </div>`)
+        if (hasScreen) el.querySelector('.v-tela').srcObject = tela
+        if (hasCam) el.querySelector('.v-cam').srcObject = d.cam
+        if (hasVideo) syncVideoPlayback()
+      }
       atualizarParticipantes()
-      if (hasScreen) el.querySelector('.v-tela').srcObject = tela
-      if (hasCam) el.querySelector('.v-cam').srcObject = d.cam
       el.classList.toggle('focado', foco === id)
       el.classList.toggle('eu', !!d.local)
       el.classList.toggle('traseira', !!d.local && camSide === 'environment')
@@ -1062,6 +1121,30 @@
       focar(foco)
     }
 
+    // Display elements only. Capture tracks and remote audio keep running.
+    function syncVideoPlayback() {
+      const stage = $('v-palco'), mini = $('v-palco-mini')
+      const salaEl = $('sala')
+      const hidden = document.visibilityState === 'hidden' && !document.pictureInPictureElement
+      const noFocus = salaEl.classList.contains('sem-foco')
+      const focused = foco && !noFocus && $('t-' + foco)
+      const stripHidden = !noFocus && (salaEl.classList.contains('participantes-ocultos') || salaEl.classList.contains('maximizada'))
+      for (const video of document.querySelectorAll('#v-palco, #v-palco-mini, .tile video')) {
+        if (!video.srcObject) continue
+        const duplicate = focused && focused.contains(video) &&
+          (video.srcObject === stage.srcObject || video.srcObject === mini.srcObject)
+        const hiddenTile = stripHidden && video !== stage && video !== mini
+        // Chromium can keep presenting MediaStream frames when paused before
+        // the first frame. Let playback start, then freeze the loaded preview.
+        const pause = hidden || duplicate || hiddenTile
+        video.onplaying = pause ? syncVideoPlayback : null
+        if (pause && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) video.pause()
+        else if (video.paused) video.play().catch(() => {})
+      }
+    }
+    document.onvisibilitychange = syncVideoPlayback
+    $('v-palco').onenterpictureinpicture = $('v-palco').onleavepictureinpicture = syncVideoPlayback
+
     function focar(id) {
       if (id !== foco) camNoCentro = false
       foco = id
@@ -1075,13 +1158,14 @@
       const both = !!(tela && cam)
       const fonte = both && camNoCentro ? cam : tela || cam
       const mini = both ? (camNoCentro ? tela : cam) : null
-      $('v-palco-mini').srcObject = mini
+      if ($('v-palco-mini').srcObject !== mini) $('v-palco-mini').srcObject = mini
       $('v-palco-mini').hidden = !mini
       const hasVideo = !!fonte
       $('sala').classList.toggle('sem-foco', !hasVideo)
       if (!hasVideo) setMaximized(false)
       updateLayout()
-      $('v-palco').srcObject = fonte
+      if ($('v-palco').srcObject !== fonte) $('v-palco').srcObject = fonte
+      syncVideoPlayback()
       $('v-palco').style.display = hasVideo ? '' : 'none'
       $('vazio').style.display = hasVideo ? 'none' : ''
       $('v-palco').muted = true   // audio comes from <audio> elements, not the stage
@@ -1114,6 +1198,7 @@
       }
       controle('b-maximize', max ? 'Restaurar tamanho' : 'Maximizar na janela')
       $('b-maximize').setAttribute('aria-pressed', String(max))
+      syncVideoPlayback()
     }
 
     const nextWithVideo = () =>
@@ -1279,30 +1364,49 @@
     // Speaking person's green ring, reusing the PoC meter. Return a stop function;
     // stop automatically when tracks end or `vale` rejects. Light immediately
     // and clear only after SEGURA_MS below threshold. Without this hold, voice
-    // fluctuating around the threshold toggled the ring several times per second;
-    // each change animates the tile border, causing constant redraw and half the
-    // CPU of a voice-only call, almost all in the GPU process.
+    // fluctuating around the threshold toggled the ring several times per second.
     const MEDIDOR_MS = 100
     const SEGURA_MS = 400
+    let speechContext = null, activeMeters = 0
     function measureSpeech(id, stream, vale = () => true) {
-      const ctx = new AudioContext()
-      ctx.resume()
+      const ctx = speechContext ??= new AudioContext()
+      if (!activeMeters) ctx.resume()
       const an = ctx.createAnalyser()
+      // Keep ~43 ms at 48 kHz. Shorter RMS windows miss speech across
+      // brief gaps after noise suppression and repeatedly toggle the ring.
       an.fftSize = 2048
       const fonte = ctx.createMediaStreamSource(stream)
       fonte.connect(an)
+      activeMeters++
       const buf = new Float32Array(an.fftSize)
       let nextTimer = null, parado = false, lit = false, silentMs = 0
+      const setRing = active => {
+        const el = document.getElementById('t-' + id)
+        if (el && el.classList.contains('falando') !== active) el.classList.toggle('falando', active)
+      }
       const parar = () => {
         if (parado) return
         parado = true
         clearTimeout(nextTimer)
         fonte.disconnect()
-        ctx.close()
-        if (vale()) document.getElementById('t-' + id)?.classList.remove('falando')
+        if (--activeMeters === 0) {
+          ctx.close()
+          speechContext = null
+        }
+        if (vale()) setRing(false)
       }
       const tick = () => {
-        if (!vale() || stream.getAudioTracks().every(t => t.readyState === 'ended')) return parar()
+        const tracks = stream.getAudioTracks()
+        if (!vale() || tracks.every(t => t.readyState === 'ended')) return parar()
+        // Skip FFT/RMS work while hidden (e.g. tray) or muted.
+        const hidden = document.visibilityState === 'hidden'
+        if (hidden || tracks.every(t => t.enabled === false)) {
+          silentMs = SEGURA_MS
+          lit = false
+          setRing(false)
+          nextTimer = setTimeout(tick, hidden ? 500 : MEDIDOR_MS)
+          return
+        }
         an.getFloatTimeDomainData(buf)
         let s = 0
         for (const v of buf) s += v * v
@@ -1310,7 +1414,7 @@
         const fala = db > -50
         silentMs = fala ? 0 : silentMs + MEDIDOR_MS
         lit = fala || (lit && silentMs < SEGURA_MS)
-        document.getElementById('t-' + id)?.classList.toggle('falando', lit)
+        setRing(lit)
         nextTimer = setTimeout(tick, MEDIDOR_MS)
       }
       tick()
@@ -1389,10 +1493,20 @@
     const roundTo = (v, digits = 1) => typeof v === 'number' ? +v.toFixed(digits) : undefined
     const inMs = s => typeof s === 'number' ? Math.round(s * 1000) : undefined
 
-    function resumoEnvio(st, r, remoteInbound, taxa) {
+    function deltaContador(r, antes, campo) {
+      const n = r[campo] - antes?.[campo]
+      return Number.isFinite(n) && n >= 0 ? n : undefined
+    }
+
+    function resumoEnvio(st, r, remoteInbound, taxa, antes) {
       if (!r) return null
       const fonte = st.get(r.mediaSourceId)
+      const frames = deltaContador(r, antes, 'framesEncoded')
+      const qp = deltaContador(r, antes, 'qpSum')
       return {
+        qpMedio: frames && qp !== undefined ? roundTo(qp / frames) : undefined,
+        keyframes: deltaContador(r, antes, 'keyFramesEncoded'),
+        escalabilidade: r.scalabilityMode,
         res: `${r.frameWidth ?? '?'}x${r.frameHeight ?? '?'}`,
         fps: roundTo(taxa(r, 'framesEncoded')),
         kbps: inKbps(taxa(r, 'bytesSent')),
@@ -1411,8 +1525,10 @@
       }
     }
 
-    function receiveSummary(st, r, taxa) {
+    function receiveSummary(st, r, taxa, antes) {
       if (!r) return null
+      const emitidos = deltaContador(r, antes, 'jitterBufferEmittedCount')
+      const atraso = deltaContador(r, antes, 'jitterBufferDelay')
       const perdidos = taxa(r, 'packetsLost'), arrived = taxa(r, 'packetsReceived')
       return {
         res: `${r.frameWidth ?? '?'}x${r.frameHeight ?? '?'}`,
@@ -1423,8 +1539,10 @@
         congelamentos: r.freezeCount,
         congeladoS: roundTo(r.totalFreezesDuration),
         jitterMs: inMs(r.jitter),
-        bufferMs: r.jitterBufferEmittedCount
-          ? Math.round(r.jitterBufferDelay / r.jitterBufferEmittedCount * 1000) : undefined,
+        bufferMs: emitidos && atraso !== undefined ? inMs(atraso / emitidos)
+          : r.jitterBufferEmittedCount ? inMs(r.jitterBufferDelay / r.jitterBufferEmittedCount) : undefined,
+        eficiente: r.powerEfficientDecoder,
+        keyframes: deltaContador(r, antes, 'keyFramesDecoded'),
         codec: st.get(r.codecId)?.mimeType,
         decoder: r.decoderImplementation,
         nack: r.nackCount, pli: r.pliCount,
@@ -1472,7 +1590,7 @@
 
     // Likely cause of poor image, ordered by which masks another. Without the
     // sender report, only the path up to here can be described.
-    function diagnosticar(recebe, relato, nome) {
+    function diagnosticar(recebe, relato, nome, sfu = false) {
       if (!recebe) return ''
       const env = relato?.envio, tr = relato?.transporte, cfg = relato?.config
       const perda = Math.max(recebe.perda ?? 0, env?.perda ?? 0)
@@ -1499,7 +1617,7 @@
         return `envio de ${nome}: ${env.fps} fps codificados, ${env.fpsCaptura} fps na captura`
       }
       if (recebe.descartadosPorS > 1) return `seu navegador descarta quadros (decoder ${recebe.decoder ?? '?'})`
-      if (!relato) return 'sem relato do emissor'
+      if (!relato && !sfu) return 'sem relato do emissor'
       return ''
     }
 
@@ -1517,7 +1635,7 @@
       const resumo = JSON.stringify([a.envio?.limite, a.envio?.res, a.recebe?.res, !!a.recebe, !!a.envio, caminho])
       if (resumo !== p.resumoEnvio) {
         p.resumoEnvio = resumo
-        telemetria('video', { par: id, envio: a.envio, recebe: a.recebe, transporte: a.transporte, config: a.config })
+        telemetria('video', { par: id, ...a.midia, envio: a.envio, recebe: a.recebe, transporte: a.transporte, config: a.config })
       }
       p.causa = a.causa
     }
@@ -1550,16 +1668,85 @@
       telemetria('relay_bytes', { par: id, enviados, recebidos, protocolo: ultimo.protocolo, relay: ultimo.relay })
     }
 
-    async function atualizarVideo(id, pc, previousStats) {
-      const st = await pc.getStats()
-      const p = pares.get(id), pessoa = pessoas.get(id)
-      if (!p || p.pc !== pc || !pessoa) return
-      const localVideo = telas[0]?.getVideoTracks()[0] || camStream?.getVideoTracks()[0]
-      const remoteVideo = [...pessoa.telas.values()][0]?.getVideoTracks()[0] || pessoa.cam.getVideoTracks()[0]
+    function videoExibido(id) {
+      if (id === foco && $('v-palco').srcObject) return $('v-palco').srcObject.getVideoTracks()[0]
+      const d = id === 'local' ? { telas, cam: camStream } : tileData(id)
+      const tela = chosenScreen(id, d)
+      const cam = d?.cam?.getVideoTracks()[0]
+      return id === foco && camNoCentro && cam ? cam : tela?.getVideoTracks()[0] || cam
+    }
+
+    function atualizarVideoSfu(p, snapshot, transp, taxa, formato) {
+      const { pc, anteriores: previousStats } = p
+      const st = snapshot.relatorio
+      const t = Date.now(), fluxos = [], atuais = new Map(), transicoes = new Map()
+      const envs = new Map()
+      for (const owner of ['local', ...pessoas.keys()]) {
+        const env = document.querySelector(`#t-${owner} .env`)
+        if (env) {
+          env.textContent = ''
+          env.classList.toggle('limitado', false)
+          envs.set(owner, env)
+        }
+      }
+      if (foco) $('palco-stats').textContent = ''
+      const caminho = st.get(transp?.selectedCandidatePairId)
+      registerRelay(p, st, caminho)
+      for (const r of st.values()) {
+        if (r.kind !== 'video' || !['outbound-rtp', 'inbound-rtp'].includes(r.type)) continue
+        const envio = r.type === 'outbound-rtp'
+        const m = midiaRtp(snapshot, r)
+        if (!m) continue
+        const { track, stream, ...midia } = m
+        const owner = envio ? 'local' : m.dono
+        const anuncio = pessoas.get(owner)?.estado?.fontes?.find?.(f => f?.id === m.fonte && f.stream === stream)
+        if (anuncio) midia.geracao = anuncio.geracao
+        const key = JSON.stringify([m.mid, track, midia.geracao, r.id, r.ssrc])
+        if (!p.transicoes.has(key)) previousStats.delete(r.id)
+        const antes = previousStats.get(r.id)
+        const cp = st.get(st.get(r.transportId)?.selectedCandidatePairId) ?? caminho
+        registerRelay(p, st, cp)
+        const remoto = envio && (st.get(r.remoteId) || [...st.values()].find(x => x.type === 'remote-inbound-rtp' && x.localId === r.id))
+        const a = { midia, transporte: resumoTransporte(st, cp),
+          envio: envio ? resumoEnvio(st, r, remoto, taxa, antes) : null,
+          recebe: envio ? null : receiveSummary(st, r, taxa, antes),
+          config: envio ? sendConfig(pc, fontes.porId(m.fonte)?.track) : null }
+        a.causa = diagnosticar(a.recebe, null, 'SFU', true)
+        const estado = p.transicoes.get(key) ?? { midia }
+        recordChanges('sfu', estado, a)
+        transicoes.set(key, estado)
+        fluxos.push(a)
+        atuais.set(r.id, r)
+        if (!track || videoExibido(owner)?.id !== track) continue
+        const motivo = envio && ({ cpu: 'CPU', bandwidth: 'banda', other: 'outro' })[r.qualityLimitationReason]
+        const texto = formato(r, envio) + (motivo ? ` · limitado: ${motivo}` : '') +
+          (a.causa ? ` · ${a.causa}` : '') + (r.freezeCount ? ` · freezes ${r.freezeCount}` : '')
+        const env = envs.get(owner)
+        if (env) {
+          env.textContent = `${envio ? '→' : '←'} SFU · ${texto}`
+          env.classList.toggle('limitado', !!motivo)
+        }
+        if (foco === owner) $('palco-stats').textContent = texto
+      }
+      for (const [key, estado] of p.transicoes) {
+        if (!transicoes.has(key)) recordChanges('sfu', estado, { midia: estado.midia, envio: null, recebe: null })
+      }
+      p.transicoes = transicoes
+      p.anteriores = atuais
+      p.amostras.push({ t, transporte: resumoTransporte(st, caminho), fluxos })
+      if (p.amostras.length > MAX_SAMPLES) p.amostras.shift()
+    }
+
+    async function atualizarVideo(id, pc, previousStats, snapshot) {
+      const st = snapshot?.relatorio ?? await pc.getStats()
+      const p = snapshot ? transporte.diagnostico : pares.get(id), pessoa = pessoas.get(id)
+      if (!p || p.pc !== pc || (!snapshot && !pessoa)) return
+      const localVideo = videoExibido('local')
+      const remoteVideo = !snapshot && videoExibido(id)
       let received, enviado, remoteInbound, transp
       st.forEach(r => {
         if (r.type === 'transport') transp ??= r
-        if (r.kind !== 'video') return
+        if (snapshot || r.kind !== 'video') return
         if (r.type === 'inbound-rtp' && remoteVideo && r.trackIdentifier === remoteVideo.id) received = r
         if (r.type === 'outbound-rtp' && localVideo &&
             st.get(r.mediaSourceId)?.trackIdentifier === localVideo.id) enviado = r
@@ -1581,12 +1768,14 @@
           ` · ${bytes === undefined ? '?' : Math.round(bytes * 8 / 1000)}kbps`
       }
 
+      if (snapshot) return atualizarVideoSfu(p, snapshot, transp, taxa, formato)
+
       const cp = st.get(st.get((enviado || received)?.transportId ?? transp?.id)?.selectedCandidatePairId)
       registerRelay(p, st, cp)
       const a = {
         t: Date.now(),
-        envio: resumoEnvio(st, enviado, remoteInbound, taxa),
-        recebe: receiveSummary(st, received, taxa),
+        envio: resumoEnvio(st, enviado, remoteInbound, taxa, previousStats.get(enviado?.id)),
+        recebe: receiveSummary(st, received, taxa, previousStats.get(received?.id)),
         transporte: resumoTransporte(st, cp),
         config: sendConfig(pc, localVideo),
       }
@@ -1607,13 +1796,15 @@
         const via = caminho?.every(Boolean)
           ? ` · ${caminho.some(c => c.candidateType === 'relay') ? 'relay' : 'direto'}` : ''
         env.textContent = enviado
-          ? `→ ${telas.length ? 'tela' : 'câmera'} ${formato(enviado, true)}` +
+          ? `→ ${localVideo.id === camStream?.getVideoTracks()[0]?.id ? 'câmera' : 'tela'} ${formato(enviado, true)}` +
             `${banda === undefined ? '' : ` · banda estimada ${Math.round(banda / 1000)}kbps`}` +
             `${via}${motivo ? ` · limitado: ${motivo}` : ''}`
           : ''
         env.classList.toggle('limitado', !!motivo)
       }
 
+      if (foco === 'local' && pares.keys().next().value === id)
+        $('palco-stats').textContent = enviado ? `→ ${nameOf(id)} · ${formato(enviado, true)}` : ''
       if (foco === id) {
         const antes = received && previousStats.get(received.id)
         const perda = antes && received.packetsLost - antes.packetsLost
@@ -1642,6 +1833,7 @@
         qualidade, orcamentoKbps: +($('orc')?.value || 0),
         compartilhando: telas.length > 0, camera: !!camStream,
         transporte: transporte.nome, pares: [...pares].map(peerState), saidos, eventos,
+        sfu: transporte.diagnostico && peerState(['sfu', transporte.diagnostico]),
       }, null, 1)
     }
 
@@ -1758,7 +1950,7 @@
         visivel: globalThis.document?.visibilityState ?? null, online: globalThis.navigator?.onLine ?? null })
       log(`${new Date().toISOString()} sinalização fechou: código=${ev.code}; ` +
           `motivo=${ev.reason || '(não informado)'}; fechamento completo=${ev.wasClean}`)
-      for (const [id, p] of pares)
+      for (const [id, p] of transporte.diagnostico ? [['sfu', transporte.diagnostico]] : pares)
         log(`conexão com ${nameOf(id)}: ${p.pc.connectionState}; ICE=${p.pc.iceConnectionState}`)
       atualizarSinalizacao(false)
     }
@@ -1966,6 +2158,8 @@
       history.replaceState(null, '', `/?sala=${encodeURIComponent(cod)}`)
       desenharTile('local')
       renderRooms()
+      // Resolve hardware encoder capabilities before the first offer/answer.
+      await Promise.race([detectarCodecs().catch(() => {}), new Promise(r => setTimeout(r, 250))])
       conectar()
     }
 
@@ -1976,6 +2170,7 @@
       endScreenCycles('saida_da_sala')
       transporte.relatarUso()
       telemetria('saiu_da_sala')
+      transporte.sair()
       sendTelemetry()
       const s = ws
       sala = null
@@ -1984,7 +2179,6 @@
       clearTimeout(iceRenewal)
       iceFailures = 0
       try { s?.close(1000, 'saiu') } catch {}
-      transporte.sair()
       meuId = null
       fontes.definirDono(null)
       tentativas = 0
@@ -2279,9 +2473,9 @@
     } catch {}
 
     function applyAudioSettings() {
-      const mudo = mutedByUser || surdo
-      const t = micStream?.getAudioTracks()[0]
-      if (t) t.enabled = !mudo
+      const mudo = micMuted()
+      mic?.setMuted(mudo)
+      pendingMic?.setMuted(mudo)
       $('b-mic').classList.toggle('cortado', mudo)
       if (!$('b-mic').disabled) controle('b-mic', mudo ? 'Ativar microfone' : 'Silenciar microfone')
       $('b-surdo').classList.toggle('cortado', surdo)
@@ -2316,7 +2510,8 @@
       if (!p) return
       p.volumes.tela = +e.target.value
       aplicarVolumes(foco)
-      desenharTile(foco)
+      const input = $('t-' + foco)?.querySelector('.vols input[data-tipo="tela"]')
+      if (input) input.value = e.target.value
     }
 
     // In fullscreen the button indicates exit and controls appear for 3 s;
@@ -2380,7 +2575,9 @@
 
     const savedCodec = readLocal('disgalm.codec')
     if (savedCodec && CODEC_OPTIONS[savedCodec] && $('codec')) $('codec').value = savedCodec
+    detectarCodecs()
     if ($('codec')) $('codec').onchange = () => {
+      detectarCodecs()
       writeLocal('disgalm.codec', $('codec').value === 'auto' ? '' : $('codec').value)
       log(`codec preferido: ${$('codec').value} (vale para a próxima negociação)`)
     }
@@ -2453,10 +2650,15 @@
       el.title = label
       el.setAttribute('aria-label', label)
     }
+    let lastPeopleHtml = ''
     function atualizarParticipantes() {
-      if (!$('people')) return
+      const people = $('people')
+      if (!people) return
       const lista = [{nome: perfil.nome || 'Você', foto: perfil.foto, estado: {mudo: amMuted()}, local:true}, ...[...pessoas.values()].map(p => ({nome:p.nome,foto:p.foto,estado:p.estado}))]
-      $('people').innerHTML = lista.map(p => `<div class="person">${avatar(p.nome, p.foto)}<span class="person-name">${htmlText(p.nome)}${p.local ? ' <span class="muted">(você)</span>' : ''}</span>${p.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}${p.estado?.mudo ? ICONS.mudo : ''}</div>`).join('')
+      const html = lista.map(p => `<div class="person">${avatar(p.nome, p.foto)}<span class="person-name">${htmlText(p.nome)}${p.local ? ' <span class="muted">(você)</span>' : ''}</span>${p.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}${p.estado?.mudo ? ICONS.mudo : ''}</div>`).join('')
+      if (html === lastPeopleHtml) return
+      lastPeopleHtml = html
+      people.innerHTML = html
     }
     addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = svgIcon(el.dataset.icon))
