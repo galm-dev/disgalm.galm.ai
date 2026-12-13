@@ -449,14 +449,16 @@ export class Sala extends DurableObject {
     if (m?.t !== 'signal') return          // 'join' vem do cliente compartilhado; ignorar
     const eu = ws.deserializeAttachment()
     if (!eu) return
-    if (eu.exp <= Math.floor(Date.now() / 1000)) {
+    const agora = Math.floor(Date.now() / 1000)
+    if (eu.exp <= agora) {
       this.#descarta({ ws, a: eu }, 'acesso expirado')
       this.#avisaSaida(eu.id, ws, false)
       await this.#alarme()
       return
     }
+    // A recipient can expire while an earlier alarm is still cleaning up the SFU.
     for (const p of this.#peers(ws))
-      if (p.a.id === m.to)
+      if (p.a.id === m.to && p.a.exp > agora)
         return this.#envia(p.ws, { t: 'signal', from: eu.id, data: m.data })
   }
 

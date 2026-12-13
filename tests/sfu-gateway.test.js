@@ -614,6 +614,43 @@ for (const expired of [false, true]) test('renegotiation respects operation owne
   assert.equal((await s.storage.get('sfu')).sessoes[sessao].pend, null)
 })
 
+test('the alarm expires every due socket before waiting for SFU cleanup', async t => {
+  const s = montar()
+  const old = await s.entra({ sub: 'old' })
+  const a = await s.entra({ sub: 'a' }), b = await s.entra({ sub: 'b' })
+  const live = await s.entra({ sub: 'live' })
+  await publishMic(s, old)
+  await publishMic(s, a)
+  api.falhar = path => path.endsWith('/tracks/close')
+  await s.webSocketClose(old, 1000)
+  api.falhar = null
+
+  // A previous close is due for retry at the same time as two expirations.
+  const now = s.storage.alarmAt
+  t.mock.method(Date, 'now', () => now)
+  a.att.exp = b.att.exp = nowS()
+  const started = Promise.withResolvers(), resume = Promise.withResolvers()
+  const original = fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.endsWith('/tracks/close')) { started.resolve(); await resume.promise }
+    return original(url, init)
+  })
+  const alarm = s.alarm()
+  await started.promise
+  try {
+    for (const ws of [a, b]) {
+      assert.equal(ws.att, null)
+      assert.deepEqual(ws.fechado, [1000, 'acesso expirado'])
+    }
+    assert.deepEqual(live.msgs.filter(m => m.t === 'peer-left').slice(-2).map(m => m.id), [a.id, b.id])
+  } finally {
+    resume.resolve()
+    await alarm
+  }
+  assert.equal((await s.storage.get('sfu')).fechamentos, undefined)
+  assert.equal(s.storage.alarmAt, live.att.exp * 1000)
+})
+
 test('a new call retains pending closures until the SFU confirms session expiry', async t => {
   const { s, b, sessao } = await pendingAnswer()
   const reservation = () => Object.values(orcamento.storage.saved.get('reservas'))[0]
