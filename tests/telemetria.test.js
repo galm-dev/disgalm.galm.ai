@@ -28,6 +28,7 @@ function fixture() {
     navigator: { userAgent: 'teste' },
     addEventListener() {}, setInterval() {}, clearInterval() {},
   }
+  $('logbox').open = true
   runClient(state)
   Object.assign(state, { pc, p, screen: stream('screen') })
   runInNewContext("pares.set('peer', p); pessoas.set('peer', p); telas.splice(0, telas.length, screen); foco = 'peer'", state)

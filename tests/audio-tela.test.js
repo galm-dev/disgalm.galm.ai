@@ -56,10 +56,10 @@ function fixture({ tiles = false, localStorage } = {}) {
     resume() {}
     close() { this.closed = true }
     createAnalyser() {
-      return { fftSize: 0, getFloatTimeDomainData: buf => buf.fill(this.fonte.stream.getAudioTracks()[0]?.nivel ?? 0) }
+      return { fftSize: 0, getFloatTimeDomainData(buf) { buf.fill(this.stream.getAudioTracks()[0]?.nivel ?? 0) } }
     }
     createMediaStreamSource(stream) {
-      this.fonte = { stream, desconectada: false, connect() {}, disconnect() { this.desconectada = true } }
+      this.fonte = { stream, desconectada: false, connect(an) { an.stream = stream }, disconnect() { this.desconectada = true } }
       return this.fonte
     }
   }
@@ -273,14 +273,14 @@ test('the old person’s meter stops when another takes the id', () => {
   const f = fixture()
   f.receber(f.track(0), 'voz')
   const [old] = f.pendentes()
-  const oldCtx = f.contextos[0]
+  const oldSource = f.contextos[0].fonte
   // Replace the person without removerPessoa: nobody calls the canceller.
   f.run("pessoas.delete('bbbb0002'); novaPessoa('bbbb0002', 'B')")
   f.receber(f.track(1), 'voz')
   assert.equal(f.falando(), true)
   f.rodarQuadro(old)
-  assert.equal(oldCtx.closed, true)
-  assert.equal(oldCtx.fonte.desconectada, true)
+  assert.equal(f.contextos.length, 1)
+  assert.equal(oldSource.desconectada, true)
   assert.equal(f.frames(), 1)
   assert.equal(f.abertos().length, 1)
   assert.equal(f.falando(), true)                    // old person does not clear the new ring
@@ -902,4 +902,42 @@ test('tile sliders change volume and survive redraw and recreation', async () =>
   assert.deepEqual([f.slider('voz').value, f.slider('tela').value], [0.8, 0])
   const voz2 = f.doStream(receberEm('bbbb0002', 'voz'))
   assert.equal(voz2.volume, 0.8)
+})
+
+test('changing and stopping the local mic releases its meter while remote speech continues', async () => {
+  const f = fixture()
+  f.receber(f.track(1), 'voz')
+  f.run(`openMic = async () => ({
+    stream: new MediaStream([{ kind: 'audio', enabled: true, readyState: 'live', nivel: 0 }]),
+    parar() {}, modo: 'navegador'
+  })`)
+  await f.run('getMic()')
+  assert.equal(f.frames(), 2)
+  const first = f.abertos()[0].fonte
+  await f.run('reopenMic()')
+  assert.equal(first.desconectada, true)
+  assert.equal(f.frames(), 2)
+  assert.equal(f.contextos.length, 1)
+  const second = f.abertos()[0].fonte
+  f.run('stopMic()')
+  assert.equal(second.desconectada, true)
+  assert.equal(f.frames(), 1)
+  f.quadro()
+  assert.equal(f.falando(), true)
+  f.run("removerPessoa('bbbb0002')")
+  assert.equal(f.abertos().length, 0)
+  assert.equal(f.frames(), 0)
+})
+
+test('leaving a room immediately stops the last local speech meter', async () => {
+  const f = fixture()
+  f.run(`openMic = async () => ({
+    stream: new MediaStream([{ kind: 'audio', enabled: true, readyState: 'live' }]),
+    parar() {}
+  })`)
+  await f.run('getMic()')
+  assert.equal(f.frames(), 1)
+  f.run('sairDaSala()')
+  assert.equal(f.frames(), 0)
+  assert.equal(f.abertos().length, 0)
 })
