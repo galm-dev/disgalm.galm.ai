@@ -2,12 +2,14 @@
 // varying one thing at a time. Linux only (reads /proc).
 //
 //   wrangler dev (production Sala, login replaced by fixed member: sala.js)
-//   + two headless browsers with fake media (mic, camera and screen), each
+//   + 2–4 headless browsers with fake media (mic, camera and screen), each
 //     with its own profile and no sound (--mute-audio)
 //
 //   node desktop/teste/e2e/cpu.mjs [--segundos=60] [--aquecer=15]
 //        [--cenarios=base,sem-filtro,...] [--navegador=/usr/bin/google-chrome-stable]
-//        [--saida=arquivo.json]
+//        [--participantes=2] [--codec=auto|av1|vp9|vp8|h264] [--saida=arquivo.json]
+//        [--fonte-tela=fake|canvas60] [--banda-kbps=1000] (screen cap per peer)
+//        [--degradacao=maintain-resolution|balanced|maintain-framerate]
 //
 // WRANGLER points to the wrangler binary (default: worker/node_modules/.bin/wrangler).
 // Nothing touches the machine user's screen, audio or clipboard: headless,
@@ -21,6 +23,19 @@ const opt = (n, d) => process.argv.find(a => a.startsWith(`--${n}=`))?.split('='
 const SECONDS = Number(opt('segundos', 60))
 const WARMUP = Number(opt('aquecer', 15))
 const BROWSER = opt('navegador', '/usr/bin/google-chrome-stable')
+const COUNT = Number(opt('participantes', 2))
+const CODEC = opt('codec', 'auto')
+if (![2, 3, 4].includes(COUNT)) throw new Error('--participantes must be 2, 3 or 4')
+if (!['auto', 'av1', 'vp9', 'vp8', 'h264'].includes(CODEC)) throw new Error('invalid --codec')
+const SOURCE = opt('fonte-tela', 'fake')
+const CAP = opt('banda-kbps', null)
+const DEGRADATION = opt('degradacao', null)
+const bandaKbps = CAP === null ? null : Number(CAP)
+if (!['fake', 'canvas60'].includes(SOURCE)) throw new Error('invalid --fonte-tela')
+if (CAP !== null && (!Number.isSafeInteger(bandaKbps) || bandaKbps <= 0 || bandaKbps * 1000 > 0xffffffff))
+  throw new Error('invalid --banda-kbps')
+if (DEGRADATION !== null && !['maintain-resolution', 'balanced', 'maintain-framerate'].includes(DEGRADATION))
+  throw new Error('invalid --degradacao')
 const SAIDA = opt('saida', '')
 // With a compositor (WAYLAND_DISPLAY), the window is real: composition and GPU
 // count as in a call. Without one, run headless.
@@ -38,13 +53,16 @@ const tmp = mkdtempSync(join(tmpdir(), 'disgalm-cpu-'))
 function log(...a) { console.error(new Date().toISOString().slice(11, 19), ...a) }
 
 // Each scenario starts from the same state: RNNoise filter, no screen or camera.
-// `a` runs on sender A; B only watches.
+// `a` runs on sender A; the others only watch.
 const SCENARIOS = {
   'base':            { ruido: 'rnnoise' },
   'sem-filtro':      { ruido: 'desligado' },
   'filtro-navegador':{ ruido: 'navegador' },
   'deepfilter':      { ruido: 'deepfilter' },
   'tela-equil':      { ruido: 'rnnoise', tela: 'equil' },
+  'tela-fluido60':   { ruido: 'rnnoise', tela: 'fluido60' },
+  'tela-fluido60-sem-quadros': { ruido: 'rnnoise', tela: 'fluido60', semQuadros: true },
+  'tela-equil-cam':  { ruido: 'rnnoise', tela: 'equil', camera: true },
   'tela-codigo':     { ruido: 'rnnoise', tela: 'codigo' },
   'tela-fluido':     { ruido: 'rnnoise', tela: 'fluido' },
   'tela-jogo':       { ruido: 'rnnoise', tela: 'jogo' },
@@ -54,9 +72,14 @@ const SCENARIOS = {
   'sem-raf':         { ruido: 'rnnoise', js: 'window.requestAnimationFrame = () => 0' },
   'sem-transicao':   { ruido: 'rnnoise', js: "document.head.insertAdjacentHTML('beforeend', '<style>*{transition:none!important}</style>')" },
   // Silence on both sides: neither speaking ring lights up.
-  'mudo':            { ruido: 'rnnoise', js: 'micStream.getAudioTracks().forEach(t => t.enabled = false)' },
+  'mudo':            { ruido: 'rnnoise', mudo: true },
+  'deepfilter-mudo': { ruido: 'deepfilter', mudo: true },
 }
 const NAMES = opt('cenarios', Object.keys(SCENARIOS).join(',')).split(',')
+
+// Opt-in controls reproduce track-only mute, keeping inference running.
+SCENARIOS['mudo-controle'] = { ruido: 'rnnoise', controle: true }
+SCENARIOS['deepfilter-mudo-controle'] = { ruido: 'deepfilter', controle: true }
 
 function iniciar(cmd, args, opts = {}) {
   const p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'], detached: true, ...opts })
@@ -143,7 +166,7 @@ function navegador(nome, porta) {
   const voz = VOZ === 'sintetica' ? [`--use-file-for-fake-audio-capture=${syntheticSpeech(join(tmp, 'fala.wav'))}`] : []
   return iniciar(BROWSER, [
     ...(WINDOW ? ['--ozone-platform=wayland'] : ['--headless=new']), '--disable-extensions', '--password-store=basic', `--user-data-dir=${join(tmp, nome)}`, `--remote-debugging-port=${porta}`,
-    '--no-first-run', '--no-default-browser-check', '--use-fake-ui-for-media-stream',
+    '--enable-precise-memory-info', '--no-first-run', '--no-default-browser-check', '--use-fake-ui-for-media-stream',
     '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...voz,
     '--auto-accept-this-tab-capture', '--mute-audio', '--window-size=1600,900',
     `${ORIGIN}/?sala=${SALA}&nome=${nome}`])
@@ -162,7 +185,7 @@ function stat(caminho) {
   return { comm, ppid: +f[1], ticks: +f[11] + +f[12] }
 }
 
-function descendentes(raiz) {
+function processTree() {
   const childrenOf = new Map()
   for (const d of readdirSync('/proc')) {
     if (!/^\d+$/.test(d)) continue
@@ -171,9 +194,11 @@ function descendentes(raiz) {
     if (!childrenOf.has(s.ppid)) childrenOf.set(s.ppid, [])
     childrenOf.get(s.ppid).push(+d)
   }
-  const todos = [], fila = [raiz]
-  while (fila.length) { const p = fila.shift(); todos.push(p); fila.push(...(childrenOf.get(p) || [])) }
-  return todos
+  return raiz => {
+    const todos = [raiz]
+    for (const pid of todos) todos.push(...(childrenOf.get(pid) || []))
+    return todos
+  }
 }
 
 function tipo(pid) {
@@ -187,10 +212,13 @@ function tipo(pid) {
 }
 
 // Threads with trailing numbers (ThreadPoolForegroundWorker, WebRTC_W_1…) are summed together.
-function sample(raiz) {
+function sample(pids) {
   const r = { processos: {}, threads: {} }
-  for (const pid of descendentes(raiz)) {
+  for (const pid of pids) {
     const t = tipo(pid)
+    const proc = stat(`/proc/${pid}/stat`)
+    if (!proc) continue
+    r.processos[t] = (r.processos[t] || 0) + proc.ticks
     let tarefas
     try { tarefas = readdirSync(`/proc/${pid}/task`) } catch { continue }
     for (const tid of tarefas) {
@@ -198,7 +226,6 @@ function sample(raiz) {
       if (!s) continue
       const chave = `${t} · ${s.comm.replace(/[\d_]+$/, '')}`
       r.threads[chave] = (r.threads[chave] || 0) + s.ticks
-      r.processos[t] = (r.processos[t] || 0) + s.ticks
     }
   }
   return r
@@ -221,28 +248,205 @@ function difference(a, b, segundos) {
 
 // ---------- page scenario ----------
 
+// Run only on A. Scroll pre-rendered code and move a chart independently.
+async function canvasScreen({ video }) {
+  const w = video.width.ideal, h = video.height.ideal, fps = Math.min(60, video.frameRate.ideal)
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d', { alpha: false })
+  const page = document.createElement('canvas')
+  page.width = w
+  page.height = h * 2
+  const code = page.getContext('2d')
+  code.fillStyle = '#101825'
+  code.fillRect(0, 0, w, h * 2)
+  code.font = '19px monospace'
+  for (let i = 0; i * 27 < h * 2; i++) {
+    code.fillStyle = ['#93c5fd', '#fca5a5', '#a7f3d0'][i % 3]
+    code.fillText(i + '    const item' + i + ' = samples.map(row => row.value * ' + i * 17 + ')', 24 + i % 4 * 24, 24 + i * 27)
+  }
+  const stream = canvas.captureStream(fps)
+  const [track] = stream.getVideoTracks()
+  let frame = 0
+  const timer = setInterval(() => {
+    ctx.drawImage(page, 0, -(frame * 7 % h))
+    ctx.fillStyle = '#ffffff33'
+    ctx.fillRect(0, frame * 3 % h, w, 27)
+    for (let i = 0; i < 32; i++) {
+      ctx.fillStyle = i % 2 ? '#38bdf8' : '#14b8a6'
+      ctx.fillRect(w * 0.55, i * h / 32, w * (0.23 + 0.18 * Math.sin(i + frame / 9)), h / 40)
+    }
+    frame++
+    // Without a request on each draw, headless Chrome can skip alternate frames.
+    track.requestFrame()
+  }, 1000 / fps)
+  const cleanup = () => clearInterval(timer)
+  track.addEventListener('ended', cleanup, { once: true })
+  const stop = track.stop.bind(track)
+  track.stop = () => { cleanup(); stop() }
+  return stream
+}
+
+function configureSender(canvas, kbps, degradation) {
+  if (canvas) navigator.mediaDevices.getDisplayMedia = canvas
+  if (!kbps && !degradation) return
+  const apply = transporte.aplicarEnvio.bind(transporte)
+  transporte.aplicarEnvio = limits => apply(source => {
+    const settings = limits(source)
+    if (source.tipo !== 'tela-video') return settings
+    if (kbps) settings.maxBitrate = kbps * 1000
+    if (degradation) settings.degradacao = degradation
+    return settings
+  })
+}
+
 const PREPARE = c => `(async () => {
   pararTelas?.()
   if (camStream) pararCam()
-  if (disgalmRuido.modo() !== ${JSON.stringify(c.ruido)}) await trocarFiltroMic(${JSON.stringify(c.ruido)})
   ${c.tela ? `$('preset').value = ${JSON.stringify(c.tela)}; $('preset').onchange(); await adicionarTela()` : ''}
   ${c.camera ? 'await alternarCam()' : ''}
   await new Promise(r => setTimeout(r, 1000))
-  const v = telas[0]?.getVideoTracks()[0]?.getSettings()
-  return { ruido: disgalmRuido.modo(), telas: telas.length, camera: !!camStream,
-           tela: v && \`\${v.width}x\${v.height}@\${Math.round(v.frameRate)}\`, log: eventos.slice(-4) }
+  const track = telas[0]?.getVideoTracks()[0]
+  const v = track?.getSettings()
+  const envios = track && [...pares.values()].map(p => {
+    const params = p.pc.getSenders().find(s => s.track === track).getParameters()
+    return { kbps: params.encodings[0].maxBitrate / 1000, degradacao: params.degradationPreference }
+  })
+  return { ruido: mic.modo, mudo: amMuted(), telas: telas.length, camera: !!camStream,
+           tela: v && \`\${v.width}x\${v.height}@\${Math.round(v.frameRate)}\`, envios, log: eventos.slice(-4) }
 })()`
 
-// Video sent and received by the page, to check that media flowed.
-const VIDEO = `(async () => {
-  const o = {}
-  for (const [id, p] of pares) for (const s of (await p.pc.getStats()).values()) {
-    if (s.kind !== 'video') continue
-    if (s.type === 'outbound-rtp') { o.enviados = (o.enviados || 0) + (s.framesEncoded || 0); o.codificador = s.encoderImplementation; o.codec = s.codecId; o.limite = s.qualityLimitationReason; o.envio = s.frameWidth + 'x' + s.frameHeight }
-    if (s.type === 'inbound-rtp') { o.recebidos = (o.recebidos || 0) + (s.framesDecoded || 0); o.decodificador = s.decoderImplementation }
+// Run in the page. Keep the source identity separate from the RTP stream:
+// a single screen has one encoder per connection in a mesh.
+async function videoStats() {
+  const streams = []
+  await Promise.all([...pares].map(async ([id, p]) => {
+    if (p.pc.connectionState !== 'connected') throw new Error('disconnected peer')
+    const stats = await p.pc.getStats()
+    // Chrome retains reports for stopped shares. Select negotiated tracks by
+    // MID so a live but frozen track still contributes zero frames and freezes.
+    const transceivers = p.pc.getTransceivers()
+    for (const s of stats.values()) {
+      if (s.kind !== 'video' || !['outbound-rtp', 'inbound-rtp'].includes(s.type)) continue
+      const t = transceivers.find(t => t.mid === s.mid)
+      const sending = s.type === 'outbound-rtp'
+      if (!t?.currentDirection?.includes(sending ? 'send' : 'recv')) continue
+      if (sending && !t.sender.track) continue
+      const source = stats.get(s.mediaSourceId)
+      const pair = stats.get(stats.get(s.transportId)?.selectedCandidatePairId)
+      streams.push({ ...s, peer: nameOf(id), connection: id, codec: stats.get(s.codecId)?.mimeType,
+        source, rttMs: pair?.currentRoundTripTime * 1000 })
+    }
+  }))
+  return streams
+}
+
+const round = n => Number.isFinite(n) ? +n.toFixed(3) : null
+const sum = values => values.reduce((s, v) => s + v, 0)
+const ratio = (a, b, scale = 1) => Number.isFinite(a) && b > 0 ? round(a * scale / b) : null
+const counters = ['framesEncoded', 'framesSent', 'totalEncodeTime', 'qpSum', 'bytesSent',
+  'keyFramesEncoded', 'qualityLimitationResolutionChanges',
+  'retransmittedBytesSent', 'totalPacketSendDelay', 'packetsSent', 'framesDecoded', 'framesReceived',
+  'totalDecodeTime', 'bytesReceived', 'framesDropped', 'freezeCount', 'totalFreezesDuration',
+  'jitterBufferDelay', 'jitterBufferEmittedCount']
+
+function delta(a, b) {
+  return b >= a && Number.isFinite(a) && Number.isFinite(b) ? b - a : null
+}
+
+function streamDeltas(before, after, sender) {
+  const streams = []
+  for (const s of after) {
+    if (s.type !== (sender ? 'outbound-rtp' : 'inbound-rtp')) continue
+    const prev = before.find(p => p.connection === s.connection && p.id === s.id && p.ssrc === s.ssrc)
+    if (!prev || s.timestamp <= prev.timestamp) throw new Error('unstable RTP stream: ' + s.id)
+    const d = Object.fromEntries(counters.map(k => [k, delta(prev[k], s[k])]))
+    const seconds = (s.timestamp - prev.timestamp) / 1000
+    const durations = Object.entries(s.qualityLimitationDurations ?? {}).map(([k, v]) =>
+      [k, delta(prev.qualityLimitationDurations?.[k], v)])
+    const source = s.source
+    const fpsCapturado = source && source.trackIdentifier === prev.source?.trackIdentifier
+      ? ratio(delta(prev.source.frames, source.frames), source.timestamp - prev.source.timestamp, 1000) : null
+    streams.push({ peer: s.peer, id: s.id, ssrc: s.ssrc, seconds, codec: s.codec,
+      res: s.frameWidth ? s.frameWidth + 'x' + s.frameHeight : null, d,
+      ...(sender ? { scalabilityMode: s.scalabilityMode, encoderImplementation: s.encoderImplementation, powerEfficientEncoder: s.powerEfficientEncoder ?? null,
+        source: source?.trackIdentifier, fpsCapturado, fpsEnviado: ratio(d.framesSent, seconds),
+        kbpsEnviado: ratio(d.bytesSent, seconds, 8 / 1000), qualityLimitationReason: s.qualityLimitationReason,
+        qualityLimitationDurations: Object.fromEntries(durations) }
+        : { decoderImplementation: s.decoderImplementation, powerEfficientDecoder: s.powerEfficientDecoder ?? null,
+          fpsRecebido: ratio(d.framesDecoded, seconds), kbpsRecebido: ratio(d.bytesReceived, seconds, 8 / 1000),
+          jitterMs: round(s.jitter * 1000), rttMs: round(s.rttMs) }) })
   }
-  return o
-})()`
+  return streams
+}
+
+// Weight averages by the corresponding frame, byte, packet or sample count.
+function summarize(streams, sender) {
+  const total = (key, rows = streams) => rows.length && rows.every(s => Number.isFinite(s[key]))
+    ? sum(rows.map(s => s[key])) : null
+  const count = key => total(key, streams.map(s => s.d))
+  const distinct = key => {
+    const values = [...new Set(streams.map(s => s[key] ?? null))]
+    return values.length > 1 ? values : values[0] ?? null
+  }
+  const common = { codec: distinct('codec'), res: distinct('res') }
+  if (!sender) return { ...common, recebidos: count('framesDecoded') ?? 0,
+    decoderImplementation: distinct('decoderImplementation'), decodificador: distinct('decoderImplementation'),
+    powerEfficientDecoder: distinct('powerEfficientDecoder'), fpsRecebido: round(total('fpsRecebido') ?? 0),
+    decodeMsPorQuadro: ratio(count('totalDecodeTime'), count('framesDecoded'), 1000),
+    kbpsRecebido: round(total('kbpsRecebido')), framesDroppedDelta: count('framesDropped'),
+    freezeCountDelta: count('freezeCount'), totalFreezesDurationDelta: round(count('totalFreezesDuration')),
+    jitterMs: ratio(total('jitterMs'), streams.length), rttMs: ratio(total('rttMs'), streams.length),
+    jitterBufferMs: ratio(count('jitterBufferDelay'), count('jitterBufferEmittedCount'), 1000) }
+
+  const sources = [...new Map(streams.map(s => [s.source, s])).values()]
+  const durations = streams.map(s => s.qualityLimitationDurations)
+  return { ...common, enviados: count('framesEncoded') ?? 0, envio: common.res,
+    encoderImplementation: distinct('encoderImplementation'), codificador: distinct('encoderImplementation'),
+    powerEfficientEncoder: distinct('powerEfficientEncoder'), fpsCapturado: round(total('fpsCapturado', sources)),
+    fpsEnviado: round(total('fpsEnviado') ?? 0), kbpsEnviado: round(total('kbpsEnviado')),
+    encodeMsPorQuadro: ratio(count('totalEncodeTime'), count('framesEncoded'), 1000),
+    keyFramesEncoded: count('keyFramesEncoded'),
+    qualityLimitationResolutionChanges: count('qualityLimitationResolutionChanges'),
+    scalabilityMode: distinct('scalabilityMode'),
+    qpMedio: ratio(count('qpSum'), count('framesEncoded')),
+    retransPct: ratio(count('retransmittedBytesSent'), count('bytesSent'), 100),
+    filaEnvioMsPorPacote: ratio(count('totalPacketSendDelay'), count('packetsSent'), 1000),
+    limite: distinct('qualityLimitationReason'), qualityLimitationReason: distinct('qualityLimitationReason'),
+    qualityLimitationDurations: Object.fromEntries(Object.keys(durations[0] ?? {}).map(k => [k, round(total(k, durations))])) }
+}
+
+function viewerSummary(viewers) {
+  const media = {}, pior = {}
+  for (const key of Object.keys(viewers[0])) {
+    const values = viewers.map(v => v[key])
+    if (!values.every(Number.isFinite)) continue
+    media[key] = round(sum(values) / values.length)
+    pior[key] = ['fpsRecebido', 'kbpsRecebido', 'recebidos'].includes(key) ? Math.min(...values) : Math.max(...values)
+  }
+  return { media, pior }
+}
+
+async function memory(nav, pids) {
+  const processos = {}
+  for (const pid of pids) {
+    const kb = ler(`/proc/${pid}/status`)?.match(/^VmRSS:\s+(\d+)/m)?.[1]
+    if (!kb) continue
+    const key = tipo(pid)
+    processos[key] = (processos[key] ?? 0) + Number(kb) / 1024
+  }
+  const heap = await nav.page('performance.memory?.usedJSHeapSize')
+  return { rssMB: round(sum(Object.values(processos))), processos, heapMB: round(heap / 1024 ** 2) }
+}
+
+function memorySummary(samples) {
+  const peak = values => values.some(Number.isFinite) ? Math.max(...values.filter(Number.isFinite)) : null
+  const keys = new Set(samples.flatMap(s => Object.keys(s.processos)))
+  return { amostras: samples, inicio: samples[0], fim: samples.at(-1), pico: {
+    rssMB: peak(samples.map(s => s.rssMB)), heapMB: peak(samples.map(s => s.heapMB)),
+    processos: Object.fromEntries([...keys].map(k => [k, peak(samples.map(s => s.processos[k]))])) } }
+}
 
 // Tile class changes per second (speaking ring turns on or off).
 const RESET_SWAPS = `(() => {
@@ -263,45 +467,95 @@ async function main() {
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } })
   await ate(async () => (await fetch(ORIGIN + '/')).ok, 60000, 'wrangler dev')
 
-  const navA = navegador('A', 9301), navB = navegador('B', 9302)
-  const a = await ate(() => openPage(9301), 60000, 'page A')
-  const b = await ate(() => openPage(9302), 60000, 'page B')
-  const conectado = 'typeof pares !== "undefined" && [...pares.values()].some(p => p.pc.connectionState === "connected")'
-  try {
-    await ate(() => a(conectado), 60000, 'A conectado')
-    await ate(() => b(conectado), 60000, 'B conectado')
-  } catch (e) {
-    log('A:', JSON.stringify(await a('eventos.slice(-15)').catch(x => String(x))))
-    log('B:', JSON.stringify(await b('eventos.slice(-15)').catch(x => String(x))))
-    throw e
-  }
+  const browsers = Array.from('ABCD'.slice(0, COUNT), (name, i) => ({
+    name, port: 9301 + i, pid: navegador(name, 9301 + i).pid, samples: [],
+  }))
+  const all = fn => Promise.all(browsers.map(fn))
+  const evaluate = expr => all(b => b.page(expr))
+  await all(async b => {
+    b.page = await ate(() => openPage(b.port), 60000, 'page ' + b.name)
+    await ate(() => b.page(`document.querySelector('#codec')?.onchange != null`), 60000, 'codec selector')
+    await b.page(`$('codec').value = "${CODEC}"; $('codec').onchange()`)
+  })
+  const connected = `pares.size === ${COUNT - 1} && [...pares.values()].every(p => p.pc.connectionState === "connected")`
+  await ate(async () => (await evaluate(connected)).every(Boolean), 60000, 'full mesh')
   log('paired in room', SALA)
 
+  await browsers[0].page(`(${configureSender})(${SOURCE === 'canvas60' ? canvasScreen : 'null'},
+    ${bandaKbps}, ${JSON.stringify(DEGRADATION)})`)
   const resultado = { sha: process.env.SHA || null, navegador: BROWSER, janela: WINDOW, voz: VOZ, segundos: SECONDS,
-                      aquecer: WARMUP, nucleos: (ler('/proc/cpuinfo').match(/^processor/gm) || []).length,
-                      cenarios: [] }
+                      participantes: COUNT, codec: CODEC, aquecer: WARMUP, nucleos: (ler('/proc/cpuinfo').match(/^processor/gm) || []).length,
+                      fonteTela: SOURCE, bandaKbps, degradacao: DEGRADATION, cenarios: [] }
+  const stats = () => evaluate(`(${videoStats})()`)
+  const measureMemory = () => {
+    const tree = processTree()
+    return all(async b => b.samples.push(await memory(b, tree(b.pid))))
+  }
+  const pressure = () => ler('/proc/pressure/cpu')?.split('\n')[0]
   for (const nome of NAMES) {
     const c = SCENARIOS[nome]
     if (!c) throw new Error(`unknown scenario: ${nome}`)
-    if (c.js) { await a(c.js); await b(c.js) }
-    const estado = await a(PREPARE(c))
+    const audio = await evaluate(`(async () => {
+      if (mic.modo !== ${JSON.stringify(c.ruido)}) await trocarFiltroMic(${JSON.stringify(c.ruido)})
+      setMuted(${!!c.mudo})
+      ${c.controle ? 'micStream.getAudioTracks()[0].enabled = false' : ''}
+      return { filtro: mic.modo, mudo: amMuted() }
+    })()`)
+    if (audio.some(a => a.filtro !== c.ruido || a.mudo !== !!(c.mudo || c.controle)))
+      throw new Error('microphone scenario did not take effect')
+    if (c.js) await evaluate(c.js)
+    await evaluate(`window.__originalMeasure ??= window.medirQuadrosTela
+      window.medirQuadrosTela = ${c.semQuadros ? 'async () => {}' : 'window.__originalMeasure'}`)
+    const estado = await browsers[0].page(PREPARE(c))
     log(nome, JSON.stringify(estado))
+    if (estado.envios?.some(e => (bandaKbps && e.kbps !== bandaKbps) || (DEGRADATION && e.degradacao !== DEGRADATION)))
+      throw new Error('screen sender settings did not take effect')
     await esperar(WARMUP * 1000)
+    await evaluate(RESET_SWAPS)
     const inicio = new Date()
-    await a(RESET_SWAPS); await b(RESET_SWAPS)
-    const v0A = await a(VIDEO), v0B = await b(VIDEO)
-    const a0 = sample(navA.pid), b0 = sample(navB.pid), t0 = performance.now()
-    await esperar(SECONDS * 1000)
-    const a1 = sample(navA.pid), b1 = sample(navB.pid), dt = (performance.now() - t0) / 1000
-    const v1A = await a(VIDEO), v1B = await b(VIDEO)
-    const trocas = { A: +((await a('__trocas')) / dt).toFixed(1), B: +((await b('__trocas')) / dt).toFixed(1) }
-    const pressure = ler('/proc/pressure/cpu')?.split('\n')[0]
+    const pressaoCpuInicio = pressure()
+    const startTree = processTree()
+    const v0 = await stats()
+    for (const b of browsers) {
+      b.samples = []
+      b.start = sample(startTree(b.pid))
+      b.t0 = performance.now()
+    }
+    const t0 = performance.now()
+    await measureMemory()
+    for (let second = 2; second < SECONDS; second += 2) {
+      await esperar(t0 + second * 1000 - performance.now())
+      await measureMemory()
+    }
+    await esperar(t0 + SECONDS * 1000 - performance.now())
+    const dt = (performance.now() - t0) / 1000
     const r = { nome, cenario: c, estado, inicio: inicio.toISOString(), segundos: +dt.toFixed(1),
-      A: difference(a0, a1, dt), B: difference(b0, b1, dt),
-      video: { A: { ...v1A, fpsEnviado: +(((v1A.enviados || 0) - (v0A.enviados || 0)) / dt).toFixed(1) },
-               B: { ...v1B, fpsRecebido: +(((v1B.recebidos || 0) - (v0B.recebidos || 0)) / dt).toFixed(1) } },
-      trocasAnelPorSegundo: trocas, carga: ler('/proc/loadavg').trim(), pressaoCpu: pressure }
-    log(nome, 'A', r.A.total, '% B', r.B.total, '% changes', JSON.stringify(trocas), JSON.stringify(r.video))
+      video: {}, trocasAnelPorSegundo: {}, carga: ler('/proc/loadavg').trim(),
+      pressaoCpuInicio, pressaoCpu: pressure() }
+    const v1 = await stats()
+    const endTree = processTree()
+    for (const b of browsers) {
+      const end = sample(endTree(b.pid))
+      r[b.name] = difference(b.start, end, (performance.now() - b.t0) / 1000)
+    }
+    await measureMemory()
+    const swaps = await evaluate('__trocas')
+    if (!(await evaluate(connected)).every(Boolean)) throw new Error('mesh lost')
+    for (const [i, b] of browsers.entries()) {
+      const streams = streamDeltas(v0[i], v1[i], i === 0)
+      const expected = (Number(!!c.tela) + Number(!!c.camera)) * (i ? 1 : COUNT - 1)
+      if (streams.length !== expected) throw new Error(b.name + ': expected ' + expected + ' streams, got ' + streams.length)
+      r.video[b.name] = { ...summarize(streams, i === 0),
+        porPar: Object.fromEntries(Object.entries(Object.groupBy(streams, s => s.peer))
+          .map(([peer, rows]) => [peer, summarize(rows, i === 0)])),
+        fluxos: streams.map(s => ({ ...s, ...summarize([s], i === 0) })) }
+      r[b.name].memoria = memorySummary(b.samples)
+      r.trocasAnelPorSegundo[b.name] = +(swaps[i] / dt).toFixed(1)
+    }
+    r.viewers = viewerSummary(browsers.slice(1).map(({ name }) => ({
+      ...r.video[name], cpu: r[name].total, rssMB: r[name].memoria.fim.rssMB, heapMB: r[name].memoria.fim.heapMB,
+    })))
+    log(nome, 'A', r.A.total, '% B', r.B.total, '% fps', r.video.A.fpsCapturado, r.video.A.fpsEnviado, r.video.B.fpsRecebido)
     resultado.cenarios.push(r)
   }
   return resultado

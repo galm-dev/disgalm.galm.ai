@@ -11,7 +11,7 @@
 // Messages from main:
 //   { abrir: id, excluir: [...], pidApp } + PCM MessagePort
 //   { fechar: id }
-// To main: { id, tipo: 'alvo' | 'inicio' | 'erro', valor }
+// To main: { id, tipo: 'alvo' | 'inicio' | 'erro' | 'aviso', valor }
 const nativo = require('./native/build/Release/loopback.node')
 const { planejarInclusoes, objetosParaExcluir } = require('./alvo.js')
 const { Reamostrador } = require('./reamostrar.js')
@@ -23,6 +23,21 @@ const MAX_SOURCES = 16
 
 const captures = new Map()
 const warn = (id, tipo, valor) => process.parentPort.postMessage({ id, tipo, valor })
+
+// Two missed mixer ticks warrant a diagnostic, at most once per minute per capture.
+function medirRescan(id, scan) {
+  let proximoAviso = 0
+  return () => {
+    const inicio = performance.now()
+    const resultado = scan()
+    const fim = performance.now()
+    if (fim - inicio > 20 && fim >= proximoAviso) {
+      proximoAviso = fim + 60000
+      warn(id, 'aviso', `rescan demorou ${(fim - inicio).toFixed(1)} ms`)
+    }
+    return resultado
+  }
+}
 
 // Queue of interleaved frames from one source.
 class Queue {
@@ -66,7 +81,7 @@ function abrir(id, excluir, pidApp, porta) {
     c.fontes.set(pid, f)
   }
 
-  const rescan = () => {
+  const rescan = medirRescan(id, () => {
     if (c.fechada) return
     const procs = nativo.listarProcessos()
     const nomes = new Map(procs.map(p => [p.pid, p.nome]))
@@ -79,7 +94,7 @@ function abrir(id, excluir, pidApp, porta) {
       warn(id, 'alvo', { nome: excluir.concat('o próprio Disgalm').join(', '), pid: pidApp,
         incluidos: resumo || 'nenhum programa tocando' })
     }
-  }
+  })
 
   // Mixing clock: deliver according to wall time in ~10 ms blocks. Start 40 ms
   // behind so each source has slack for packet delivery jitter; a source with
@@ -110,22 +125,24 @@ function abrir(id, excluir, pidApp, porta) {
 // A process that starts playing later gets a new audio object: rebuild the list
 // every second and replace it while capture is running.
 function openMac(id, pidApp, porta) {
-  const rescan = () => objetosParaExcluir(nativo.listarProcessos(), nativo.processosDeAudio(), { pidApp })
+  let nativa, excludedIds
+  const rescan = medirRescan(id, () => {
+    const novos = objetosParaExcluir(nativo.listarProcessos(), nativo.processosDeAudio(), { pidApp })
+    if (!nativa) return novos
+    if (novos.join() === excludedIds.join()) return
+    if (nativa.excluir(novos)) excludedIds = novos
+    else warn(id, 'erro', 'não deu para atualizar a lista de processos excluídos')
+  })
   const resample = new Reamostrador(TAXA)
-  let excludedIds = rescan()
-  const nativa = new nativo.CapturaMac(excludedIds, (tipo, valor, taxa) => {
+  excludedIds = rescan()
+  nativa = new nativo.CapturaMac(excludedIds, (tipo, valor, taxa) => {
     if (tipo === 'dados') porta.postMessage(resample.processar(valor, taxa))
     else warn(id, tipo, valor)
   })
   const c = { porta, fontes: new Map(), relogios: [], fechada: false, nativa }
   captures.set(id, c)
   warn(id, 'alvo', { nome: 'o Discord e o próprio Disgalm', pid: pidApp, incluidos: 'todo o resto do sistema' })
-  c.relogios.push(setInterval(() => {
-    const novos = rescan()
-    if (novos.join() === excludedIds.join()) return
-    excludedIds = novos
-    if (!nativa.excluir(novos)) warn(id, 'erro', 'não deu para atualizar a lista de processos excluídos')
-  }, 1000))
+  c.relogios.push(setInterval(rescan, 1000))
   porta.start()
 }
 

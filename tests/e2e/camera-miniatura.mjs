@@ -42,14 +42,14 @@ const VIEW = id => `(async () => {
     palco: els(document.getElementById('v-palco')), palcoMini: els(document.getElementById('v-palco-mini')) }
   await new Promise(r => setTimeout(r, 700))
   const v = ([el, tr, q0]) => el && { track: tr?.id ?? null, estado: tr?.readyState ?? null, largura: el.videoWidth,
-    quadros: quadros(el) - q0, semFonte: el.srcObject === null, vivo: tr?.readyState === 'live' && el.videoWidth > 0 && quadros(el) > q0, oculto: el.hidden }
+    paused: el.paused, quadros: quadros(el) - q0, semFonte: el.srcObject === null, vivo: tr?.readyState === 'live' && el.videoWidth > 0 && quadros(el) > q0, oculto: el.hidden }
   const r = Object.fromEntries(Object.entries(todos).map(([k, x]) => [k, v(x)]))
-  return { foco, camNoCentro, tile: t && { tela: r.tela, cam: r.cam, mini: !!t.querySelector('.v-cam.mini') },
+  return { foco, focused: foco === '${id}', camNoCentro, tile: t && { tela: r.tela, cam: r.cam, mini: !!t.querySelector('.v-cam.mini') },
     palco: r.palco, palcoMini: r.palcoMini }
 })()`
 
 const browser = await chromium.launch({ executablePath: exe, headless: true,
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] })
+  args: ['--headless=new', '--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] })
 
 async function aba(nome) {
   const ctx = await browser.newContext({ permissions: ['microphone', 'camera'] })
@@ -71,7 +71,11 @@ async function ate(fn, ms = 20000, stepMs = 300) {
 const quando = (X, id, cond, ms) => ate(async () => { const v = await X.ver(id); return { ok: cond(v), v } }, ms)
 
 // Tile with large screen and camera in corner; stage with screen and camera thumbnail.
-const tileWithMini = v => v.tile?.mini && v.tile.tela?.vivo && v.tile.cam?.vivo
+const tileVideo = (v, video) => v.focused
+  ? video?.paused && video.estado === 'live' && video.largura > 0 && video.quadros === 0 &&
+    [v.palco, v.palcoMini].some(p => p?.vivo && p.track === video.track)
+  : video?.vivo && !video.paused
+const tileWithMini = v => v.tile?.mini && tileVideo(v, v.tile.tela) && tileVideo(v, v.tile.cam)
 // Without swap, tile screen is centered and tile camera is thumbnail; with swap, vice versa.
 const stageWithMini = (v, swapped = false) => v.palco?.vivo && v.palcoMini?.vivo && !v.palcoMini.oculto &&
   v.palco.track === (swapped ? v.tile?.cam?.track : v.tile?.tela?.track) &&
@@ -91,8 +95,13 @@ try {
   r = await quando(B, idA, tileWithMini)
   passo('Bia vê o tile de Ana com a tela e a câmera no canto', r.ok, r.v)
   await B.run(`focar('${idA}')`)
-  r = await quando(B, idA, stageWithMini)
+  r = await quando(B, idA, v => stageWithMini(v) && tileWithMini(v))
   passo('Bia foca Ana: tela no palco e câmera na miniatura', r.ok, r.v)
+
+  await B.run('focar(null)')
+  r = await quando(B, idA, v => !v.foco && tileWithMini(v))
+  passo('Na grade, tela e câmera voltam a exibir quadros no tile', r.ok, r.v)
+  await B.run(`focar('${idA}')`)
 
   // Swap on stage and back.
   await B.page.locator('#v-palco-mini').click()
@@ -105,7 +114,7 @@ try {
   await A.run('pararCam()')
   r = await quando(A, 'local', v => !v.tile?.mini && noMiniOnStage(v) && !v.camNoCentro)
   passo('Ana desliga a câmera: a tela volta ao centro e a miniatura some', r.ok, r.v)
-  r = await quando(B, idA, v => !v.tile?.mini && v.tile?.tela?.vivo && noMiniOnStage(v))
+  r = await quando(B, idA, v => !v.tile?.mini && tileVideo(v, v.tile?.tela) && noMiniOnStage(v))
   passo('Bia: sem câmera de Ana, tile e palco só com a tela', r.ok, r.v)
 
   await A.run('alternarCam()')
@@ -135,7 +144,7 @@ try {
 
   // Camera alone after stopping screen.
   await A.run('pararTela(telas[0])')
-  r = await quando(C, idA, v => !v.tile?.mini && v.tile?.cam?.vivo && !v.tile?.tela)
+  r = await quando(C, idA, v => !v.tile?.mini && tileVideo(v, v.tile?.cam) && !v.tile?.tela)
   passo('Ana para a tela: Caio vê só a câmera, sem miniatura', r.ok, r.v)
 
   resultado.erros = Object.fromEntries([A, B, C].map(X => [X.nome, X.erros]))

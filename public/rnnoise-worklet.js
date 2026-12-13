@@ -27,7 +27,23 @@ class RnnoiseProcessor extends AudioWorkletProcessor {
     this.fila = new Float32Array(FRAME * 4)
     this.ler = 0
     this.escrever = FRAME
-    this.port.onmessage = ev => { if (ev.data === 'fechar') this.fechar() }
+    this.pausado = !!options.processorOptions.pausado
+    this.port.onmessage = ({ data }) => {
+      if (data === 'fechar') return this.fechar()
+      if (!this.wasm || typeof data?.pausado !== 'boolean' || data.pausado === this.pausado) return
+      this.pausado = data.pausado
+      if (this.pausado) {
+        this.preenchido = 0
+        this.entrada.fill(0)
+        this.fila.fill(0)
+        this.ler = 0
+        this.escrever = FRAME
+      } else {
+        // RNNoise retains the previous window and high-pass filter history.
+        this.wasm.h(this.estado)
+        this.estado = this.wasm.f(0)
+      }
+    }
   }
 
   fechar() {
@@ -41,6 +57,7 @@ class RnnoiseProcessor extends AudioWorkletProcessor {
     if (!this.wasm) return false
     const entrada = inputs[0][0]
     const saida = outputs[0][0]
+    if (this.pausado) { saida.fill(0); return true }
     const n = saida.length
     const tam = this.fila.length
     // No input (track stopped or still connecting) counts as silence so the
