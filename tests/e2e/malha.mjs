@@ -232,7 +232,7 @@ try {
   const saiu = await ate(async () => { const l = await A.ler(); return { ok: l.pares.length === 2 && l.pessoas.length === 2, n: l.pares.length } })
   passo('quem fecha a aba sai dos outros', saiu.ok, saiu)
 
-  await espera(11000)                         // o lote sai a cada 10 s
+  await espera(11000)                         // the batch is sent every 10 s
   const ev = [...A.enviados, ...await A.run('filaTelemetria.map(e => e.evento)')]
   passo('telemetria registrou os eventos da malha', ['par_criado', 'ice', 'conexao', 'track', 'video_classificado'].every(e => ev.includes(e)), [...new Set(ev)])
   resultado.erros = Object.fromEntries([A, B, C].map(X => [X.nome, X.erros]))

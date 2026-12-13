@@ -179,7 +179,7 @@ test('without an announcement, or with an old one without screen, voice remains'
   f.receber(f.track(), 'voz')
   f.receber(f.track(), 'outro')
   assert.equal(f.tipos(), 'voz:voz,outro:voz')
-  await f.anunciar({ compartilhando: false })        // cliente antigo: sem idsTelas
+  await f.anunciar({ compartilhando: false })        // old client: no idsTelas
   assert.equal(f.tipos(), 'voz:voz,outro:voz')
   assert.equal(f.vivos().length, 2)
 })
@@ -249,11 +249,11 @@ test('the ring lights immediately and clears only after the silence hold', () =>
   f.receber(voz, 'voz')
   const trocas = []
   for (let i = 0; i < 40; i++) {
-    voz.nivel = i % 2 ? 0 : 1                        // oscila a cada medida
+    voz.nivel = i % 2 ? 0 : 1                        // oscillates at each measurement
     f.quadro()
     if (trocas.at(-1) !== f.falando()) trocas.push(f.falando())
   }
-  assert.deepEqual(trocas, [true])                   // acendeu uma vez e ficou
+  assert.deepEqual(trocas, [true])                   // lit once and stayed on
   voz.nivel = 1
   f.quadro()
   voz.nivel = 0
@@ -325,7 +325,7 @@ test('old announcement (streamId, idTela2): stopped screen does not return as vo
   f.receber(f.track(), 's1')
   f.receber(f.track(), 's2')
   assert.equal(f.tipos(), 'voz:voz,s1:tela,s2:tela')
-  await f.anunciar({ compartilhando: true, streamId: 's2' })   // a segunda vira a primeira
+  await f.anunciar({ compartilhando: true, streamId: 's2' })   // the second becomes the first
   assert.equal(f.tipos(), 'voz:voz,s2:tela')
   f.receber(f.track(), 's1')
   assert.equal(f.tipos(), 'voz:voz,s2:tela')
@@ -370,7 +370,7 @@ test('replacing voice or recreating a person leaves no old meter', async () => {
   f.receber(f.track(1), 'voz')
   f.quadro()
   assert.equal(f.falando(), true)
-  f.receber(f.track(0), 'voz')                       // substitui no mesmo stream
+  f.receber(f.track(0), 'voz')                       // replaces in the same stream
   assert.equal(f.abertos().length, 1)
   assert.equal(f.frames(), 1)
   f.quadro()
@@ -489,7 +489,7 @@ test('the same track in 100 screen streams has only one association', async () =
     assert.ok(f.associacoes(t).length <= 1)
   }
   assert.deepEqual(f.associacoes(t), ['retirado:S99'])
-  await f.anunciar({ compartilhando: true, idsTelas: ids })   // todas de volta
+  await f.anunciar({ compartilhando: true, idsTelas: ids })   // all restored
   assert.deepEqual(f.associacoes(t), ['S99'])
   assert.equal(f.vivosDe(t), 1)
   assert.equal(f.vivosDe(voz), 1)

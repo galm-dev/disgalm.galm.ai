@@ -1,63 +1,63 @@
-# Diagnóstico da qualidade por destinatário
+# Per-recipient quality diagnostics
 
-## Caso relatado
+## Reported case
 
-Em 07/09/2026, Marcus relatou uma chamada de três pessoas. A compartilhava
-1080p a 120 fps enquanto jogava. B recebia bem; C recebia cerca de 320p.
-Retransmitir a tela de A por B resolveu naquela chamada. O papel de A pode
-ser ocupado por PCs diferentes, inclusive o de Marcus.
+On 07/09/2026, Marcus reported a three-person call. A shared 1080p at 120 fps
+while gaming. B received it well; C received around 320p. Retransmitting A's
+screen through B resolved it in that call. Different PCs, including Marcus's,
+can occupy A's role.
 
-A causa continua em aberto. Faltam estatísticas daquela chamada para separar
-limitação do encoder, upload do emissor e caminho até cada destinatário.
+The cause remains unknown. Statistics from that call are unavailable to
+distinguish encoder limits, sender upload, and the path to each recipient.
 
-## Defeito reproduzido e alteração
+## Reproduced defect and change
 
-`acompanharVideo` retornava antes de ler o envio quando não havia vídeo
-recebido. Também escolhia o último relatório de vídeo, que podia ser a câmera.
+`acompanharVideo` returned before reading outbound statistics when there was no
+incoming video. It also selected the last video report, which could be the camera.
 
-O diagnóstico agora seleciona a track da tela, mede envio e recebimento
-separadamente e mostra a limitação declarada pelo navegador. A estimativa
-de banda e o caminho direto/relay pertencem ao transporte selecionado.
-O rodapé identifica o limite configurado como teto, não como upload medido.
+The diagnostics now select the screen track, measure sending and receiving
+separately, and show the limitation reported by the browser. Bandwidth estimate
+and direct/relay path belong to the selected transport. The footer identifies
+the configured limit as a ceiling, not measured upload.
 
-Nenhum preset, teto de bitrate ou parâmetro de adaptação foi alterado.
+No preset, bitrate ceiling or adaptation parameter was changed.
 
-## Verificação
+## Verification
 
 ```sh
 node --test tests/video-stats.test.js
 git diff --check
 ```
 
-Oito testes cobrem envio sem recebimento, tela junto de câmera, recebimento
-sem envio, câmera sem tela, troca de track, transporte selecionado, campos
-ausentes/contadores reiniciados e resultado atrasado após saída do participante.
+Eight tests cover sending without receiving, screen alongside camera, receiving
+without sending, camera without screen, track replacement, selected transport,
+missing fields/reset counters, and a delayed result after a participant leaves.
 
-Também houve um experimento com conexões WebRTC reais no navegador local,
-usando canvas como fonte. Não houve captura de microfone, desktop ou jogo.
+An experiment also used real WebRTC connections in a local browser with canvas
+as the source. No microphone, desktop or game was captured.
 
-Antes da alteração, três conexões transmitiam vídeo e os três indicadores de
-envio ficavam vazios. As três chegaram a 1920×1080 após a adaptação inicial.
+Before the change, three connections transmitted video and all three send
+indicators remained empty. All reached 1920×1080 after initial adaptation.
 
-Para tentar refutar a seleção da track, o experimento passou a usar dois
-destinatários, tela 1920×1080 e câmera 320×180. Somente no experimento,
-`scaleResolutionDownBy = 3` foi aplicado à tela destinada ao segundo par.
+To challenge track selection, the experiment used two recipients, a 1920×1080
+screen and a 320×180 camera. Only in the experiment, `scaleResolutionDownBy = 3`
+was applied to the screen sent to the second peer.
 
-| Destinatário | Indicador de envio | Tela medida no receptor | Câmera medida no receptor |
+| Recipient | Send indicator | Screen measured at receiver | Camera measured at receiver |
 |---|---|---|---|
 | B | 1920×1080 | 1920×1080 | 320×180 |
 | C | 640×360 | 640×360 | 320×180 |
 
-A diferença foi induzida para verificar o diagnóstico. Não reproduz a causa
-da degradação relatada. A fonte sintética e o navegador em segundo plano não
-validam desempenho de jogo a 120 fps nem o caminho entre máquinas distintas.
+The difference was induced to verify the diagnostics. It does not reproduce
+the reported degradation's cause. The synthetic source and background browser
+do not validate gaming performance at 120 fps or the path between machines.
 
-## Próxima medição
+## Next measurement
 
-Na próxima ocorrência, registrar no emissor as duas linhas de envio na mesma
-janela, com o preset e o teto configurados. Conferir também a resolução
-recebida por B e C. `limitado: CPU` e `limitado: banda` são classificações
-do navegador; banda não distingue sozinha upload compartilhado de caminho ruim
-até um destinatário. Ausência do campo não prova ausência de limitação.
+At the next occurrence, record both send lines at the sender in the same window,
+with the configured preset and ceiling. Also check the resolution received by B
+and C. `limitado: CPU` and `limitado: banda` are browser classifications;
+bandwidth alone does not distinguish shared upload from a poor path to one
+recipient. An absent field does not prove there is no limitation.
 
-Campos de referência: [estatísticas WebRTC](https://www.w3.org/TR/webrtc-stats/).
+Reference fields: [WebRTC statistics](https://www.w3.org/TR/webrtc-stats/).

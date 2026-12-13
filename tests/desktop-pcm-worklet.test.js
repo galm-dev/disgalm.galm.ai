@@ -54,7 +54,7 @@ test('an empty queue produces silence and a warning, raising target by 20 ms up 
 
 test('a burst above target + 160 ms discards excess and returns to target', () => {
   const { p, empurrar } = processador()
-  empurrar(TAXA / 2)                             // 500 ms de uma vez
+  empurrar(TAXA / 2)                             // 500 ms at once
   assert.equal(p.n, Math.round(TAXA * 0.08))
 })
 

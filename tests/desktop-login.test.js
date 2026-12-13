@@ -44,7 +44,7 @@ test('browser callback with app state forwards the full query to loopback', asyn
   const { feito } = openPage(`https://disgalm.galm.ai/auth/callback?${q}`)
   await espera()
   assert.equal(feito.replace, `http://127.0.0.1:51234/callback?${q}`)
-  assert.equal(feito.fetch.length, 0)          // não troca o code nem tenta refresh
+  assert.equal(feito.fetch.length, 0)          // does not exchange the code or try refresh
 })
 
 test('auth errors also return to the app', async () => {
@@ -107,13 +107,13 @@ test('loopback accepts only the expected state, once', async () => {
   const porta = await r.preparar()
   assert.equal(await r.preparar(), porta)
   const base = `http://127.0.0.1:${porta}/callback`
-  assert.equal((await fetch(`${base}?code=c&state=${STATE}`)).status, 400)  // ninguém esperando
+  assert.equal((await fetch(`${base}?code=c&state=${STATE}`)).status, 400)  // nobody waiting
   r.esperar(STATE)
   assert.equal((await fetch(`${base}?code=c&state=desktop.1.errado`)).status, 400)
   const ok = await fetch(`${base}?code=c&state=${STATE}`)
   assert.equal(ok.status, 200)
   assert.match(await ok.text(), /voltar ao Disgalm/)
-  assert.equal((await fetch(`${base}?code=c&state=${STATE}`)).status, 400)  // não aceita de novo
+  assert.equal((await fetch(`${base}?code=c&state=${STATE}`)).status, 400)  // not accepted again
   assert.equal((await fetch(`http://127.0.0.1:${porta}/outra`)).status, 404)
   assert.deepEqual(callbacks, [`code=c&state=${STATE}`])
   r.fechar()

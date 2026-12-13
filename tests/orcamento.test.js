@@ -35,7 +35,7 @@ test('thresholds: 90% denies SFU, 98% denies TURN, including 10 GB margin', asyn
 
 test('reservation: each open subscription counts to the next measurement and stops growing on close', async () => {
   const o = createBudget(Orcamento, { snapshot: makeSnapshot({ turn_bytes: 823 * GB }) })
-  const tela = TAXAS['tela-video'] * VALIDADE_MS / 1000      // ~16,9 GB por assinatura de tela
+  const tela = TAXAS['tela-video'] * VALIDADE_MS / 1000      // ~16.9 GB per screen subscription
   assert.ok(tela > 16 * GB && tela < 17 * GB)
   const pedir = ref => o.objeto.autorizar({ recurso: 'sfu', op: 'assinar', reservas: [{ ref, tipo: 'sfu', bps: TAXAS['tela-video'] }] })
   const a = await pedir('sfu:s1:aaaa0001/tela-1/video')
@@ -44,7 +44,7 @@ test('reservation: each open subscription counts to the next measurement and sto
   assert.ok(a.refs[0].startsWith('sfu:s1:aaaa0001/tela-1/video#'))
   assert.equal((await pedir('sfu:s2:aaaa0001/tela-1/video')).ok, true)      // 823+10+16,9+16,9 = 866,8
   assert.equal((await pedir('sfu:s3:aaaa0001/tela-1/video')).ok, true)      // 883,6
-  const fourth = await pedir('sfu:s4:aaaa0001/tela-1/video')                 // 900,5: passa de 90%
+  const fourth = await pedir('sfu:s4:aaaa0001/tela-1/video')                 // 900.5: exceeds 90%
   assert.deepEqual([fourth.ok, fourth.motivo], [false, 'limite'])
   assert.equal(Object.keys(reservas(o)).length, 3)
   // Closing a subscription releases its future headroom.
@@ -59,7 +59,7 @@ test('TURN reservation disappears when measurement covers its period', async () 
   const o = createBudget(Orcamento)
   const r = await o.objeto.autorizar({ recurso: 'turn', op: 'ice', reservas: [{ tipo: 'turn', bps: TAXA_TURN, duracao_ms: TTL_TURN_S * 1000 }] })
   assert.equal(r.ok, true)
-  assert.equal(Math.round(r.reserva_bytes / GB * 100) / 100, 1.88)        // 50 Mbps por 5 min
+  assert.equal(Math.round(r.reserva_bytes / GB * 100) / 100, 1.88)        // 50 Mbps for 5 min
   assert.equal(Object.keys(reservas(o)).length, 1)
   await o.objeto.gravarSnapshot(makeSnapshot({ coletado_em: Date.now() + 1, medido_ate: Date.now() + 10 * MIN }))
   assert.equal(Object.keys(reservas(o)).length, 0)
@@ -121,7 +121,7 @@ test('month rollover: last month’s snapshot is invalid and its reservations ar
   assert.deepEqual(Object.keys(reservas(o)), ['atravessa'])
   const est = avaliar({ snapshot: makeSnapshot(), reservas: Object.values(reservas(o)), agora, recurso: 'sfu' })
   assert.equal(est.ok, true)
-  assert.ok(est.uso_protegido_pct < 1.01)                      // 10 GB de margem + 1 MB do trecho deste mês
+  assert.ok(est.uso_protegido_pct < 1.01)                      // 10 GB margin + 1 MB from this month
 })
 
 test('without SFU measurement, monthly subscription ceilings apply', async () => {
@@ -281,7 +281,7 @@ test('unmeasured: SFU counts authorizations and stops at 90% without a snapshot'
   const r = await o.objeto.autorizar({ recurso: 'sfu', op: 'assinar', reservas: [tela] })
   assert.deepEqual([r.ok, r.motivo, r.modo], [false, 'limite', 'sem_medicao'])
   assert.ok(r.uso_protegido_pct >= 90 && r.uso_protegido_pct < 91)
-  assert.equal((await o.objeto.autorizar({ recurso: 'sfu', op: 'publicar' })).ok, true)     // 89% sem nada novo
+  assert.equal((await o.objeto.autorizar({ recurso: 'sfu', op: 'publicar' })).ok, true)     // 89% with nothing new
   // TURN remains allowed in the same state.
   assert.equal((await o.objeto.autorizar({ recurso: 'turn' })).ok, true)
   // Total survives hibernation: new object with the same storage.

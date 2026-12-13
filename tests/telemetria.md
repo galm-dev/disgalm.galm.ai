@@ -1,83 +1,84 @@
-# Tela pixelada e telemetria de diagnóstico
+# Pixelated screen and diagnostic telemetry
 
-## Caso relatado
+## Reported case
 
-Em 25/09/2026, Marcus viu a tela de outra pessoa chegar em 320x180 a 35 fps,
-com 120 kbps e 20 congelamentos. A imagem demorava a ficar nítida.
+On 25/09/2026, Marcus saw another person's screen arrive at 320x180 at 35 fps,
+120 kbps and 20 freezes. The image took time to become clear.
 
-## Causa reproduzida
+## Reproduced cause
 
-A tela usa `contentHint = 'motion'` nos presets de movimento. Sem uma
-`degradationPreference` explícita, o Chrome mantém os quadros e reduz a
-resolução quando falta banda. Os presets de movimento incluem o padrão.
+Screen sharing uses `contentHint = 'motion'` in motion presets. Without an
+explicit `degradationPreference`, Chrome maintains frames and reduces
+resolution when bandwidth is scarce. Motion presets include the default.
 
-Experimento no Chrome 152, com duas `RTCPeerConnection` locais e canvas
-1920x1080 animado como fonte. A banda foi limitada por `maxBitrate`.
+Experiment in Chrome 152, with two local `RTCPeerConnection`s and animated
+1920x1080 canvas as the source. Bandwidth was limited with `maxBitrate`.
 
-| preferência          | teto      | resultado após 10–12 s                  |
-| -------------------- | --------- | --------------------------------------- |
-| padrão (`motion`)    | 150 kbps  | 320x180 @29 fps, limite `bandwidth`     |
-| `maintain-resolution`| 150 kbps  | 1920x1080 @2 fps, limite `none`         |
-| padrão (`motion`)    | 1000 kbps | 480x270 @30 fps, sem subir em 10 s      |
-| `maintain-resolution`| 1000 kbps | 1920x1080 @21–30 fps                    |
-| `maintain-resolution`| 500 kbps  | 1920x1080 @5–11 fps                     |
-| `balanced`           | 150 kbps  | 480x270 @0–5 fps                        |
+| Preference | Ceiling | Result after 10–12 s |
+| --- | --- | --- |
+| default (`motion`) | 150 kbps | 320x180 @29 fps, `bandwidth` limit |
+| `maintain-resolution` | 150 kbps | 1920x1080 @2 fps, `none` limit |
+| default (`motion`) | 1000 kbps | 480x270 @30 fps, no increase in 10 s |
+| `maintain-resolution` | 1000 kbps | 1920x1080 @21–30 fps |
+| `maintain-resolution` | 500 kbps | 1920x1080 @5–11 fps |
+| `balanced` | 150 kbps | 480x270 @0–5 fps |
 
-A primeira linha reproduz o relato. A terceira mostra por que a imagem demora
-a estabilizar: mesmo com banda, a resolução reduzida sobe devagar.
+The first row reproduces the report. The third shows why the image takes time
+to stabilize: even with bandwidth, reduced resolution increases slowly.
 
-A banda baixa daquela chamada continua sem causa conhecida. O receptor não
-tinha dados do emissor para separar CPU, upload, relay ou perda.
+The low bandwidth in that call still has no known cause. The receiver lacked
+sender data to distinguish CPU, upload, relay or loss.
 
-## Alteração
+## Change
 
-A tela usa `maintain-resolution`. A partir de 60 fps, pede uma camada temporal
-(`L1T1`). De 30 até menos de 60 fps, mantém `L1T2`. No ensaio local com
-`canvas60`, `balanced` apresentou picos de fila mesmo sem teto adicional de
-banda. Uma camada preservou 1080p com mais quadros em banda livre. A 1 Mbps,
-preservar 1080p reduziu a fluidez em relação a permitir uma resolução menor.
-A câmera não mudou. Se o navegador não aplicar a preferência, o log registra
-o valor lido do sender.
+Screen sharing uses `maintain-resolution`. At 60 fps and above it requests one
+temporal layer (`L1T1`); from 30 to below 60 fps it retains `L1T2`. In the
+local `canvas60` trial, `balanced` produced queue spikes even without an
+additional bandwidth ceiling. One layer preserved 1080p with more frames when
+bandwidth was available. At 1 Mbps, preserving 1080p reduced smoothness compared
+with allowing a lower resolution. The camera was not changed. If the browser
+does not apply the preference, the log records the value read from the sender.
 
-Neste ensaio, o Chrome relatou `none` durante a limitação de banda. Na chamada,
-uma queda de FPS com `none` mostra as duas taxas medidas. A taxa de captura
-também conta imagens repetidas.
+In this trial Chrome reported `none` during bandwidth limitation. In a call,
+an FPS drop with `none` shows both measured rates. The capture rate also counts
+repeated images.
 
-## Telemetria
+## Telemetry
 
-- Todas as linhas do log levam hora e ficam em buffer de 2000 eventos.
-- A cada 2 s, cada par guarda uma amostra, mantendo as últimas 150 (5 min).
-  A amostra cobre envio, recepção, transporte e configuração do encoder:
-  resolução, fps, kbps, alvo, captura, limitação, codec e encoder/decoder.
-  Também guarda perda, RTT, jitter, buffer, congelamentos e quadros descartados.
-  Inclui ainda o caminho com protocolo até o TURN e a estimativa de banda.
-- Cada lado envia ao outro seu resumo de envio pelo data channel negociado
-  `telemetria` (id 0). Assim, o receptor sabe por que o emissor degradou.
-  O canal é direto entre pares, sem mensagens no Durable Object.
-- O palco mostra a causa provável, que é registrada no log quando muda.
-- O log registra mudanças de caminho e de limitação de envio, além do
-  `connectionState` de cada par.
-- "Baixar relatório de diagnóstico", nos ajustes, gera um JSON com eventos,
-  amostras, pares atuais, pares que saíram e configuração local.
-- `relay_bytes` mede a cota do TURN. Quando o par usa a própria alocação no
-  relay, o cliente guarda os bytes do candidate-pair a cada amostra. Ele envia
-  a diferença desde o último envio quando o par sai, quando a sala é deixada e
-  quando a página fecha. O relay só do outro lado fica de fora, porque já
-  aparece no evento dele. A soma de `enviados + recebidos` no Better Stack
-  aproxima o tráfego da Cloudflare. Ficam de fora cabeçalhos, checagens de ICE
-  e até 2 s depois da última amostra.
+- All log lines have a timestamp and stay in a 2000-event buffer.
+- Every 2 s, each peer stores a sample, retaining the last 150 (5 min). The
+  sample covers sending, receiving, transport and encoder configuration:
+  resolution, fps, kbps, target, capture, limitation, codec and encoder/decoder.
+  It also stores loss, RTT, jitter, buffer, freezes and dropped frames, as well
+  as the path and protocol to TURN and the bandwidth estimate.
+- Each side sends the other its sending summary over the negotiated
+  `telemetria` data channel (id 0). The receiver can thus see why the sender
+  degraded. The channel is direct between peers, with no Durable Object messages.
+- The stage shows the likely cause, which is logged when it changes.
+- The log records path and send-limitation changes, plus each peer's
+  `connectionState`.
+- “Baixar relatório de diagnóstico” in settings generates JSON with events,
+  samples, current and departed peers, and local configuration.
+- `relay_bytes` measures TURN quota. When a peer uses its own relay allocation,
+  the client stores candidate-pair bytes at each sample. It sends the difference
+  since the previous send when the peer leaves, when the room is left and when
+  the page closes. Relay only on the other side is excluded because its event
+  already reports it. The sum of `enviados + recebidos` in Better Stack
+  approximates Cloudflare traffic. Headers, ICE checks and up to 2 s after the
+  last sample are excluded.
 
-## Verificação
+## Verification
 
 ```sh
 node --test tests/*.test.js
 git diff --check
 ```
 
-`tests/telemetria.test.js` cobre causa relatada via TURN/tcp, ordem das causas,
-fps sem banda em `maintain-resolution`, relato vencido, conteúdo enviado pelo
-canal, log só em transições, limite de 150 amostras, preferência aplicada só
-na tela, o relatório e os bytes de relay local por diferença. O canal negociado foi aberto e entregou mensagem entre
-duas conexões reais no Chrome 152.
+`tests/telemetria.test.js` covers a cause reported via TURN/tcp, cause order,
+fps without bandwidth in `maintain-resolution`, expired reports, channel
+content, logging only transitions, the 150-sample limit, preference applied
+only to screen sharing, the report, and local relay-byte differences. The
+negotiated channel opened and delivered a message between two real connections
+in Chrome 152.
 
-Não foi testada uma chamada completa com captura real de tela.
+A complete call with real screen capture was not tested.
