@@ -244,14 +244,17 @@ export class Sala extends DurableObject {
   }
 
   async alarm() {
-    await retryClosures(this.#contextoSfu({}, null), await this.#estadoSfu())
     const agora = Math.floor(Date.now() / 1000)
+    const expirados = []
+    // Expire sockets synchronously, before any awaited SFU call.
     for (const p of this.#peers()) {
       if (p.a.exp > agora) continue
       this.#descarta(p, 'acesso expirado')
       this.#avisaSaida(p.a.id, p.ws, false)
-      await this.#saiuDoSfu(p.a, 'expirou')
+      expirados.push(p.a)
     }
+    await retryClosures(this.#contextoSfu({}, null), await this.#estadoSfu())
+    for (const a of expirados) await this.#saiuDoSfu(a, 'expirou')
     await this.#alarme()
   }
 
