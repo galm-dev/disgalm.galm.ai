@@ -8,6 +8,8 @@
 //   node desktop/teste/e2e/cpu.mjs [--segundos=60] [--aquecer=15]
 //        [--cenarios=base,sem-filtro,...] [--navegador=/usr/bin/google-chrome-stable]
 //        [--participantes=2] [--codec=auto|vp9|vp8|h264] [--saida=arquivo.json]
+//        [--fonte-tela=fake|canvas60] [--banda-kbps=1000] (screen cap per peer)
+//        [--degradacao=maintain-resolution|balanced|maintain-framerate]
 //
 // WRANGLER points to the wrangler binary (default: worker/node_modules/.bin/wrangler).
 // Nothing touches the machine user's screen, audio or clipboard: headless,
@@ -25,6 +27,15 @@ const COUNT = Number(opt('participantes', 2))
 const CODEC = opt('codec', 'auto')
 if (![2, 3, 4].includes(COUNT)) throw new Error('--participantes must be 2, 3 or 4')
 if (!['auto', 'vp9', 'vp8', 'h264'].includes(CODEC)) throw new Error('invalid --codec')
+const SOURCE = opt('fonte-tela', 'fake')
+const CAP = opt('banda-kbps', null)
+const DEGRADATION = opt('degradacao', null)
+const bandaKbps = CAP === null ? null : Number(CAP)
+if (!['fake', 'canvas60'].includes(SOURCE)) throw new Error('invalid --fonte-tela')
+if (CAP !== null && (!Number.isSafeInteger(bandaKbps) || bandaKbps <= 0 || bandaKbps * 1000 > 0xffffffff))
+  throw new Error('invalid --banda-kbps')
+if (DEGRADATION !== null && !['maintain-resolution', 'balanced', 'maintain-framerate'].includes(DEGRADATION))
+  throw new Error('invalid --degradacao')
 const SAIDA = opt('saida', '')
 // With a compositor (WAYLAND_DISPLAY), the window is real: composition and GPU
 // count as in a call. Without one, run headless.
@@ -232,6 +243,59 @@ function difference(a, b, segundos) {
 
 // ---------- page scenario ----------
 
+// Run only on A. Scroll pre-rendered code and move a chart independently.
+async function canvasScreen({ video }) {
+  const w = video.width.ideal, h = video.height.ideal, fps = Math.min(60, video.frameRate.ideal)
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d', { alpha: false })
+  const page = document.createElement('canvas')
+  page.width = w
+  page.height = h * 2
+  const code = page.getContext('2d')
+  code.fillStyle = '#101825'
+  code.fillRect(0, 0, w, h * 2)
+  code.font = '19px monospace'
+  for (let i = 0; i * 27 < h * 2; i++) {
+    code.fillStyle = ['#93c5fd', '#fca5a5', '#a7f3d0'][i % 3]
+    code.fillText(i + '    const item' + i + ' = samples.map(row => row.value * ' + i * 17 + ')', 24 + i % 4 * 24, 24 + i * 27)
+  }
+  const stream = canvas.captureStream(fps)
+  const [track] = stream.getVideoTracks()
+  let frame = 0
+  const timer = setInterval(() => {
+    ctx.drawImage(page, 0, -(frame * 7 % h))
+    ctx.fillStyle = '#ffffff33'
+    ctx.fillRect(0, frame * 3 % h, w, 27)
+    for (let i = 0; i < 32; i++) {
+      ctx.fillStyle = i % 2 ? '#38bdf8' : '#14b8a6'
+      ctx.fillRect(w * 0.55, i * h / 32, w * (0.23 + 0.18 * Math.sin(i + frame / 9)), h / 40)
+    }
+    frame++
+    // Without a request on each draw, headless Chrome can skip alternate frames.
+    track.requestFrame()
+  }, 1000 / fps)
+  const cleanup = () => clearInterval(timer)
+  track.addEventListener('ended', cleanup, { once: true })
+  const stop = track.stop.bind(track)
+  track.stop = () => { cleanup(); stop() }
+  return stream
+}
+
+function configureSender(canvas, kbps, degradation) {
+  if (canvas) navigator.mediaDevices.getDisplayMedia = canvas
+  if (!kbps && !degradation) return
+  const apply = transporte.aplicarEnvio.bind(transporte)
+  transporte.aplicarEnvio = limits => apply(source => {
+    const settings = limits(source)
+    if (source.tipo !== 'tela-video') return settings
+    if (kbps) settings.maxBitrate = kbps * 1000
+    if (degradation) settings.degradacao = degradation
+    return settings
+  })
+}
+
 const PREPARE = c => `(async () => {
   pararTelas?.()
   if (camStream) pararCam()
@@ -239,9 +303,14 @@ const PREPARE = c => `(async () => {
   ${c.tela ? `$('preset').value = ${JSON.stringify(c.tela)}; $('preset').onchange(); await adicionarTela()` : ''}
   ${c.camera ? 'await alternarCam()' : ''}
   await new Promise(r => setTimeout(r, 1000))
-  const v = telas[0]?.getVideoTracks()[0]?.getSettings()
+  const track = telas[0]?.getVideoTracks()[0]
+  const v = track?.getSettings()
+  const envios = track && [...pares.values()].map(p => {
+    const params = p.pc.getSenders().find(s => s.track === track).getParameters()
+    return { kbps: params.encodings[0].maxBitrate / 1000, degradacao: params.degradationPreference }
+  })
   return { ruido: disgalmRuido.modo(), telas: telas.length, camera: !!camStream,
-           tela: v && \`\${v.width}x\${v.height}@\${Math.round(v.frameRate)}\`, log: eventos.slice(-4) }
+           tela: v && \`\${v.width}x\${v.height}@\${Math.round(v.frameRate)}\`, envios, log: eventos.slice(-4) }
 })()`
 
 // Run in the page. Keep the source identity separate from the RTP stream:
@@ -404,9 +473,11 @@ async function main() {
   await ate(async () => (await evaluate(connected)).every(Boolean), 60000, 'full mesh')
   log('paired in room', SALA)
 
+  await browsers[0].page(`(${configureSender})(${SOURCE === 'canvas60' ? canvasScreen : 'null'},
+    ${bandaKbps}, ${JSON.stringify(DEGRADATION)})`)
   const resultado = { sha: process.env.SHA || null, navegador: BROWSER, janela: WINDOW, voz: VOZ, segundos: SECONDS,
                       participantes: COUNT, codec: CODEC, aquecer: WARMUP, nucleos: (ler('/proc/cpuinfo').match(/^processor/gm) || []).length,
-                      cenarios: [] }
+                      fonteTela: SOURCE, bandaKbps, degradacao: DEGRADATION, cenarios: [] }
   const stats = () => evaluate(`(${videoStats})()`)
   const measureMemory = () => {
     const tree = processTree()
@@ -421,6 +492,8 @@ async function main() {
       window.medirQuadrosTela = ${c.semQuadros ? 'async () => {}' : 'window.__originalMeasure'}`)
     const estado = await browsers[0].page(PREPARE(c))
     log(nome, JSON.stringify(estado))
+    if (estado.envios?.some(e => (bandaKbps && e.kbps !== bandaKbps) || (DEGRADATION && e.degradacao !== DEGRADATION)))
+      throw new Error('screen sender settings did not take effect')
     await esperar(WARMUP * 1000)
     await evaluate(RESET_SWAPS)
     const inicio = new Date()
