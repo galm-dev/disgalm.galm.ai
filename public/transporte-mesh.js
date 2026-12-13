@@ -74,9 +74,22 @@
 
       pc.ontrack = e => app.trackRecebida(id, e.track, e.streams[0])
 
+      const erros = new Map()
+      let timerErros
+      p.emitirErrosIce = () => {
+        clearTimeout(timerErros)
+        timerErros = null
+        for (const { codigo, url, detalhes, contagem } of erros.values()) {
+          const texto = detalhes.join(' | ')
+          log(`ICE erro ${codigo} em ${url} (×${contagem}) — ${texto}`)
+          telemetria('ice_erro', { par: id, codigo, url, texto, contagem })
+        }
+        erros.clear()
+      }
       const tipos = new Set()
       pc.onicecandidate = e => {
         if (!e.candidate) {
+          p.emitirErrosIce()
           telemetria('candidatos_locais', { par: id, tipos: [...tipos].join(',') || 'nenhum' })
           return log(`candidatos de ${app.nome(id)}: ${[...tipos].join(', ') || 'NENHUM'}`)
         }
@@ -86,9 +99,15 @@
         }
         signalPeer(id, { candidate: e.candidate })
       }
-      pc.onicecandidateerror = e => {
-        log(`ICE erro ${e.errorCode} em ${e.url} — ${e.errorText}`)
-        telemetria('ice_erro', { par: id, codigo: e.errorCode, url: e.url, texto: e.errorText })
+      pc.onicecandidateerror = ({ errorCode: codigo, url, errorText }) => {
+        const chave = `${codigo}:${url}`
+        const erro = erros.get(chave) ?? { codigo, url, detalhes: [], contagem: 0 }
+        erro.contagem++
+        const texto = errorText?.slice(0, 160)
+        if (texto && erro.detalhes.length < 3 && !erro.detalhes.includes(texto)) erro.detalhes.push(texto)
+        erros.set(chave, erro)
+        // Late errors may have no subsequent end-of-candidates event.
+        if (pc.iceGatheringState === 'complete') timerErros ??= setTimeout(p.emitirErrosIce, 1000)
       }
 
       pc.oniceconnectionstatechange = () => {
@@ -202,6 +221,7 @@
       // Departing peers take their samples with them: the room saves them first.
       app.pessoaDesconectando(id, p)
       clearInterval(p.timer)
+      p.emitirErrosIce()
       p.pc.close()
       pares.delete(id)
       app.pessoaDesconectada(id)

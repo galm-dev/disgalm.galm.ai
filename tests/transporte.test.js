@@ -370,7 +370,7 @@ test('Opus separates mic (48k mono voice + DTX) from screen audio (128k stereo),
   assert.equal(reuseProfiles.get('0'), 'estereo')
 })
 
-test('ordenarCodecsVideo prioritizes AV1 → VP9 (profile-id=0) → VP8 → H264 while retaining RTX/RED/ULPFEC', () => {
+test('ordenarCodecsVideo prioritizes VP9 (profile-id=0) → H264 → AV1 → VP8 while retaining RTX/RED/ULPFEC', () => {
   const { ctx } = fixture()
   const entrada = [
     { mimeType: 'video/VP8' },
@@ -384,9 +384,9 @@ test('ordenarCodecsVideo prioritizes AV1 → VP9 (profile-id=0) → VP8 → H264
   ]
   const res = ctx.disgalmTransporte.ordenarCodecsVideo(entrada)
   assert.deepEqual(plain(res.map(c => c.mimeType)), [
-    'video/AV1', 'video/VP9', 'video/VP9', 'video/VP8', 'video/H264', 'video/rtx', 'video/red', 'video/ulpfec',
+    'video/VP9', 'video/VP9', 'video/H264', 'video/AV1', 'video/VP8', 'video/rtx', 'video/red', 'video/ulpfec',
   ])
-  assert.equal(res[1].sdpFmtpLine, 'profile-id=0')
+  assert.equal(res[0].sdpFmtpLine, 'profile-id=0')
 })
 
 test('aplicarParametrosSender applies extras and cleanly falls back if the browser rejects scalabilityMode', async () => {
@@ -419,4 +419,54 @@ test('a late answer in stable state is ignored without sinal_erro', async () => 
   await f.t.receberSinal('bbbb0002', { de: 'b1', description: { type: 'answer', sdp: '' } })
   assert.ok(f.eventos.some(e => e.evento === 'resposta_ignorada'))
   assert.ok(!f.eventos.some(e => e.evento === 'sinal_erro'))
+})
+
+test('automatic codec order caches one probe per advertised media codec and keeps a synchronous fallback', async () => {
+  const sw = ['video/vp9', 'video/h264', 'video/av1', 'video/vp8']
+  for (const hardware of [null, [], ['video/h264'], ['video/vp9', 'video/h264'], ['video/av1']]) {
+    const { ctx } = fixture()
+    const codecs = ['video/VP9', 'video/VP9', 'video/H264', 'video/AV1', 'video/rtx'].map(mimeType => ({ mimeType }))
+    ctx.RTCRtpSender = { getCapabilities: () => ({ codecs }) }
+    const probes = []
+    if (hardware) ctx.navigator = { mediaCapabilities: { async encodingInfo(config) {
+      probes.push(plain(config))
+      const type = config.video.contentType
+      if (!hardware.length && type === 'video/av1') throw new Error('unsupported query')
+      return { supported: hardware.length > 0, powerEfficient: !hardware.length || hardware.includes(type) }
+    } } }
+    const { resolverOrdemCodecsVideo, CODECS_VIDEO_PADRAO } = ctx.disgalmTransporte
+    const pending = resolverOrdemCodecsVideo()
+    assert.equal(pending, resolverOrdemCodecsVideo())
+    assert.deepEqual(plain(CODECS_VIDEO_PADRAO), sw)
+    const hw = hardware ?? []
+    assert.deepEqual(plain(await pending), { hardware: hw, ordem: [...hw, ...sw.filter(c => !hw.includes(c))] })
+    assert.deepEqual(probes, (hardware ? ['video/av1', 'video/vp9', 'video/h264'] : []).map(contentType => ({
+      type: 'webrtc', video: { contentType, width: 1920, height: 1080, bitrate: 4000000, framerate: 30 },
+    })))
+  }
+})
+
+test('ICE errors group by code and URL, flush on completion, late burst and close', () => {
+  const { t, ctx, eventos, logs } = fixture()
+  let flush
+  ctx.setTimeout = fn => { flush = fn; return 1 }
+  t.entrar([{ id: 'bbbb0002', nome: 'B' }])
+  const [pc] = PC.criadas
+  const errors = () => eventos.filter(e => e.evento === 'ice_erro')
+  const fail = (errorText, url = 'turn:a', errorCode = 701) => pc.onicecandidateerror({ url, errorCode, errorText })
+  for (let i = 0; i < 50; i++) fail(String(i % 4))
+  fail('other', 'turn:b')
+  fail('different', 'turn:a', 500)
+  assert.equal(errors().length, 0)
+  pc.iceGatheringState = 'complete'
+  pc.onicecandidate({ candidate: null })
+  assert.deepEqual(errors().map(e => [e.contagem, e.texto]), [[50, '0 | 1 | 2'], [1, 'other'], [1, 'different']])
+  assert.equal(logs.filter(l => l.includes('ICE erro')).length, 3)
+  fail('late')
+  fail('late')
+  flush()
+  assert.equal(errors()[3].contagem, 2)
+  fail('last')
+  t.sair()
+  assert.equal(errors()[4].texto, 'last')
 })

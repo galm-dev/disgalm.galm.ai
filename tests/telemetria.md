@@ -31,9 +31,10 @@ tinha dados do emissor para separar CPU, upload, relay ou perda.
 
 ## Alteração
 
-A tela agora usa `degradationPreference = 'maintain-resolution'`. Sem banda,
-os quadros caem e a resolução fica. A câmera não mudou. Se o navegador não
-aplicar a preferência, o log registra o valor lido do sender.
+Abaixo de 60 fps, a tela usa `maintain-resolution` para preservar a leitura
+de texto quando falta banda. A partir de 60 fps, usa `balanced` para permitir
+reduzir a resolução e manter o movimento. A câmera não mudou. Se o navegador
+não aplicar a preferência, o log registra o valor lido do sender.
 
 Neste ensaio, o Chrome relatou `none` durante a limitação de banda. Na chamada,
 uma queda de FPS com `none` mostra as duas taxas medidas. A taxa de captura

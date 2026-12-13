@@ -211,7 +211,8 @@
         <summary>Ajustes avançados de rede e codec</summary>
         <label for="codec">Codec de vídeo preferido</label>
         <select id="codec" title="ordem de preferência negociada na chamada">
-          <option value="auto" selected>Automático (AV1 → VP9 → VP8)</option>
+          <option value="auto" selected>Automático (prioriza aceleração de hardware)</option>
+          <option value="av1">AV1 (alta compressão, pesado sem aceleração)</option>
           <option value="vp9">VP9 (mais leve que AV1 em CPU antiga)</option>
           <option value="vp8">VP8 (compatibilidade máxima)</option>
           <option value="h264">H.264 (quando suportado pelo app)</option>
@@ -384,10 +385,20 @@
       max:      { captura: { w: 3840, h: 2160, fps: 60,  hint: 'motion' }, envio: { kbps: 30000 } },
     }
     const CODEC_OPTIONS = {
-      auto: ['video/av1', 'video/vp9', 'video/vp8', 'video/h264'],
+      auto: disgalmTransporte.CODECS_VIDEO_PADRAO,
+      av1:  ['video/av1', 'video/vp9', 'video/vp8', 'video/h264'],
       vp9:  ['video/vp9', 'video/av1', 'video/vp8', 'video/h264'],
       vp8:  ['video/vp8', 'video/vp9', 'video/av1', 'video/h264'],
       h264: ['video/h264', 'video/av1', 'video/vp9', 'video/vp8'],
+    }
+    let codecsHW
+    function detectarCodecs() {
+      if ($('codec')?.value === 'auto') {
+        disgalmTransporte.resolverOrdemCodecsVideo().then(({ hardware, ordem }) => {
+          codecsHW = hardware
+          CODEC_OPTIONS.auto = ordem
+        })
+      }
     }
     const ordemCodecs = () => CODEC_OPTIONS[$('codec')?.value] ?? CODEC_OPTIONS.auto
     const copyPreset = p => ({ captura: { ...p.captura }, envio: { ...p.envio } })
@@ -421,7 +432,7 @@
       if (!sala || f?.tipo !== 'tela-video') return
       if (acao === 'inicio' || acao === 'recaptura') f.inicioCaptura = Date.now()
       const s = f.track.getSettings?.() || {}
-      telemetria('ciclo_tela', { acao, motivo, fonte: f.id, geracao: f.geracao, stream: f.stream.id,
+      telemetria('ciclo_tela', { acao, codecsHW, motivo, fonte: f.id, geracao: f.geracao, stream: f.stream.id,
         idadeMs: Date.now() - f.inicioCaptura, modo: transporte.nome, superficie: s.displaySurface,
         largura: s.width, altura: s.height, fpsConfigurado: s.frameRate, fpsPedido: qualidade.captura.fps })
     }
@@ -920,11 +931,9 @@
         // Camera and screen share an uplink but not a ceiling: 800 kbps is
         // good for a face, leaving the rest for screen.
         ?? (fonte.tipo === 'camera' ? { maxBitrate: CAMERA.envio.kbps * 1000, maxFramerate: CAMERA.captura.fps, networkPriority: 'medium' }
-        // An unreadable screen is worse than a slow one: under bandwidth pressure
-        // the encoder drops frames and preserves resolution. At >=30 fps request
-        // L1T2 to smooth drops.
+        // Preserve text at low frame rates and allow downscaling for motion.
         : fonte.tipo === 'tela-video' ? { maxBitrate: kbpsPorTela * 1000, maxFramerate: q.fps,
-            degradacao: 'maintain-resolution', networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode: 'L1T2' }) }
+            degradacao: q.fps >= 60 ? 'balanced' : 'maintain-resolution', networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode: 'L1T2' }) }
         : null))
 
       const s = vt?.getSettings()
@@ -1433,10 +1442,20 @@
     const roundTo = (v, digits = 1) => typeof v === 'number' ? +v.toFixed(digits) : undefined
     const inMs = s => typeof s === 'number' ? Math.round(s * 1000) : undefined
 
-    function resumoEnvio(st, r, remoteInbound, taxa) {
+    function deltaContador(r, antes, campo) {
+      const n = r[campo] - antes?.[campo]
+      return Number.isFinite(n) && n >= 0 ? n : undefined
+    }
+
+    function resumoEnvio(st, r, remoteInbound, taxa, antes) {
       if (!r) return null
       const fonte = st.get(r.mediaSourceId)
+      const frames = deltaContador(r, antes, 'framesEncoded')
+      const qp = deltaContador(r, antes, 'qpSum')
       return {
+        qpMedio: frames && qp !== undefined ? roundTo(qp / frames) : undefined,
+        keyframes: deltaContador(r, antes, 'keyFramesEncoded'),
+        escalabilidade: r.scalabilityMode,
         res: `${r.frameWidth ?? '?'}x${r.frameHeight ?? '?'}`,
         fps: roundTo(taxa(r, 'framesEncoded')),
         kbps: inKbps(taxa(r, 'bytesSent')),
@@ -1455,8 +1474,10 @@
       }
     }
 
-    function receiveSummary(st, r, taxa) {
+    function receiveSummary(st, r, taxa, antes) {
       if (!r) return null
+      const emitidos = deltaContador(r, antes, 'jitterBufferEmittedCount')
+      const atraso = deltaContador(r, antes, 'jitterBufferDelay')
       const perdidos = taxa(r, 'packetsLost'), arrived = taxa(r, 'packetsReceived')
       return {
         res: `${r.frameWidth ?? '?'}x${r.frameHeight ?? '?'}`,
@@ -1467,8 +1488,10 @@
         congelamentos: r.freezeCount,
         congeladoS: roundTo(r.totalFreezesDuration),
         jitterMs: inMs(r.jitter),
-        bufferMs: r.jitterBufferEmittedCount
-          ? Math.round(r.jitterBufferDelay / r.jitterBufferEmittedCount * 1000) : undefined,
+        bufferMs: emitidos && atraso !== undefined ? inMs(atraso / emitidos)
+          : r.jitterBufferEmittedCount ? inMs(r.jitterBufferDelay / r.jitterBufferEmittedCount) : undefined,
+        eficiente: r.powerEfficientDecoder,
+        keyframes: deltaContador(r, antes, 'keyFramesDecoded'),
         codec: st.get(r.codecId)?.mimeType,
         decoder: r.decoderImplementation,
         nack: r.nackCount, pli: r.pliCount,
@@ -1629,8 +1652,8 @@
       registerRelay(p, st, cp)
       const a = {
         t: Date.now(),
-        envio: resumoEnvio(st, enviado, remoteInbound, taxa),
-        recebe: receiveSummary(st, received, taxa),
+        envio: resumoEnvio(st, enviado, remoteInbound, taxa, previousStats.get(enviado?.id)),
+        recebe: receiveSummary(st, received, taxa, previousStats.get(received?.id)),
         transporte: resumoTransporte(st, cp),
         config: sendConfig(pc, localVideo),
       }
@@ -2425,7 +2448,9 @@
 
     const savedCodec = readLocal('disgalm.codec')
     if (savedCodec && CODEC_OPTIONS[savedCodec] && $('codec')) $('codec').value = savedCodec
+    detectarCodecs()
     if ($('codec')) $('codec').onchange = () => {
+      detectarCodecs()
       writeLocal('disgalm.codec', $('codec').value === 'auto' ? '' : $('codec').value)
       log(`codec preferido: ${$('codec').value} (vale para a próxima negociação)`)
     }

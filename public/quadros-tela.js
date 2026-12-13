@@ -123,7 +123,7 @@ async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emit) {
         const f = recebidas.get(r.trackIdentifier), fim = atuais.get(r.trackIdentifier)
         if (!f || !fim || fim.stream !== f.stream || fim.dono !== f.dono || fim.geracao !== f.geracao) continue
         emit('recepcao_tela', { ...comum, ...f, par: pessoa, intervaloStatsMs: Math.round(ms),
-          ...caminho, recebe: receiveSummary(relatorio, r, taxa), ssrc: r.ssrc,
+          ...caminho, recebe: receiveSummary(relatorio, r, taxa, first), ssrc: r.ssrc,
           quadrosDecodificadosTotal: r.framesDecoded, quadrosDescartadosTotal: r.framesDropped,
           pacotesRecebidosTotal: r.packetsReceived, pacotesPerdidosTotal: r.packetsLost,
           segundosDecodificandoTotal: r.totalDecodeTime })
@@ -142,7 +142,7 @@ async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emit) {
           ssrc: r.ssrc, quadrosCapturadosTotal: origem.frames, quadrosCodificadosTotal: r.framesEncoded,
           bytesEnviadosTotal: r.bytesSent, bytesRetransmitidosTotal: r.retransmittedBytesSent,
           segundosCodificando: delta(r.totalEncodeTime, first.totalEncodeTime),
-          envio: resumoEnvio(relatorio, r, remoteInbound, taxa) })
+          envio: resumoEnvio(relatorio, r, remoteInbound, taxa, first) })
       }
     }
   }

@@ -7,7 +7,7 @@
 //
 //   node desktop/teste/e2e/cpu.mjs [--segundos=60] [--aquecer=15]
 //        [--cenarios=base,sem-filtro,...] [--navegador=/usr/bin/google-chrome-stable]
-//        [--participantes=2] [--codec=auto|vp9|vp8|h264] [--saida=arquivo.json]
+//        [--participantes=2] [--codec=auto|av1|vp9|vp8|h264] [--saida=arquivo.json]
 //        [--fonte-tela=fake|canvas60] [--banda-kbps=1000] (screen cap per peer)
 //        [--degradacao=maintain-resolution|balanced|maintain-framerate]
 //
@@ -26,7 +26,7 @@ const BROWSER = opt('navegador', '/usr/bin/google-chrome-stable')
 const COUNT = Number(opt('participantes', 2))
 const CODEC = opt('codec', 'auto')
 if (![2, 3, 4].includes(COUNT)) throw new Error('--participantes must be 2, 3 or 4')
-if (!['auto', 'vp9', 'vp8', 'h264'].includes(CODEC)) throw new Error('invalid --codec')
+if (!['auto', 'av1', 'vp9', 'vp8', 'h264'].includes(CODEC)) throw new Error('invalid --codec')
 const SOURCE = opt('fonte-tela', 'fake')
 const CAP = opt('banda-kbps', null)
 const DEGRADATION = opt('degradacao', null)

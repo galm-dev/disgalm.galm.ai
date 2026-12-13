@@ -193,11 +193,31 @@
     return profiles
   }
 
-  // Screen video codec order: AV1 and VP9 deliver 3–5× as many frames at
-  // 1080p60 as VP8 in Chromium/Electron, with L1T2 temporal scalability and no
-  // proprietary_codecs dependency. H.264 is last for compatibility; retain
-  // RTX/RED/ULPFEC to avoid breaking NACK/FEC.
-  const CODECS_VIDEO_PADRAO = ['video/av1', 'video/vp9', 'video/vp8', 'video/h264']
+  // Prefer efficient encoders. In software, VP9 and H.264 sustain more
+  // frames than AV1 under motion with multiple screen subscribers.
+  const CODECS_VIDEO_PADRAO = ['video/vp9', 'video/h264', 'video/av1', 'video/vp8']
+  const ORDEM_HW = ['video/av1', 'video/vp9', 'video/h264', 'video/vp8']
+  let consultaCodecs
+  function resolverOrdemCodecsVideo() {
+    return consultaCodecs ??= (async () => {
+      const mc = globalThis.navigator?.mediaCapabilities
+      const codecs = globalThis.RTCRtpSender?.getCapabilities?.('video')?.codecs ?? []
+      const anunciados = new Set(codecs.map(c => c.mimeType.toLowerCase()))
+      const eficientes = new Set()
+      if (mc?.encodingInfo) await Promise.all(ORDEM_HW.map(async contentType => {
+        if (!anunciados.has(contentType)) return
+        try {
+          const info = await mc.encodingInfo({ type: 'webrtc', video: {
+            contentType, width: 1920, height: 1080, bitrate: 4_000_000, framerate: 30,
+          } })
+          if (info.supported && info.powerEfficient) eficientes.add(contentType)
+        } catch {} // Some browsers reject WebRTC or individual codec queries.
+      }))
+      const hardware = ORDEM_HW.filter(c => eficientes.has(c))
+      return { hardware, ordem: [...hardware, ...CODECS_VIDEO_PADRAO.filter(c => !eficientes.has(c))] }
+    })()
+  }
+
   const VIDEO_HELPERS = new Set(['video/rtx', 'video/red', 'video/ulpfec', 'video/flexfec-03'])
 
   function ordenarCodecsVideo(codecs, ordem = CODECS_VIDEO_PADRAO) {
@@ -281,6 +301,6 @@
   globalThis.disgalmTransporte = {
     METODOS, GANCHOS, validar, conferirGanchos, temTurn, usaRelay, trocarIce,
     OPUS_PERFIS, CODECS_VIDEO_PADRAO, ajustarOpus, perfisOpusDoPc,
-    ordenarCodecsVideo, aplicarPreferenciaCodec, aplicarParametrosSender,
+    resolverOrdemCodecsVideo, ordenarCodecsVideo, aplicarPreferenciaCodec, aplicarParametrosSender,
   }
 })()
