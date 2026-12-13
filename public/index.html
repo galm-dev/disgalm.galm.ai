@@ -926,14 +926,16 @@
       }
 
       const { kbpsPorTela } = sendPlan()
+      // At high frame rates one temporal layer sustained more full-resolution frames.
+      const scalabilityMode = q.fps >= 60 ? 'L1T1' : 'L1T2'
       await transporte.aplicarEnvio(fonte =>
         AUDIO_SEND[fonte.tipo]
         // Camera and screen share an uplink but not a ceiling: 800 kbps is
         // good for a face, leaving the rest for screen.
         ?? (fonte.tipo === 'camera' ? { maxBitrate: CAMERA.envio.kbps * 1000, maxFramerate: CAMERA.captura.fps, networkPriority: 'medium' }
-        // Preserve text at low frame rates and allow downscaling for motion.
         : fonte.tipo === 'tela-video' ? { maxBitrate: kbpsPorTela * 1000, maxFramerate: q.fps,
-            degradacao: q.fps >= 60 ? 'balanced' : 'maintain-resolution', networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode: 'L1T2' }) }
+            degradacao: 'maintain-resolution',
+            networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode }) }
         : null))
 
       const s = vt?.getSettings()

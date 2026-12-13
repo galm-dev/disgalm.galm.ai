@@ -342,6 +342,7 @@ const round = n => Number.isFinite(n) ? +n.toFixed(3) : null
 const sum = values => values.reduce((s, v) => s + v, 0)
 const ratio = (a, b, scale = 1) => Number.isFinite(a) && b > 0 ? round(a * scale / b) : null
 const counters = ['framesEncoded', 'framesSent', 'totalEncodeTime', 'qpSum', 'bytesSent',
+  'keyFramesEncoded', 'qualityLimitationResolutionChanges',
   'retransmittedBytesSent', 'totalPacketSendDelay', 'packetsSent', 'framesDecoded', 'framesReceived',
   'totalDecodeTime', 'bytesReceived', 'framesDropped', 'freezeCount', 'totalFreezesDuration',
   'jitterBufferDelay', 'jitterBufferEmittedCount']
@@ -365,7 +366,7 @@ function streamDeltas(before, after, sender) {
       ? ratio(delta(prev.source.frames, source.frames), source.timestamp - prev.source.timestamp, 1000) : null
     streams.push({ peer: s.peer, id: s.id, ssrc: s.ssrc, seconds, codec: s.codec,
       res: s.frameWidth ? s.frameWidth + 'x' + s.frameHeight : null, d,
-      ...(sender ? { encoderImplementation: s.encoderImplementation, powerEfficientEncoder: s.powerEfficientEncoder ?? null,
+      ...(sender ? { scalabilityMode: s.scalabilityMode, encoderImplementation: s.encoderImplementation, powerEfficientEncoder: s.powerEfficientEncoder ?? null,
         source: source?.trackIdentifier, fpsCapturado, fpsEnviado: ratio(d.framesSent, seconds),
         kbpsEnviado: ratio(d.bytesSent, seconds, 8 / 1000), qualityLimitationReason: s.qualityLimitationReason,
         qualityLimitationDurations: Object.fromEntries(durations) }
@@ -402,6 +403,9 @@ function summarize(streams, sender) {
     powerEfficientEncoder: distinct('powerEfficientEncoder'), fpsCapturado: round(total('fpsCapturado', sources)),
     fpsEnviado: round(total('fpsEnviado') ?? 0), kbpsEnviado: round(total('kbpsEnviado')),
     encodeMsPorQuadro: ratio(count('totalEncodeTime'), count('framesEncoded'), 1000),
+    keyFramesEncoded: count('keyFramesEncoded'),
+    qualityLimitationResolutionChanges: count('qualityLimitationResolutionChanges'),
+    scalabilityMode: distinct('scalabilityMode'),
     qpMedio: ratio(count('qpSum'), count('framesEncoded')),
     retransPct: ratio(count('retransmittedBytesSent'), count('bytesSent'), 100),
     filaEnvioMsPorPacote: ratio(count('totalPacketSendDelay'), count('packetsSent'), 1000),

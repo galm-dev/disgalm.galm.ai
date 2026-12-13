@@ -31,10 +31,13 @@ tinha dados do emissor para separar CPU, upload, relay ou perda.
 
 ## Alteração
 
-Abaixo de 60 fps, a tela usa `maintain-resolution` para preservar a leitura
-de texto quando falta banda. A partir de 60 fps, usa `balanced` para permitir
-reduzir a resolução e manter o movimento. A câmera não mudou. Se o navegador
-não aplicar a preferência, o log registra o valor lido do sender.
+A tela usa `maintain-resolution`. A partir de 60 fps, pede uma camada temporal
+(`L1T1`). De 30 até menos de 60 fps, mantém `L1T2`. No ensaio local com
+`canvas60`, `balanced` apresentou picos de fila mesmo sem teto adicional de
+banda. Uma camada preservou 1080p com mais quadros em banda livre. A 1 Mbps,
+preservar 1080p reduziu a fluidez em relação a permitir uma resolução menor.
+A câmera não mudou. Se o navegador não aplicar a preferência, o log registra
+o valor lido do sender.
 
 Neste ensaio, o Chrome relatou `none` durante a limitação de banda. Na chamada,
 uma queda de FPS com `none` mostra as duas taxas medidas. A taxa de captura

@@ -247,7 +247,7 @@ test('tipoIp classifies ipv4, ipv6 and vpn without exposing addresses; bitrateAu
   assert.ok(state.bitrateAutomatico(3840, 2160, 60) >= 30000)
 })
 
-test('screen degradation follows the requested frame rate and retains temporal scalability', async () => {
+test('screen preserves resolution and switches temporal layers at 60 fps', async () => {
   const f = fixture()
   const tela = { id: 'screen', kind: 'video', applyConstraints: async () => {}, getSettings: () => ({}) }
   let params
@@ -258,13 +258,15 @@ test('screen degradation follows the requested frame rate and retains temporal s
     fontes.abrir('tela-video', tela, telas[0], { tela: fontes.novaTela() })`)
   for (const preset of ['codigo', 'equil', 'fluido60', 'fluido', 'jogo', 'max']) {
     await f.run(`qualidade = copyPreset(PRESETS.${preset}); aplicarQualidade()`)
-    assert.equal(params.degradationPreference, ['codigo', 'equil'].includes(preset) ? 'maintain-resolution' : 'balanced', preset)
-    if (preset !== 'codigo') assert.equal(params.encodings[0].scalabilityMode, 'L1T2')
+    assert.equal(params.degradationPreference, 'maintain-resolution', preset)
+    if (preset !== 'codigo') assert.equal(params.encodings[0].scalabilityMode, preset === 'equil' ? 'L1T2' : 'L1T1')
   }
   await f.run('qualidade.captura.fps = 59; aplicarQualidade()')
+  assert.equal(params.encodings[0].scalabilityMode, 'L1T2')
   assert.equal(params.degradationPreference, 'maintain-resolution')
   await f.run('qualidade.captura.fps = 60; aplicarQualidade()')
-  assert.equal(params.degradationPreference, 'balanced')
+  assert.equal(params.encodings[0].scalabilityMode, 'L1T1')
+  assert.equal(params.degradationPreference, 'maintain-resolution')
 })
 
 test('video counters reflect the sample window, with cumulative buffer on first or idle sample', async () => {
