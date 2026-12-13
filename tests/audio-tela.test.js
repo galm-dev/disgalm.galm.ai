@@ -56,7 +56,11 @@ function fixture({ tiles = false, localStorage } = {}) {
     resume() {}
     close() { this.closed = true }
     createAnalyser() {
-      return { fftSize: 0, getFloatTimeDomainData(buf) { buf.fill(this.stream.getAudioTracks()[0]?.nivel ?? 0) } }
+      return { fftSize: 0, getFloatTimeDomainData(buf) {
+        const track = this.stream.getAudioTracks()[0]
+        buf.fill(track?.nivel ?? 0)
+        if (track?.silentTail) buf.fill(0, -track.silentTail)
+      } }
     }
     createMediaStreamSource(stream) {
       this.fonte = { stream, desconectada: false, connect(an) { an.stream = stream }, disconnect() { this.desconectada = true } }
@@ -257,6 +261,15 @@ test('the ring lights immediately and clears only after the silence hold', () =>
   for (let i = 1; i < ticks; i++) { f.quadro(); assert.equal(f.falando(), true, `apagou no tick ${i}`) }
   f.quadro()
   assert.equal(f.falando(), false)
+})
+
+test('the speech meter still hears voice preceding a 20 ms gap at 48 kHz', () => {
+  const f = fixture()
+  const voice = f.track(0.1)
+  voice.silentTail = 960
+  f.receber(voice, 'voz')
+  f.quadro()
+  assert.equal(f.falando(), true)
 })
 
 test('the speech meter samples by timer without following vsync', () => {

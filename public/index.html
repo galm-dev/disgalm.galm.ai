@@ -1318,9 +1318,7 @@
     // Speaking person's green ring, reusing the PoC meter. Return a stop function;
     // stop automatically when tracks end or `vale` rejects. Light immediately
     // and clear only after SEGURA_MS below threshold. Without this hold, voice
-    // fluctuating around the threshold toggled the ring several times per second;
-    // each change animates the tile border, causing constant redraw and half the
-    // CPU of a voice-only call, almost all in the GPU process.
+    // fluctuating around the threshold toggled the ring several times per second.
     const MEDIDOR_MS = 100
     const SEGURA_MS = 400
     let speechContext = null, activeMeters = 0
@@ -1328,7 +1326,9 @@
       const ctx = speechContext ??= new AudioContext()
       if (!activeMeters) ctx.resume()
       const an = ctx.createAnalyser()
-      an.fftSize = 512
+      // Keep ~43 ms at 48 kHz. Shorter RMS windows miss speech across
+      // brief gaps after noise suppression and repeatedly toggle the ring.
+      an.fftSize = 2048
       const fonte = ctx.createMediaStreamSource(stream)
       fonte.connect(an)
       activeMeters++

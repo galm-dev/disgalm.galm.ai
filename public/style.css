@@ -913,7 +913,7 @@ button.channel:hover:not(:disabled) {
   overflow: hidden;
   cursor: pointer;
   min-width: 0;
-  transition: border-color 0.16s;
+  /* Speaking changes frequently. Animating the border repaints the tile on every frame. */
 }
 .tile:hover {
   border-color: var(--line-2);
