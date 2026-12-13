@@ -136,7 +136,7 @@ function fixture({ tiles = false, localStorage } = {}) {
   const vivosDe = t => audios.filter(el => el.track === t && ligado(el)).length
   // Tile voice or screen slider as left by desenharTile.
   const slider = tipo => $('t-' + par).querySelectorAll('.vols input').find(i => i.dataset.tipo === tipo)
-  return { run, receber, anunciar, tipos, tamanho, vivos, ligado, doStream, audios, track, $, slider,
+  return { state, run, receber, anunciar, tipos, tamanho, vivos, ligado, doStream, audios, track, $, slider,
            quadro, pendentes, rodarQuadro, frames: () => frames.size, rafs: () => rafs, medidorMs, falando, contextos, abertos, recriar, associacoes, vivosDe }
 }
 
@@ -1010,4 +1010,73 @@ test('mute follows microphone replacement and only local taps resume inference',
   await run('trocarFiltroMic("rnnoise")')
   assert.equal(run('amMuted()'), false)
   assert.deepEqual(pauses.slice(-3), [true, false, false])
+})
+
+for (const phase of ['open', 'replace']) test('leaving during mic ' + phase + ' stops the replacement', async () => {
+  const f = fixture()
+  const started = Promise.withResolvers(), resume = Promise.withResolvers()
+  let stopped = 0
+  f.state.openMic = async () => ({
+    stream: f.run("new MediaStream([{ kind: 'audio', readyState: 'live' }])"),
+    setMuted() {}, parar() { stopped++ },
+  })
+  await f.run('getMic()')
+  const pause = () => { started.resolve(); return resume.promise }
+  const open = f.state.openMic
+  if (phase === 'open') f.state.openMic = async () => { await pause(); return open() }
+  else f.run('transporte').substituir = pause
+  const change = f.run('reopenMic()')
+  await started.promise
+  f.run('sairDaSala()')
+  resume.resolve()
+  await change
+  assert.equal(stopped, 2)
+  assert.equal(f.run('micStream'), null)
+  assert.equal(f.frames(), 0)
+})
+
+test('leaving flushes relay events and delivers late SFU bytes for the original room', async () => {
+  const f = fixture(), batches = []
+  f.state.queueMicrotask = queueMicrotask
+  f.state.fetch = async (url, init) => batches.push({ url, events: JSON.parse(init.body).eventos })
+  f.run(`transporte.sair = () => {
+    ganchos.telemetria('relay_final')
+    const emit = ganchos.telemetriaFinal()
+    queueMicrotask(() => emit('sfu_bytes', { bytes: 41 }))
+  }
+  sairDaSala()
+  sala = { cod: 'outra' }
+  meuId = 'cccc0003'`)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(batches.map(b => b.url), ['/telemetria?sala=galm', '/telemetria?sala=galm'])
+  assert.ok(batches.some(b => b.events.some(e => e.evento === 'relay_final')))
+  const last = batches.flatMap(b => b.events).find(e => e.evento === 'sfu_bytes')
+  assert.deepEqual([last.evento, last.eu, last.bytes], ['sfu_bytes', 'aaaa0001', 41])
+})
+
+test('concurrent microphone changes replace the sender in order', async () => {
+  const f = fixture()
+  let opened = 0
+  f.state.openMic = async () => ({
+    stream: f.run("new MediaStream([{ kind: 'audio', readyState: 'live' }])"),
+    id: ++opened, setMuted() {}, parar() {},
+  })
+  await f.run('getMic()')
+  const started = Promise.withResolvers(), resume = Promise.withResolvers()
+  const replacements = []
+  f.run('transporte').substituir = async (_, track) => {
+    replacements.push(track)
+    started.resolve()
+    await resume.promise
+  }
+  const first = f.run('reopenMic()')
+  await started.promise
+  const second = f.run('reopenMic()')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(replacements.length, 1)
+  resume.resolve()
+  await Promise.all([first, second])
+  assert.equal(replacements.length, 2)
+  assert.equal(f.run('mic.id'), 3)
+  assert.equal(f.run('micSource.track'), replacements[1])
 })

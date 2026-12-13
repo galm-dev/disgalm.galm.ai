@@ -11,8 +11,8 @@ import { TAG_MESH, TAG_SFU, TAXA_TURN, TTL_TURN_S, autorizarCom, coletarUso, rel
   from './orcamento.js'
 
 export { Orcamento } from './orcamento.js'
-import { CAPACITY, catalogo, callApi, endCall, clearPerson, novoEstado, operar, rotaSfu,
-  rehearsalRoom } from './sfu.js'
+import { CAPACITY, catalogo, callApi, endCall, retryClosures, clearPerson, novoEstado, operar, rotaSfu,
+  rehearsalRoom, sfuConfigured } from './sfu.js'
 
 const MAX = 4  // in mesh each person uploads to the other 3; beyond that upload cannot keep up
 const INVITE_SECONDS = 24 * 60 * 60
@@ -161,7 +161,10 @@ export class Sala extends DurableObject {
       autor,
       presentes: new Set(this.#peers().filter(p => p.a.modo === 'sfu').map(p => p.a.id)),
       carregar: () => this.#estadoSfu(),
-      salvar: est => this.ctx.storage.put('sfu', est),
+      salvar: async est => {
+        await this.ctx.storage.put('sfu', est)
+        if (est.fechamentos) await this.#alarme(est)
+      },
       api: (metodo, caminho, corpo) => callApi(this.env, metodo, caminho, corpo),
       registrar: (evento, fields) => this.#registrar(evento, { sala, ...fields }),
       difundir: est => {
@@ -232,13 +235,16 @@ export class Sala extends DurableObject {
     for (const p of this.#peers(except)) this.#envia(p.ws, { t: 'peer-left', id, volta })
   }
 
-  async #alarme() {
-    const exp = this.#peers().map(p => p.a.exp).filter(Number.isFinite)
-    if (exp.length) await this.ctx.storage?.setAlarm(Math.min(...exp) * 1000)
+  async #alarme(est) {
+    if (!est && sfuConfigured(this.env)) est = await this.#estadoSfu()
+    const times = this.#peers().map(p => p.a.exp * 1000).filter(Number.isFinite)
+    for (const entry of Object.values(est?.fechamentos || {})) times.push(entry.retry)
+    if (times.length) await this.ctx.storage?.setAlarm(Math.min(...times))
     else await this.ctx.storage?.deleteAlarm()
   }
 
   async alarm() {
+    await retryClosures(this.#contextoSfu({}, null), await this.#estadoSfu())
     const agora = Math.floor(Date.now() / 1000)
     for (const p of this.#peers()) {
       if (p.a.exp > agora) continue
@@ -381,9 +387,10 @@ export class Sala extends DurableObject {
       sfu = novoEstado(wantsSfu ? 'sfu' : 'mesh', crypto.randomUUID().slice(0, 8))
       // The reason applies to the whole call: later joiners are notified too.
       if (aviso) sfu.aviso = aviso
+      const close = previous && endCall(previous, sfu, Date.now())
       await this.ctx.storage.put('sfu', sfu)
-      if (previous?.modo === 'sfu') {
-        const tarefa = endCall(this.#contextoSfu({ id }, sala), previous).catch(e => console.log('sfu:', e.message))
+      if (close) {
+        const tarefa = close(this.#contextoSfu({ id }, sala)).catch(e => console.log('sfu:', e.message))
         if (this.ctx.waitUntil) this.ctx.waitUntil(tarefa)
       }
     }

@@ -27,6 +27,7 @@ const LIMITS = { sessoesPorPessoa: 2, fontesPorPessoa: 8, assinaturasPorSessao: 
 // Its deadline is checked on the next operation, without a timer, so a client
 // that disappears cannot hold the session forever.
 const DEADLINE_MS = 15_000
+const CLOSE_RETRY_MS = 30_000
 
 export const sfuRooms = env => new Set(String(env?.SFU_SALAS || '')
   .split(/[\s,]+/).map(s => s.trim().toLowerCase()).filter(Boolean))
@@ -92,13 +93,47 @@ export async function callApi(env, metodo, caminho, corpo) {
   }
 }
 
-// Force-close known session tracks: someone who left no longer responds.
-async function forceClose(c, sid, mids, motivo) {
-  if (!mids.length) return
-  const r = await c.api('PUT', `/sessions/${sid}/tracks/close`, { tracks: mids.map(mid => ({ mid })), force: true })
-  // 410 session_error: the SFU session already ended (browser closed the
-  // connection), along with its tracks. This is enough for cleanup.
-  if (!r.ok && !(r.status === 410 && r.json.errorCode === 'session_error')) c.registrar('sfu_api_erro', { op: 'fechar_forcado', motivo, status: r.status, codigo: r.json.errorCode ?? null })
+// Persist the MIDs outside the live catalog before contacting the SFU.
+// A room can hibernate or start a new call while the old tracks still send.
+function queueClose(est, sid, motivo, now) {
+  const { dono, mids } = est.sessoes[sid]
+  for (const [key, p] of Object.entries(est.pubs)) if (p.sessao === sid) delete est.pubs[key]
+  delete est.sessoes[sid]
+  est.fechamentos ??= {}
+  est.fechamentos[sid] = { dono, motivo, mids: Object.keys(mids), retry: now + CLOSE_RETRY_MS }
+}
+
+const closed = item => item && (!item.errorCode || item.errorCode === 'close_track_error')
+
+async function forceClose(c, sid, { dono, motivo, mids }) {
+  let pending = []
+  if (mids.length) {
+    const r = await c.api('PUT', `/sessions/${sid}/tracks/close`, { tracks: mids.map(mid => ({ mid })), force: true })
+    // Only the SFU can confirm session expiry. A room token expiring does not stop media.
+    if (!(r.status === 410 && r.json.errorCode === 'session_error')) {
+      const items = r.ok && Array.isArray(r.json.tracks) ? r.json.tracks : []
+      pending = mids.filter(mid => !closed(items.find(t => t.mid === mid)))
+      if (pending.length) c.registrar('sfu_api_erro', { op: 'fechar_forcado', motivo, status: r.status, codigo: r.json.errorCode ?? null })
+    }
+  }
+  if (!pending.length) await c.orcamento.liberar({ prefixo: `sfu:${sid}:` })
+  const est = await c.carregar()
+  const entry = est?.fechamentos?.[sid]
+  if (!entry) return
+  if (pending.length) {
+    entry.mids = pending
+    entry.retry = c.agora() + CLOSE_RETRY_MS
+  } else {
+    delete est.fechamentos[sid]
+    if (!Object.keys(est.fechamentos).length) delete est.fechamentos
+    c.registrar('sfu_sessao_fechada', { id: dono, sessao: sid.slice(0, 8), motivo, mids: mids.length })
+  }
+  await c.salvar(est)
+}
+
+export async function retryClosures(c, est) {
+  for (const [sid, entry] of Object.entries(est?.fechamentos || {}))
+    if (entry.retry <= c.agora()) await forceClose(c, sid, entry)
 }
 
 // ---------- operations ----------
@@ -123,9 +158,10 @@ export async function operar(c, op, corpo) {
 
   const agora = c.agora()
   const pendente = s.pend && s.pend.ate > agora
+  if (s.ocupada?.ate > agora) return erro(409, 'sessão ocupada')
   if (op === 'renegociar') {
     if (!pendente) return erro(409, 'nada a renegociar')
-  } else if (pendente || (s.ocupada && s.ocupada.ate > agora)) return erro(409, 'sessão ocupada')
+  } else if (pendente) return erro(409, 'sessão ocupada')
 
   const fn = { publicar, assinar, renegociar, fechar }[op]
   return fn(c, est, sid, corpo)
@@ -133,8 +169,8 @@ export async function operar(c, op, corpo) {
 
 // Mark the session busy before the external call and return reloaded state
 // afterward. null means the session disappeared in the meantime (person left).
-async function hold(c, est, sid, op) {
-  est.sessoes[sid].ocupada = { op, ate: c.agora() + DEADLINE_MS }
+async function hold(c, est, sid, op, id) {
+  est.sessoes[sid].ocupada = { op, id, ate: c.agora() + DEADLINE_MS }
   await c.salvar(est)
 }
 async function soltar(c, sid) {
@@ -278,12 +314,14 @@ async function assinar(c, est, sid, corpo) {
 
 async function renegociar(c, est, sid, corpo) {
   if (!validSdp(corpo.sdp, 'answer')) return erro(400, 'resposta inválida')
-  await hold(c, est, sid, 'renegociar')
+  const id = crypto.randomUUID()
+  await hold(c, est, sid, 'renegociar', id)
   const r = await c.api('PUT', `/sessions/${sid}/renegotiate`, { sessionDescription: corpo.sdp })
-  const { est: depois, s: s2 } = await soltar(c, sid)
+  const depois = await c.carregar()
+  const s2 = depois?.sessoes?.[sid]
   if (!s2) return erro(410, 'sessão encerrada')
-  // A rejected answer invalidates the entire session. Release its budget
-  // here even if the browser disappears before it can send encerrar.
+  if (s2.ocupada?.id !== id || s2.ocupada.ate <= c.agora()) return erro(409, 'operação expirada')
+  s2.ocupada = null
   if (!r.ok) {
     await encerrar(c, depois, sid)
     return apiError(c, 'renegociar', r)
@@ -325,7 +363,7 @@ async function fechar(c, est, sid, corpo) {
   const resultado = mids.map(mid => {
     const item = items.find(t => t.mid === mid)
     // close_track_error: it no longer exists. This suffices for cleanup.
-    const fechado = item && (!item.errorCode || item.errorCode === 'close_track_error')
+    const fechado = closed(item)
     if (fechado && s2.mids[mid]?.tipo === 'sub') released.push(signatureRef(sid, s2.mids[mid].dono, s2.mids[mid].fonte))
     if (fechado) delete s2.mids[mid]
     return { mid, ...(!fechado && { erro: String(item?.errorCode || r.json.errorCode || 'sem resultado') }) }
@@ -337,53 +375,35 @@ async function fechar(c, est, sid, corpo) {
 }
 
 async function encerrar(c, est, sid) {
-  const mids = Object.keys(est.sessoes[sid].mids)
   // Closing a subscriber alone must not trigger another catalog-based retry.
   const mudou = Object.values(est.pubs).some(p => p.sessao === sid)
-  removeSession(est, sid)
+  queueClose(est, sid, 'encerrar', c.agora())
   if (mudou) est.versao++
   await c.salvar(est)
   if (mudou) c.difundir(est)
-  c.registrar('sfu_sessao_fechada', { id: c.autor.id, sessao: sid.slice(0, 8), motivo: 'encerrar', mids: mids.length })
-  await forceClose(c, sid, mids, 'encerrar')
-  await c.orcamento.liberar({ prefixo: `sfu:${sid}:` })
+  await forceClose(c, sid, est.fechamentos[sid])
   return resposta(200, {})
 }
 
-function removeSession(est, sid) {
-  const s = est.sessoes[sid]
-  for (const [chave, p] of Object.entries(est.pubs)) if (p.sessao === sid) delete est.pubs[chave]
-  delete est.sessoes[sid]
-  return s
-}
-
-// Person left permanently (Sair, F5, expired access, ghost): remove their
-// sources from the catalog and force-close sessions because they will not send
-// a closing offer. An outage expecting resumption does not come through here.
+// A resumable outage does not come through here.
 export async function clearPerson(c, id, motivo) {
   const est = await c.carregar()
   if (est?.modo !== 'sfu') return
-  const fechar = []
-  for (const [sid, s] of Object.entries(est.sessoes))
-    if (s.dono === id) fechar.push([sid, Object.keys(removeSession(est, sid).mids)])
-  if (!fechar.length) return
+  const ids = Object.keys(est.sessoes).filter(sid => est.sessoes[sid].dono === id)
+  if (!ids.length) return
+  for (const sid of ids) queueClose(est, sid, motivo, c.agora())
   est.versao++
   await c.salvar(est)
   c.difundir(est)
-  for (const [sid, mids] of fechar) {
-    c.registrar('sfu_sessao_fechada', { id, sessao: sid.slice(0, 8), motivo, mids: mids.length })
-    await forceClose(c, sid, mids, motivo)
-    await c.orcamento.liberar({ prefixo: `sfu:${sid}:` })
-  }
+  for (const sid of ids) await forceClose(c, sid, est.fechamentos[sid])
 }
 
-// New call (empty room): force-close what remains from the previous one.
-export async function endCall(c, est) {
-  for (const [sid, s] of Object.entries(est?.sessoes || {})) {
-    const mids = Object.keys(s.mids)
-    c.registrar('sfu_sessao_fechada', { id: s.dono, sessao: sid.slice(0, 8), motivo: 'chamada_nova', mids: mids.length })
-    await forceClose(c, sid, mids, 'chamada_nova')
-    await c.orcamento.liberar({ prefixo: `sfu:${sid}:` })
+export function endCall(previous, next, now) {
+  const ids = Object.keys(previous.sessoes)
+  for (const sid of ids) queueClose(previous, sid, 'chamada_nova', now)
+  if (previous.fechamentos) next.fechamentos = previous.fechamentos
+  return async c => {
+    for (const sid of ids) await forceClose(c, sid, next.fechamentos[sid])
   }
 }
 

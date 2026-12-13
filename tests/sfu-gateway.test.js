@@ -550,3 +550,85 @@ test('a rejected SFU answer closes the reservation even without a client cleanup
   assert.equal(reservas().length, 1)
   assert.ok(Number.isFinite(reservas()[0].fim))
 })
+
+async function pendingAnswer() {
+  const s = montar()
+  const a = await s.entra({ sub: 'a' }), b = await s.entra({ sub: 'b' })
+  await publishMic(s, a)
+  const sessao = await publishMic(s, b)
+  await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'mic-1' }] })
+  return { s, b, sessao, answer: () => s.pede(b, 'renegociar', { sessao, sdp: resposta }) }
+}
+
+test('failed forced close retains budget across hibernation and partial MID failures', async t => {
+  const { s, b, sessao, answer } = await pendingAnswer()
+  const reservation = () => Object.values(orcamento.storage.saved.get('reservas'))[0]
+  const original = fetch
+  let failure = 'network'
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.endsWith('/renegotiate') || failure === 'network') throw Error('offline')
+    if (failure === 'partial') return Response.json({ tracks: [{ mid: '0' }, { mid: '10', errorCode: 'internal_error' }] })
+    return original(url, init)
+  })
+  assert.equal((await answer()).status, 502)
+  assert.equal((await s.storage.get('sfu')).pubs[b.id + '/mic-1'], undefined)
+  assert.equal(reservation().fim, null)
+  assert.ok(s.storage.alarmAt < Date.now() + 60000)
+  let now = s.storage.alarmAt
+  t.mock.method(Date, 'now', () => now)
+  const wake = () => montar({ storage: s.storage }).alarm()
+  failure = 'partial'
+  await wake()
+  assert.equal(reservation().fim, null)
+  assert.ok(s.storage.alarmAt > now)
+  now = s.storage.alarmAt
+  failure = null
+  await wake()
+  assert.deepEqual(api.chamadas.at(-1).corpo.tracks, [{ mid: '10' }])
+  assert.ok(Number.isFinite(reservation().fim))
+})
+
+for (const expired of [false, true]) test('renegotiation respects operation ownership, expired=' + expired, async t => {
+  const { s, sessao, answer } = await pendingAnswer()
+  const started = Promise.withResolvers(), resume = Promise.withResolvers()
+  const original = fetch
+  let attempts = 0
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!url.endsWith('/renegotiate') || ++attempts > 1) return original(url, init)
+    started.resolve()
+    return resume.promise
+  })
+  const first = answer()
+  await started.promise
+  if (expired) {
+    const est = await s.storage.get('sfu')
+    est.sessoes[sessao].ocupada.ate = 0
+    await s.storage.put('sfu', est)
+  }
+  const duplicate = await answer()
+  resume.resolve(expired ? Response.json({ errorCode: 'late' }) : Response.json({}))
+  const result = await first
+  assert.equal(duplicate.status, expired ? 200 : 409)
+  assert.equal(attempts, expired ? 2 : 1)
+  assert.equal(result.status, expired ? 409 : 200)
+  assert.equal((await s.storage.get('sfu')).sessoes[sessao].pend, null)
+})
+
+test('a new call retains pending closures until the SFU confirms session expiry', async t => {
+  const { s, b, sessao } = await pendingAnswer()
+  const reservation = () => Object.values(orcamento.storage.saved.get('reservas'))[0]
+  api.falhar = path => path.endsWith('/tracks/close')
+  await s.webSocketClose(b, 1000)
+  const next = montar({ storage: s.storage })
+  await next.entra({ cap: null })
+  await next.esperar()
+  assert.equal(reservation().fim, null)
+  const now = s.storage.alarmAt
+  t.mock.method(Date, 'now', () => now)
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.ok(url.endsWith('/' + sessao + '/tracks/close'))
+    return Response.json({ errorCode: 'session_error' }, { status: 410 })
+  })
+  await next.alarm()
+  assert.ok(Number.isFinite(reservation().fim))
+})

@@ -542,7 +542,7 @@
     }
 
     const micMuted = () => mutedByUser || surdo
-    const pendingMics = new Set()
+    let pendingMic = null, micChanges = Promise.resolve()
     async function openMic() {
       const aberto = await disgalmRuido.abrir(undefined, e => log(`RNNoise indisponível (${e.name}: ${e.message}) — usando o filtro do navegador`), micMuted())
       log(`microfone: ${aberto.dispositivo.rotulo || 'sem nome'}, supressão de ruído ${aberto.modo}`)
@@ -551,6 +551,9 @@
 
     let stopLocalMeter
     function stopMic() {
+      micChanges = Promise.resolve()
+      pendingMic?.parar()
+      pendingMic = null
       stopLocalMeter?.()
       stopLocalMeter = null
       if (micSource) { transporte.parar(micSource); fontes.fechar(micSource) }
@@ -598,22 +601,33 @@
       await reopenMic()
     }
 
-    async function reopenMic() {
-      if (!micStream) return
+    function reopenMic() {
+      const source = micSource
+      if (!source) return
+      const change = micChanges.then(() => replaceMic(source))
+      micChanges = change.catch(() => {})
+      return change
+    }
+
+    async function replaceMic(source) {
+      if (source !== micSource) return
       stopMicTest()
       const old = mic
       const novo = await openMic()
-      const tNew = novo.stream.getAudioTracks()[0]
-      novo.setMuted(micMuted())
-      if (micSource) {
-        pendingMics.add(novo)
-        try {
-          await transporte.substituir(micSource, tNew)
-          fontes.substituir(micSource, tNew, novo.stream)
-        } catch (e) {
-          novo.parar()
-          throw e
-        } finally { pendingMics.delete(novo) }
+      if (source !== micSource) return novo.parar()
+      pendingMic = novo
+      try {
+        const track = novo.stream.getAudioTracks()[0]
+        novo.setMuted(micMuted())
+        await transporte.substituir(source, track)
+        if (source !== micSource) return // stopMic already stopped the pending capture.
+        fontes.substituir(source, track, novo.stream)
+      } catch (e) {
+        if (source !== micSource) return
+        novo.parar()
+        throw e
+      } finally {
+        if (pendingMic === novo) pendingMic = null
       }
       mic = novo
       micStream = novo.stream
@@ -2135,6 +2149,7 @@
       endScreenCycles('saida_da_sala')
       transporte.relatarUso()
       telemetria('saiu_da_sala')
+      transporte.sair()
       sendTelemetry()
       const s = ws
       sala = null
@@ -2143,7 +2158,6 @@
       clearTimeout(iceRenewal)
       iceFailures = 0
       try { s?.close(1000, 'saiu') } catch {}
-      transporte.sair()
       meuId = null
       fontes.definirDono(null)
       tentativas = 0
@@ -2440,7 +2454,7 @@
     function applyAudioSettings() {
       const mudo = micMuted()
       mic?.setMuted(mudo)
-      for (const pending of pendingMics) pending.setMuted(mudo)
+      pendingMic?.setMuted(mudo)
       $('b-mic').classList.toggle('cortado', mudo)
       if (!$('b-mic').disabled) controle('b-mic', mudo ? 'Ativar microfone' : 'Silenciar microfone')
       $('b-surdo').classList.toggle('cortado', surdo)
