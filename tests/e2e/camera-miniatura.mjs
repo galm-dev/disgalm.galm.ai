@@ -101,7 +101,7 @@ try {
   await B.page.locator('#v-palco-mini').click()
 
   // Camera disabled during screen: no stopped camera on the sender's stage.
-  await A.page.locator('#v-palco-mini').click()          // câmera no centro antes de desligar
+  await A.page.locator('#v-palco-mini').click()          // camera centered before turning off
   await A.run('pararCam()')
   r = await quando(A, 'local', v => !v.tile?.mini && noMiniOnStage(v) && !v.camNoCentro)
   passo('Ana desliga a câmera: a tela volta ao centro e a miniatura some', r.ok, r.v)

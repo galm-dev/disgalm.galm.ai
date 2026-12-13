@@ -348,7 +348,7 @@ test('permanent departure cleans the catalog and force-closes; resumable outage 
   const b = await s.entra({ sub: 'pessoa-b' })
   const sessao = await publishMic(s, a)
 
-  await s.webSocketClose(a, 1006)          // queda: deve voltar com o mesmo id
+  await s.webSocketClose(a, 1006)          // drop: should return with the same id
   await s.esperar()
   assert.equal(b.ultima('sfu').fontes.length, 1)
   assert.ok(!api.chamadas.some(c => c.caminho.endsWith('/tracks/close')))
@@ -370,7 +370,7 @@ test('an emptied room opens a new call and closes leftovers from the previous on
   const a = await s.entra({ sub: 'pessoa-a' })
   const sessao = await publishMic(s, a)
   const chamada = (await s.storage.get('sfu')).chamada
-  a.fechado = [1006, 'rede']                // some sem webSocketClose
+  a.fechado = [1006, 'rede']                // disappears without webSocketClose
   const b = await s.entra({ sub: 'pessoa-b' })
   await s.esperar()
   const est = await s.storage.get('sfu')

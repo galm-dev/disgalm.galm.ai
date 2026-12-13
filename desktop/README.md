@@ -68,7 +68,7 @@ It follows the t3code model (`docs/estudo-t3code-distribuicao.md`).
 | Channel | When released | Version | Feed |
 |---|---|---|---|
 | Nightly | Scheduled hourly, only with a new `master` commit and 6 h since the last release. Also available by manual dispatch. | `0.5.0-nightly.AAAAMMDD.N` (prerelease) | `nightly*.yml` |
-| Stable | Manual dispatch with `canal=stable`, rebuilding the last nightly commit, or a pushed `v<versão>` tag | `0.5.0` | `latest*.yml` |
+| Stable | Manual dispatch with `canal=stable`, rebuilding the last nightly commit, or a pushed `v<version>` tag | `0.5.0` | `latest*.yml` |
 
 - **Release a stable:** bump `version` in `desktop/package.json`, wait for a
   nightly with that code and run the workflow with `canal=stable`.

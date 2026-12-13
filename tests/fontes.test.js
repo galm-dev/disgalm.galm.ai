@@ -370,7 +370,7 @@ test('a track arriving with another stream before removal does not leave the old
     assert.equal(r.pessoa().telas.has(old), false, old)
     assert.equal(r.pessoa().cam.getVideoTracks().length, 0, old)
     assert.equal(r.pessoa().telas.get('S2').getVideoTracks()[0], t, old)
-    assert.equal(r.pessoa().telas.get('S3').getVideoTracks()[0], u, old)  // a independente fica
+    assert.equal(r.pessoa().telas.get('S3').getVideoTracks()[0], u, old)  // the independent one remains
   }
 })
 

@@ -1,269 +1,270 @@
-# Regressão da separação entre captura, pessoa e transporte
+# Regression: separation of capture, person and transport
 
-Fase 0 da migração para SFU: a malha saiu do `index.html` para
-`public/transporte-mesh.js`, atrás do contrato de `public/transporte.js`, e as
-fontes ganharam registro próprio (`public/fontes.js`). O comportamento da malha
-deve ser o mesmo de antes. O que muda para quem está na sala:
+Phase 0 of the SFU migration moved mesh from `index.html` to
+`public/transporte-mesh.js` behind the `public/transporte.js` contract and gave
+sources their own registry (`public/fontes.js`). Mesh behavior should remain
+the same. Changes visible to room participants:
 
-- O anúncio de estado leva `fontes`: `[{ id, tipo, geracao, stream, tela? }]`.
-  Os campos antigos (`idsTelas`, `streamId`, `idTela2`, `idCam`) continuam, e
-  quem recebe ainda classifica por eles. Clientes anteriores ignoram `fontes`.
-- O anúncio de estado não leva mais `de` (id da conexão). Só descrição e
-  candidatos o usam, e quem recebe trata o estado antes de olhar `de`.
-- O relatório de diagnóstico grava `qualidade` como `{ captura, envio }`.
+- The state announcement carries `fontes`: `[{ id, tipo, geracao, stream, tela? }]`.
+  The old fields (`idsTelas`, `streamId`, `idTela2`, `idCam`) remain, and
+  receivers still classify by them. Older clients ignore `fontes`.
+- State announcements no longer carry `de` (connection id). Only descriptions
+  and candidates use it; receivers handle state before checking `de`.
+- The diagnostic report records `qualidade` as `{ captura, envio }`.
 
-O protocolo com o Worker não mudou.
+The Worker protocol did not change.
 
-## Automático
+## Automated
 
-`node --test tests/*.test.js` cobre o contrato (`tests/transporte.test.js`), o
-registro de fontes e a passagem captura → registro → transporte → anúncio
-(`tests/fontes.test.js`), além dos testes de reconexão, telemetria e
-estatísticas, que agora carregam os scripts na ordem da página
-(`tests/cliente.js`).
+`node --test tests/*.test.js` covers the contract (`tests/transporte.test.js`),
+the source registry and capture → registry → transport → announcement flow
+(`tests/fontes.test.js`), plus reconnection, telemetry and statistics tests,
+which now load scripts in page order (`tests/cliente.js`).
 
-`tests/e2e/malha.mjs` roda o roteiro abaixo em 3 a 4 contextos do Chromium
-headless, com câmera e microfone falsos do Chromium, uma tela falsa (canvas) e
-som estéreo falso (440 Hz à esquerda e 660 Hz à direita). Ele usa a Sala de
-produção no `wrangler dev` de `desktop/teste/e2e` e o login de membro fixo.
-Como as instruções estão no cabeçalho do arquivo, ele fica fora do
-`node --test`. O filtro de ruído vai em `navegador`, porque sem gesto o
-AudioWorklet não sai do lugar no headless; a captura não é o que está em teste.
+`tests/e2e/malha.mjs` runs the procedure below in 3 to 4 headless Chromium
+contexts, with Chromium's fake camera and microphone, a fake screen (canvas),
+and fake stereo sound (440 Hz left and 660 Hz right). It uses production Sala
+in `desktop/teste/e2e`'s `wrangler dev` and a fixed member login. Instructions
+are in the file header, so it is excluded from `node --test`. Noise filtering is
+set to `navegador` because without a gesture the AudioWorklet does not start in
+headless mode; capture is not under test.
 
-## Roteiro
+## Procedure
 
-| # | Passo | Esperado |
+| # | Step | Expected |
 |---|---|---|
-| 1 | A, B e C entram | todos os pares `connected`; canal `telemetria` aberto; um polite e um impolite por par |
-| 2 | A compartilha tela com som, liga câmera, fala | B e C veem a tela, a câmera em miniatura, a voz e o som; `fontes` de A traz `tela-video` e `tela-audio` com o mesmo `tela` |
-| 3 | B baixa o volume da tela de A | só o `<audio>` da tela muda; a voz fica em 1 |
-| 4 | A adiciona outra tela | B tem duas telas para escolher no palco |
-| 5 | A recaptura | mesmo número de transceivers e o mesmo SDP remoto em B; quadros continuam; `geracao` 2 nas fontes da primeira tela, ids iguais |
-| 6 | A para a primeira tela e depois a câmera | B fica com uma tela e sem câmera; as fontes somem do anúncio |
-| 7 | D entra tarde | D recebe a tela e a voz de A |
-| 8 | B e C ligam a câmera ao mesmo tempo | as duas câmeras chegam dos dois lados; quem é impolite pode registrar `oferta_ignorada` |
-| 9 | C perde o WebSocket | C volta com o mesmo id; a mídia de A segue sem recriar o par |
-| 10 | B dá F5 | B volta com id novo e os outros recriam o par com ele; B recebe a tela de A |
-| 11 | D fecha a aba | some dos outros |
-| 12 | telemetria | `par_criado`, `ice`, `conexao`, `track`, `video_classificado`, `video`, `caminho` chegam ao `/telemetria` |
+| 1 | A, B and C join | all peers `connected`; `telemetria` channel open; one polite and one impolite per pair |
+| 2 | A shares screen with sound, enables camera and speaks | B and C see the screen and camera thumbnail and hear voice and sound; A's `fontes` contains `tela-video` and `tela-audio` with the same `tela` |
+| 3 | B lowers A's screen volume | only the screen `<audio>` changes; voice stays at 1 |
+| 4 | A adds another screen | B has two screens to choose from on the stage |
+| 5 | A recaptures | same transceiver count and remote SDP at B; frames continue; `geracao` 2 for the first screen's sources, same ids |
+| 6 | A stops the first screen, then the camera | B has one screen and no camera; sources disappear from the announcement |
+| 7 | D joins late | D receives A's screen and voice |
+| 8 | B and C enable cameras simultaneously | both cameras arrive on both sides; the impolite side may log `oferta_ignorada` |
+| 9 | C loses WebSocket | C returns with the same id; A's media continues without recreating the peer |
+| 10 | B refreshes | B returns with a new id and others recreate the peer; B receives A's screen |
+| 11 | D closes the tab | disappears for the others |
+| 12 | telemetry | `par_criado`, `ice`, `conexao`, `track`, `video_classificado`, `video`, `caminho` arrive at `/telemetria` |
 
-## Rodado em 02/10/2026 (Mac, Chromium 1243 headless, `wrangler dev`)
+## Run on 02/10/2026 (Mac, headless Chromium 1243, `wrangler dev`)
 
-Rodei o roteiro na malha nova e, para comparar, num `git archive` da base
-`c8aed08` servido pelo mesmo harness.
+The procedure ran on the new mesh and, for comparison, on a `git archive` of
+base `c8aed08` served by the same harness.
 
-- Malha nova: 6 rodadas, sem erro de página. Os passos 1 a 6, 8, 9, 11 e 12
-  passaram em todas. Na primeira rodada, os passos 5 e 12 falharam por erro do
-  próprio roteiro: contava estatísticas logo depois da segunda tela e lia a
-  fila de telemetria já esvaziada pelo envio. O roteiro foi corrigido. Os
-  passos 7 ou 10 falharam em 2 rodadas.
-- Base `c8aed08`: 3 rodadas. Os passos 7 ou 10 falharam em 2 rodadas, com a
-  mesma assinatura.
+- New mesh: 6 rounds, no page errors. Steps 1–6, 8, 9, 11 and 12 passed in
+  all rounds. In the first round steps 5 and 12 failed due to the procedure
+  itself: it counted statistics immediately after the second screen and read
+  the telemetry queue after sending had emptied it. The procedure was fixed.
+  Step 7 or 10 failed in 2 rounds.
+- Base `c8aed08`: 3 rounds. Step 7 or 10 failed in 2 rounds with the same signature.
 
-A falha nos passos 7 e 10 é anterior a esta mudança. A ponta que compartilha
-é polite e fica em `have-local-offer`, com o transceiver de vídeo sem `mid`. A
-outra ponta processa a resposta à primeira oferta e a renegociação ao mesmo
-tempo: `receberSinal` é assíncrono e não tem fila. A renegociação chega
-enquanto `setRemoteDescription(answer)` ainda está pendente, e a ponta
-impolite a vê como colisão e a descarta. Ninguém oferece de novo. A correção
-provável é o `isSettingRemoteAnswerPending` do padrão de negociação perfeita,
-ou uma fila por par, mas ela muda comportamento e ficou fora desta fase.
-Corrigido em 04/10/2026 (seção abaixo).
+The step 7 and 10 failure predates this change. The sharing side is polite and
+remains in `have-local-offer`, with no `mid` on its video transceiver. The
+other side processes the answer to the first offer and renegotiation at the
+same time: `receberSinal` is asynchronous and has no queue. Renegotiation
+arrives while `setRemoteDescription(answer)` is pending; the impolite side
+sees a collision and discards it. Neither side offers again. A likely fix is
+`isSettingRemoteAnswerPending` from perfect negotiation, or a per-peer queue,
+but it changes behavior and was outside this phase. Fixed on 04/10/2026 (below).
 
-Também anterior: depois de parar a tela que levava som, o `<audio>` daquele som
-continua no receptor, mudo e classificado como `voz` (passo 6).
+Also pre-existing: after stopping the screen carrying sound, its `<audio>`
+remains at the receiver, muted and classified as `voz` (step 6).
 
-Corrigido depois: `removeTrack` no emissor só silencia o áudio no receptor,
-sem `ended`, como já acontecia com o vídeo. Cada pessoa guarda, por conexão,
-os streams já anunciados como tela; `classificar()` desliga o áudio de um
-stream desses que saiu do anúncio, mesmo quando a track chega depois do
-anúncio que o tirou. Se ele voltar ao anúncio, volta a valer. O que nunca foi
-tela continua voz, então cliente antigo ou sem anúncio não perde o microfone.
-Os `<audio>` recebidos nunca entram no DOM e `remove()` sozinho não os
-desliga: o descarte é sempre `pause()`, `srcObject = null` e `remove()`, na
-classificação, na troca de track do mesmo stream, no `ended` e na saída da
-pessoa. O anel de fala tem um medidor por pessoa, preso à entrada de voz:
-passa para a voz quando a tela chegou antes, e quem sai fecha o
-`AudioContext` e cancela o quadro. O medidor velho para por identidade da
-pessoa, não só pelo id. Coberto por `tests/audio-tela.test.js` (11 casos,
-com `paused`, `srcObject`, contextos e quadros observáveis; 10 falham com o
-`index.html` anterior) e por dois passos em `tests/e2e/malha.mjs`: parar a
-tela com som deixa só `voz`, e 3 ciclos de ligar e parar a tela com som não
-acumulam áudio. Sem a correção, cada ciclo deixa mais um `voz`
-(`voz,voz,voz` → `voz,voz,voz,voz,voz`).
+Fixed later: sender `removeTrack` only mutes audio at the receiver, without
+`ended`, as with video. Each person retains, per connection, streams previously
+announced as screen; `classificar()` turns off audio from such a stream removed
+from the announcement, even when the track arrives after its removal. If it is
+announced again, it becomes valid again. Anything never announced as screen
+remains voice, so an old client or one without an announcement keeps its mic.
+Received `<audio>` elements never enter the DOM and `remove()` alone does not
+turn them off: disposal always uses `pause()`, `srcObject = null` and `remove()`
+on classification, replacement of a track in the same stream, `ended`, and
+departure. The speaking ring has one meter per person bound to voice input: it
+switches to voice when screen arrived first; departure closes the `AudioContext`
+and cancels the frame. The old meter stops by person identity, not just id.
+Covered by `tests/audio-tela.test.js` (11 cases with observable `paused`,
+`srcObject`, contexts and frames; 10 fail with the previous `index.html`) and
+two steps in `tests/e2e/malha.mjs`: stopping screen with sound leaves only
+`voz`, and 3 start/stop cycles do not accumulate audio. Without the fix, each
+cycle leaves another `voz` (`voz,voz,voz` → `voz,voz,voz,voz,voz`).
 
-Volumes por pessoa: os volumes de voz e tela que escolhi para alguém, inclusive
-o 0 que a silencia, ficam em `volumesOf`, fora da mídia da pessoa. A chave é
-o hash da aba dela, que o servidor manda com o id em `welcome`, `peer-join` e
-`peer-back` (`abaHash`); sem o hash, o id. O F5 troca o id e mantém a aba, então
-a pessoa recriada (F5 dela, oferta de instância nova) reaproveita o mesmo objeto,
-e sair da sala esquece todos. A aba crua nunca sai do servidor: com ela, outro
-cliente substituiria a conexão da pessoa. Antes voltavam a 1 a cada recriação. Coberto em
-`tests/audio-tela.test.js`, com os sliders do tile pelo DOM, o volume 0, a
-recriação durante o surdo, o surdo sem track de mic, a reentrega da track de
-tela durante o surdo, a track sem stream, o medidor da track retirada que volta
-como voz e o `ended` da track reentregue depois da recriação (áudio e vídeo).
+Per-person volumes: the voice and screen volumes chosen for a person, including
+0 to mute them, live in `volumesOf` outside that person's media. The key is the
+tab hash sent by the server with the id in `welcome`, `peer-join` and
+`peer-back` (`abaHash`), or the id if no hash is available. Refresh changes
+the id but retains the tab, so a recreated person (their refresh or an offer
+from a new instance) reuses the object; leaving the room forgets all volumes.
+The raw tab never leaves the server: another client could use it to replace the
+person's connection. Previously volumes returned to 1 on each recreation.
+`tests/audio-tela.test.js` covers tile sliders through the DOM, volume 0,
+recreation while deafened, deafen without a mic track, redelivery of a screen
+track while deafened, a track without a stream, the removed track's meter
+returning as voice, and `ended` on a track redelivered after recreation (audio
+and video).
 
-Readmissão do mesmo stream: o áudio de tela retirado (ou que chega já
-retirado) fica num mapa de retirados da pessoa, sem `<audio>` e sem `stop()`,
-e sai no `ended` ou na recriação. Se o stream volta ao anúncio, a mesma track
-volta a tocar como tela, em qualquer ordem entre track e anúncio. No emissor
-atual isso não acontece: cada `adicionarTela` é um `getDisplayMedia` com
-stream novo, `recapturar` troca a track sem tirar o stream do anúncio, e
-`pararTela` tira a tela e para as tracks. A política cobre outra versão de
-cliente ou corrida de sinalização, e é a mesma que o vídeo vai seguir.
+Readmitting the same stream: removed screen audio (or audio arriving already
+removed) stays in the person's removed map without `<audio>` or `stop()`, and
+leaves on `ended` or recreation. If the stream is announced again, the same
+track plays as screen in either track/announcement order. This does not happen
+in the current sender: each `adicionarTela` calls `getDisplayMedia` for a new
+stream, `recapturar` replaces the track without removing the stream from the
+announcement, and `pararTela` removes the screen and stops its tracks. The
+policy covers another client version or signaling race, and video follows it too.
 
-Retenção: cada track tem no máximo uma associação vigente, contando o que
-toca e o que está retirado. A mesma track entregue com outro stream (outra
-tela ou voz) perde a associação antiga antes de ganhar a nova, então
-readmitir o stream antigo não a toca duas vezes, e cem streams com a mesma
-track deixam uma entrada só. O listener de `ended` é um por track. Tracks
-distintas retiradas ficam guardadas até o `ended` ou a recriação da pessoa:
-na malha, `removeTrack` remoto nem sempre dispara `ended`, então cem telas
-retiradas com tracks distintas deixam cem entradas. Não há teto global nem
-expiração por ora; um timeout poderia descartar uma tela que ainda vai ser
-readmitida. Nenhum caminho chama `stop()` numa track recebida.
+Retention: each track has at most one current association, including playing
+and removed tracks. The same track delivered with another stream (another screen
+or voice) loses its old association before the new one, so readmitting the old
+stream does not play it twice, and a hundred streams with the same track leave
+one entry. There is one `ended` listener per track. Distinct removed tracks
+remain until `ended` or person recreation: in mesh, remote `removeTrack` does
+not always fire `ended`, so a hundred removed screens with distinct tracks
+leave a hundred entries. There is currently no global ceiling or expiration; a
+timeout could discard a screen that will be readmitted. No path calls `stop()`
+on a received track.
 
-## Renegociação durante a resposta, 04/10/2026
+## Renegotiation during an answer, 04/10/2026
 
-`receberSinal` não tem fila: oferta que chega com `setRemoteDescription(answer)`
-pendente já não conta como colisão. É o `readyForOffer` da negociação
-perfeita: `p.respostaPendente` fica ligado só enquanto a resposta é aplicada
-(`finally`), e o navegador enfileira a oferta atrás dela. A oferta cruzada de
-verdade continua igual: impolite ignora, polite volta atrás e responde. Também
-não sinaliza mais a continuação de uma conexão que foi recriada enquanto
-esperava: ela mandaria a descrição da velha com o id da nova.
+`receberSinal` has no queue: an offer arriving while
+`setRemoteDescription(answer)` is pending no longer counts as a collision.
+This is perfect negotiation's `readyForOffer`: `p.respostaPendente` is set
+only while applying the answer (`finally`), and the browser queues the offer
+behind it. A real crossed offer behaves as before: impolite ignores it, polite
+rolls back and answers. A connection recreated while waiting also no longer
+signals its continuation, which would send the old description with the new id.
 
-`tests/transporte.test.js` cobre a corrida com um stub que enfileira as
-descrições e segura a resposta, nos dois papéis, mais a colisão real e a
-recriação no meio. Sem a correção, falham o caso impolite (aplica só
-`answer`, registra `oferta_ignorada`) e o da recriação (sinal a mais). O caso
-polite já passava; ele protege o comportamento.
+`tests/transporte.test.js` covers the race using a stub that queues descriptions
+and holds the answer, in both roles, plus real collision and recreation midway.
+Without the fix, the impolite case fails (only `answer` applied, logs
+`oferta_ignorada`) as does recreation (extra signal). The polite case already
+passed and protects existing behavior.
 
-Os passos 7 e 10 de `tests/e2e/malha.mjs` agora exigem, do lado de quem
-compartilha, conexão `stable`, vídeo com `mid` e quadros crescendo no
-receptor. Rodado no Mac com load de 34 a 58 (Chromium 1243 headless,
-`wrangler dev`):
+Steps 7 and 10 of `tests/e2e/malha.mjs` now require a `stable` connection on
+the sharing side, video with `mid`, and increasing receiver frames. Run on Mac
+with load 34–58 (headless Chromium 1243, `wrangler dev`):
 
-- Roteiro inteiro, uma vez: o passo 7 passou. O passo 10 falhou por leitura
-  cedo demais: a tela já estava viva e os quadros subindo (0 → 28), mas Ana
-  ainda estava em `have-local-offer`. Agora o roteiro espera a negociação.
-- Só entrada tardia e F5, 3 voltas com espera: 6 de 6, nos dois papéis,
-  todas `stable`, com `mid` e quadros crescendo (4 a 9 s até estabilizar).
-- O passo 3 (câmera de Ana em B e C) falhou em 2 de 3 rodadas com a correção
-  e passou na única rodada da base `ed1a0ea`. Do lado de Ana, a negociação
-  estava `stable`, com `mid` nas duas trilhas de vídeo e sem
-  `oferta_ignorada`. A causa provável está na sala, não no transporte.
-  `alternarCam` publica a câmera e só anuncia `idCam` depois de
-  `await listCams()`. Se a track chega antes, `classificarVideo` a toma por
-  fonte não anunciada e a apaga. Ela não volta quando o anúncio chega. Na
-  rodada aprovada, a track chegou depois do anúncio (`eCam: true`). A
-  thread do áudio viu a mesma falha numa worktree sem esta correção: a
-  corrida é anterior, e a base passava por sorte de tempo.
+- Entire procedure once: step 7 passed. Step 10 failed because it read too
+  early: the screen was live and frames increasing (0 → 28), but Ana was still
+  in `have-local-offer`. The procedure now waits for negotiation.
+- Late entry and refresh only, 3 rounds with wait: 6 of 6 in both roles, all
+  `stable`, with `mid` and increasing frames (4 to 9 s to stabilize).
+- Step 3 (Ana's camera at B and C) failed in 2 of 3 rounds with the fix and
+  passed the only base `ed1a0ea` round. Ana's negotiation was `stable`, with
+  `mid` on both video tracks and no `oferta_ignorada`. The likely cause is in
+  the room, not transport. `alternarCam` publishes the camera and announces
+  `idCam` only after `await listCams()`. If the track arrives first,
+  `classificarVideo` treats it as an unannounced source and deletes it. It does
+  not return when the announcement arrives. In the passing round the track
+  arrived after the announcement (`eCam: true`). The audio thread saw the same
+  failure in a worktree without this fix: the race predates it and the base
+  passed by timing luck.
 
-## Câmera que chega antes do anúncio, 04/10/2026
+## Camera arriving before announcement, 04/10/2026
 
-Somando as rodadas, o passo 3 falhou em 6 de 7 com a correção acima e
-passou em 3 de 3 na base. A track não anunciada não é mais apagada:
-`classificarVideo` a deixa em `p.videos` sem mostrar, e o anúncio que chega
-depois a promove a câmera ou tela. Só sai o vídeo que já foi anunciado e
-saiu do anúncio (`p.videosAnunciados`), o que mantém a limpeza de câmera e
-tela paradas. O caminho de áudio não mudou.
+Across rounds, step 3 failed in 6 of 7 with the fix above and passed 3 of 3 on
+the base. An unannounced track is no longer deleted: `classificarVideo` leaves
+it hidden in `p.videos`, and the later announcement promotes it to camera or
+screen. Only video previously announced and removed from the announcement is
+removed (`p.videosAnunciados`), preserving cleanup of stopped cameras and
+screens. The audio path did not change.
 
-`tests/fontes.test.js` monta o receptor e entrega a track da câmera antes do
-anúncio com `idCam`. Sem a correção, a câmera nunca aparece.
+`tests/fontes.test.js` constructs the receiver and delivers the camera track
+before the `idCam` announcement. Without the fix the camera never appears.
 
-E2E focado, uma vez (load de 21 a 36): passo 3 e mais 5 voltas de desligar e
-religar a câmera, 12 de 12 em Bia e Caio. Entrada tardia e F5, 2 voltas, 4
-de 4 `stable`, com `mid` e quadros crescendo. No passo 3 a câmera chegou
-depois do anúncio (`eCam: true`): esta rodada não prova que a corrida
-aconteceu no navegador. Quem prova a correção é o teste.
+Focused E2E, once (load 21–36): step 3 plus 5 camera off/on cycles, 12 of 12
+at Bia and Caio. Late entry and refresh, 2 rounds, 4 of 4 `stable`, with `mid`
+and increasing frames. In step 3 the camera arrived after the announcement
+(`eCam: true`): this round does not prove the race occurred in the browser.
+The test proves the fix.
 
-Depois da revisão (`investigacoes/disgalm-revisao-p2.md`, M1), o histórico
-guarda todo id que já esteve no anúncio, `idCam` e telas, mesmo sem track, e
-não esquece o retirado. Antes, uma track que chegava depois da retirada, ou
-uma segunda track atrasada do mesmo stream, ficava pendente para sempre. A
-descartada sai de `p.videos` mas não leva `stop()`: o navegador pode
-reaproveitar o transceiver e entregar o mesmo `receiver.track` se o stream
-voltar. O anúncio atual é conferido antes do histórico, então o mesmo stream
-pode voltar. O histórico é da pessoa, e conexão nova cria pessoa nova.
+After review (`investigacoes/disgalm-revisao-p2.md`, M1), the history retains
+every id ever in an announcement, `idCam` and screens, even without a track,
+and does not forget removed ids. Previously a track arriving after removal, or
+a second delayed track for the same stream, remained pending forever. A
+discarded track leaves `p.videos` without `stop()`: the browser can reuse the
+transceiver and deliver the same `receiver.track` if the stream returns. The
+current announcement is checked before history, so the stream can return.
+History belongs to the person; a new connection creates a new person.
 
-A segunda revisão (D1) achou uma regressão nisso: na mesma conexão, anunciar
-S, receber, retirar, receber a track da readmissão e só então anunciar S de
-novo deixava zero vídeos. A track tinha sido apagada, e o anúncio não tinha o
-que promover. Agora a retirada guarda a track em `p.videosRetirados`, fora de
-`p.videos`, sem tile e sem `stop()`, uma por stream. O anúncio que readmite o
-stream a promove, sem precisar de outro evento de track. Ela sai de lá quando
-termina (`ended`), quando a mesma track chega com outro stream ou quando a
-pessoa é recriada.
+The second review (D1) found a regression: on the same connection, announcing
+S, receiving it, removing it, receiving its readmission track, and only then
+announcing S again left zero videos. The track was deleted and the announcement
+had nothing to promote. Removal now stores one track per stream in
+`p.videosRetirados`, outside `p.videos`, without a tile or `stop()`. An
+announcement readmitting the stream promotes it without another track event.
+It leaves on `ended`, when the same track arrives with another stream, or when
+the person is recreated.
 
-No emissor, nenhum caminho atual retira e volta a anunciar o mesmo stream:
-- Tela: cada uma nova é um `getDisplayMedia` novo, e `pararTela` para as
-  tracks. `recapturar` mantém o stream, mas a tela não sai do anúncio.
-- Câmera: ligar e virar (`pararCam` + `alternarCam`) chamam `getUserMedia` de
-  novo, sempre com id novo.
-- Malha: o transceiver reaproveitado pode trazer o mesmo `receiver.track` com
-  o stream de outra fonte; é o caso "chega com outro stream".
-- SFU: o catálogo fecha a assinatura com `ended` e reabre com outra track,
-  enquanto o anúncio continua.
-A readmissão do mesmo id fica coberta para cliente de outra versão e para o
-navegador que reentregar a track, não por um caminho de hoje.
+No current sender path removes and reannounces the same stream:
 
-Testes em `tests/fontes.test.js`: as duas ordens, track → anúncio e anúncio →
-track, para tela e câmera, com a mesma track reentregue e `stop()` contado e
-sem volta. Com `t.stop()` no descarte, os quatro falham. A limpeza no `ended`
-e por outro stream tem teste próprio, que falha sem cada uma delas.
+- Screen: each new one calls `getDisplayMedia`; `pararTela` stops tracks.
+  `recapturar` retains the stream and the screen stays in the announcement.
+- Camera: enabling and switching (`pararCam` + `alternarCam`) call
+  `getUserMedia` again, always with a new id.
+- Mesh: a reused transceiver can deliver the same `receiver.track` with another
+  source's stream; this is the “arrives with another stream” case.
+- SFU: the catalog closes the subscription with `ended` and reopens it with
+  another track while the announcement remains.
 
-Terceira revisão (R2): se a mesma track chegava com o stream novo antes do
-anúncio que retirava o antigo, ela ficava nos dois. O antigo ia para as
-retiradas, e readmiti-lo mostrava a mesma track em duas telas. Agora, ao
-chegar, `forgetVideo` tira a track de qualquer outro stream, tanto em
-`p.videos` quanto em `p.videosRetirados`, antes de associar o novo. Outra
-track em outro stream fica. O ouvinte de `ended` é registrado uma vez por
-track (`p.videosOuvidos`, `WeakSet`) e limpa por identidade. Antes, um
-`ended` tardio de A apagava B quando B já ocupava o mesmo stream, porque a
-remoção era por stream; isso vinha de antes destas mudanças.
+Readmission of the same id covers other client versions and a browser
+redelivering a track, not a current sender path.
 
-Política de retenção de vídeo recebido, por pessoa:
-- Cada track tem no máximo uma associação vigente, contando `p.videos` e
-  `p.videosRetirados` juntos. A mesma track entregue cem vezes, com cem
-  streams, deixa uma associação e um ouvinte.
-- Tracks distintas ficam até `ended` ou até a pessoa ser recriada (conexão
-  nova). Na malha, `removeTrack` remoto em geral só silencia a track, sem
-  `ended`, então cem streams diferentes retirados deixam cem entradas.
-- Sem teto global nem prazo por ora: um prazo pode apagar uma readmissão
-  legítima. Nenhuma track recebida leva `stop()`. A retenção medida é de
-  referências JavaScript; decoder, rede e memória nativa não foram medidos.
+Tests in `tests/fontes.test.js` cover both orders, track → announcement and
+announcement → track, for screen and camera, with the same redelivered track
+and counted `stop()`, without return. Adding `t.stop()` to disposal makes all
+four fail. Cleanup on `ended` and on another stream each has its own test that
+fails without it.
 
-Em aberto: vídeo que nunca é anunciado fica em `p.videos` até `ended` ou até
-a pessoa sair. Sem política definida de expiração ou limite, não há descarte;
-um prazo pode apagar uma promoção legítima que só chega tarde.
+Third review (R2): if the same track arrived with a new stream before the
+announcement removed the old one, it remained in both. The old one moved to
+removed tracks, and readmitting it displayed the same track on two screens.
+On arrival, `forgetVideo` now removes the track from any other stream in both
+`p.videos` and `p.videosRetirados` before associating the new one. Another
+track in another stream remains. The `ended` listener is registered once per
+track (`p.videosOuvidos`, `WeakSet`) and cleans up by identity. Previously a
+late `ended` for A deleted B if B already occupied the same stream, because
+removal was by stream; this predates these changes.
 
-Também da revisão (M2), os testes da negociação ganharam três casos, cada
-um derrubado pela sua mutação: resposta rejeitada seguida de oferta em
-`have-local-offer` (sem o `finally`, a impolite aceita a oferta) e conexão
-recriada com o `setLocalDescription` preso na própria oferta ou na resposta
-(sem o guard de cada ponto, sai a descrição velha com o id novo).
+Received video retention policy, per person:
 
-Fica para depois (M3): o `PC` do stub troca de estado sem validar a
-transição, não faz rollback e não enfileira `createOffer`, `createAnswer` nem
-`addIceCandidate`. Por isso answer → offer → answer "funciona" no stub e
-responde uma oferta com outra oferta. Validar as transições e modelar a fila
-inteira, com rejeição, daria prova de rollback e de glare durante a criação
-da oferta. SDP real e celulares continuam dependendo de ensaio.
+- Each track has at most one current association across `p.videos` and
+  `p.videosRetirados`. The same track delivered a hundred times with a hundred
+  streams leaves one association and listener.
+- Distinct tracks remain until `ended` or person recreation (new connection).
+  In mesh, remote `removeTrack` generally only mutes the track without `ended`,
+  so a hundred distinct removed streams leave a hundred entries.
+- No global ceiling or timeout yet: a timeout could erase a legitimate
+  readmission. No received track gets `stop()`. Measured retention covers
+  JavaScript references; decoder, network and native memory were not measured.
 
-## Fica para o Marcus
+Open: video never announced remains in `p.videos` until `ended` or departure.
+Without a defined expiration or limit there is no disposal; a timeout could
+erase a legitimate late promotion.
 
-- Rede real com TURN: `relay_bytes` só aparece com candidato relay local, e o
-  harness devolve `/ice` vazio. Conferir no Better Stack, depois de uma chamada
-  com "Forçar conexão via relay", que o evento sai ao sair da sala e ao fechar
-  a aba.
-- Dois celulares (o caso do glare corrigido em 92dcc05), Safari e Firefox.
-- Som estéreo de verdade: tons distintos L/R do áudio do sistema chegando
-  separados (o harness gera, mas não grava nem compara os canais).
-- App desktop empacotado: `desktop/empacotar.mjs` copia `public/` inteiro, então
-  os três scripts novos entram sem mudança. Conferir a tela com o áudio sem o
-  Discord e a bandeja (compartilhar a última tela e parar) no Windows, com
-  `desktop/teste/e2e/rodar.mjs`, que agora lê `pessoas` para gravar o som.
-- Pacote desktop antigo contra cliente novo, e o contrário: o anúncio só
-  ganhou um campo.
+Also from review (M2), negotiation tests gained three cases, each defeated by
+its corresponding mutation: a rejected answer followed by an offer in
+`have-local-offer` (without `finally`, impolite accepts the offer), and a
+connection recreated with `setLocalDescription` held on its own offer or
+answer (without each guard, the old description goes out with the new id).
+
+Deferred (M3): the stub `PC` changes state without validating transitions,
+does not roll back, and does not queue `createOffer`, `createAnswer` or
+`addIceCandidate`. Thus answer → offer → answer “works” in the stub and answers
+an offer with another offer. Validating transitions and modeling the whole queue
+with rejection would prove rollback and glare during offer creation. Real SDP
+and mobile devices still depend on a trial.
+
+## Remaining manual checks
+
+- Real network with TURN: `relay_bytes` only appears with a local relay
+  candidate, and the harness returns empty `/ice`. After a call with “Forçar
+  conexão via relay”, check Better Stack for the event on leaving the room and
+  closing the tab.
+- Two mobile phones (the glare case fixed in 92dcc05), Safari and Firefox.
+- Real stereo sound: distinct L/R system-audio tones arriving separately (the
+  harness generates them but does not record or compare channels).
+- Packaged desktop app: `desktop/empacotar.mjs` copies all of `public/`, so the
+  three new scripts are included unchanged. Check screen audio without Discord
+  and the tray (share last screen and stop) on Windows with
+  `desktop/teste/e2e/rodar.mjs`, which now reads `pessoas` to record sound.
+- Old desktop package with new client and vice versa: the announcement only
+  gained one field.

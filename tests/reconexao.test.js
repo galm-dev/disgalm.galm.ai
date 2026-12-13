@@ -296,12 +296,12 @@ test('the impolite peer offers first; polite waits and offers alone only after 3
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }, { id: '00000003', name: 'C' }])
   const n = f.timers.length
-  await f.run("pares.get('bbbb0002').pc.onnegotiationneeded()")      // polite com B
+  await f.run("pares.get('bbbb0002').pc.onnegotiationneeded()")      // polite with B
   await f.run("pares.get('bbbb0002').pc.onnegotiationneeded()")
   assert.equal(f.sinais('bbbb0002').filter(d => d.description).length, 0)
   const espera = f.timers.slice(n).filter(t => t.ms === 3000)
   assert.equal(espera.length, 1)
-  await f.run("pares.get('00000003').pc.onnegotiationneeded()")      // impolite com C
+  await f.run("pares.get('00000003').pc.onnegotiationneeded()")      // impolite with C
   assert.equal(f.sinais('00000003').filter(d => d.description?.type === 'offer').length, 1)
 
   // B's offer arrives before the deadline: answer and do not offer again on timeout.

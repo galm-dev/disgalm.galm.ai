@@ -132,7 +132,7 @@ test('mesh budget divides by copy and screen; limits follow source type', async 
 })
 
 test('transport messages carry connection id; subscribe returns false without a path', async () => {
-  const f = fixture({ eu: 'zzzz0009' })                  // impolite com B: oferece primeiro
+  const f = fixture({ eu: 'zzzz0009' })                  // impolite with B: offers first
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
   const [pc] = PC.criadas
   await pc.onnegotiationneeded()

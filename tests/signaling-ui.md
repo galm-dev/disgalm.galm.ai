@@ -1,20 +1,21 @@
-# Desconexão da sinalização
+# Signaling disconnection
 
-Em 08/09/2026, na versão publicada anterior à correção, um WebSocket fechado
-em sala isolada deixou o indicador verde e o perfil com “Na sala”. O texto
-lateral mudou para “Sinalização desconectada”. O log registrou apenas
-“sinalização caiu”. Reproduzido no navegador, sem microfone ou câmera reais.
+On 08/09/2026, in the published version before the fix, a closed WebSocket in
+an isolated room left the indicator green and the profile showing “Na sala”.
+The sidebar changed to “Sinalização desconectada”. The log recorded only
+“sinalização caiu”. This was reproduced in a browser without a real microphone
+or camera.
 
-Após a alteração, um fechamento real no servidor local produziu evento 1006,
-sem motivo e com wasClean=false. O indicador ficou vermelho, o perfil mudou
-para “Desconectado” e o aviso apareceu em viewport de 390×844. O botão de
-reentrada abriu o formulário mantendo o código da sala.
+After the change, a real close on the local server produced event 1006, without
+a reason and with wasClean=false. The indicator turned red, the profile changed
+to “Desconectado”, and the notice appeared in a 390×844 viewport. The reentry
+button opened the form while retaining the room code.
 
-A revisão procurou falsificar a correção com fechamento normal, nova mensagem
-no aviso comum, novo welcome e mídia ainda conectada. Os quatro testes em
-`tests/signaling-ui.test.js` passaram. Perder sinalização não encerra a mídia
-por iniciativa deste tratamento.
+The review attempted to disprove the fix using a normal close, another message
+in the common notice, a new welcome, and media still connected. All four tests
+in `tests/signaling-ui.test.js` passed. This handling does not itself end media
+when signaling is lost.
 
-A causa da queda relatada por Marcus continua desconhecida. O evento 1006 do
-teste local não identifica a causa da chamada original. Os novos logs guardam
-horário, código, motivo, wasClean e estados de conexão/ICE por destinatário.
+The cause of the reported disconnect remains unknown. Event 1006 in the local
+test does not identify the cause of the original call. The new logs retain the
+time, code, reason, wasClean, and connection/ICE states per recipient.
