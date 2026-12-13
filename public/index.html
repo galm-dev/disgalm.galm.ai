@@ -399,7 +399,7 @@
     const telas = []
     // mic = capture with noise filter (ruido.js); micStream goes to peers.
     let mic = null
-    let foco = null, surdo = false
+    let foco = null
     // conta = name from GALM; nome = room display name (nickname or account).
     const perfil = { nome: '', foto: null, conta: '', email: '' }
 
@@ -542,9 +542,9 @@
       try {
         mic = await openMic()
         micStream = mic.stream
-        micStream.getAudioTracks()[0].enabled = !$('b-mic').classList.contains('cortado')
-        micSource = fontes.abrir('mic', micStream.getAudioTracks()[0], micStream)
         $('b-mic').disabled = false
+        applyAudioSettings()
+        micSource = fontes.abrir('mic', micStream.getAudioTracks()[0], micStream)
         measureSpeech('local', micStream)
       } catch (e) {
         mic = null
@@ -2269,46 +2269,46 @@
       telaParada: [784, 659, 523], telaLigada: [523, 659, 784],
     }
 
-    // Deafen also mutes: not hearing anyone while still speaking is invalid.
-    // The mic button retains intent even without a track (pegarMic reads its class).
-    let mutedBeforeDeafen = false
-    function setMuted(mudo) {
+    // Deafen forces silence without changing the user's own mute choice.
+    // Keep both choices independent of track availability and the button icons.
+    let mutedByUser = false, surdo = false
+    try {
+      const saved = JSON.parse(readLocal('disgalm.audio') || 'null')
+      mutedByUser = saved?.muted === true
+      surdo = saved?.deafened === true
+    } catch {}
+
+    function applyAudioSettings() {
+      const mudo = mutedByUser || surdo
       const t = micStream?.getAudioTracks()[0]
       if (t) t.enabled = !mudo
       $('b-mic').classList.toggle('cortado', mudo)
       if (!$('b-mic').disabled) controle('b-mic', mudo ? 'Ativar microfone' : 'Silenciar microfone')
-    }
-    function setDeafened(valor) {
-      surdo = valor
       $('b-surdo').classList.toggle('cortado', surdo)
       controle('b-surdo', surdo ? 'Ativar vozes' : 'Silenciar vozes')
       for (const id of pessoas.keys()) aplicarVolumes(id)
     }
 
-    $('b-mic').onclick = () => {
-      if (!micStream?.getAudioTracks()[0]) return
-      const mudo = !amMuted()
-      // Opening the mic while deafened clears both, as in Discord.
-      if (!mudo && surdo) setDeafened(false)
-      setMuted(mudo)
-      bip(mudo ? SOUNDS.mudo : SOUNDS.aberto)
+    function changeAudio(muted, deafened, sound) {
+      mutedByUser = muted
+      surdo = deafened
+      applyAudioSettings()
+      // A single write keeps the last choice intact even with multiple tabs.
+      writeLocal('disgalm.audio', JSON.stringify({ muted, deafened }))
+      bip(sound)
       desenharTile('local')
       anunciar()
     }
 
+    $('b-mic').onclick = () => {
+      if (!micStream?.getAudioTracks()[0]) return
+      // Opening the mic while deafened clears both, as in Discord.
+      const mute = !amMuted()
+      changeAudio(mute, false, mute ? SOUNDS.mudo : SOUNDS.aberto)
+    }
+
     $('b-surdo').onclick = () => {
-      if (!surdo) {
-        mutedBeforeDeafen = $('b-mic').classList.contains('cortado')
-        setDeafened(true)
-        setMuted(true)
-        bip(SOUNDS.surdo)
-      } else {
-        setDeafened(false)
-        setMuted(mutedBeforeDeafen)
-        bip(SOUNDS.ouvindo)
-      }
-      desenharTile('local')
-      anunciar()
+      changeAudio(mutedByUser, !surdo, surdo ? SOUNDS.ouvindo : SOUNDS.surdo)
     }
 
     $('palco-vol').oninput = e => {
@@ -2460,7 +2460,8 @@
     }
     addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = svgIcon(el.dataset.icon))
-      for (const id of ['b-mic','b-surdo','b-cam','b-virar','b-tela','b-settings','b-sair','b-pip','b-full']) controle(id, $(id).title)
+      for (const id of ['b-cam','b-virar','b-tela','b-settings','b-sair','b-pip','b-full']) controle(id, $(id).title)
+      applyAudioSettings()
       setInterval(bater, HEARTBEAT_MS)
       // Returning from network outage or sleep need not wait for the next heartbeat.
       addEventListener('online', () => { if (sala && (!ws || ws.readyState > 1)) conectar() })

@@ -212,11 +212,18 @@ try {
   r = await seen(C, idA, p => p.telasVivas === 1)
   passo('queda do WS: volta com o mesmo id e mantém a mídia', ret.ok && idCdepois === idC && r.ok && pcBefore === 'connected', { idC, idCdepois, p: r.p })
 
-  // B's F5: new id, others recreate the connection
+  // B reloads with the camera on and voices off. Only audio choices persist.
+  await B.page.locator('#b-surdo').click()
   await B.page.reload()
   await B.page.waitForFunction(() => typeof meuId !== 'undefined' && meuId, null, { timeout: 30000 })
   passo('depois do F5 todos voltam a se conectar', (await connected([A, B, C, D], 3)).ok, (await connected([A, B, C, D], 3)).estados)
   r = await seen(B, idA, p => p.telasVivas === 1 && p.audios.includes('voz'))
+  o = await ouvir()
+  passo('F5 mantém vozes e microfone silenciados e inicia com câmera desligada',
+    o.surdo && o.mic === false && o.audios.some(([t, v]) => t === 'voz' && v === 0) && !(await B.ler()).cam, o)
+  await B.page.locator('#b-surdo').click()
+  o = await ouvir()
+  passo('reativar as vozes depois do F5 devolve o microfone', !o.surdo && o.mic === true, o)
   n = await negotiatedWith(A, (await B.ler()).eu); q = await framesGrow(B, idA)
   passo('quem recarregou recebe a tela de Ana de novo', r.ok && n.ok && q.ok, { p: r.p, AparaB: n.t, quadros: q })
 
