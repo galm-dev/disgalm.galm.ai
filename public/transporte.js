@@ -22,6 +22,7 @@
 //                                     plano = { copias, kbpsPorCopia, kbpsPorTela }.
 //   aplicarEnvio(limites) → Promise   limites(fonte) → { maxBitrate, maxFramerate, degradacao } or null.
 //   stats() → Promise<[{ pessoa, relatorio }]>   one RTCStatsReport per connection.
+//                                      SFU adds conexao (attempt) and midias (local mid → source).
 //   relatarUso()                      send relay traffic since the last report to telemetry.
 //   atualizarIce(servidores) → Promise<n>  new TURN credential (the old one expires in minutes):
 //                                     update configuration and restart ICE for relay connections.
@@ -35,7 +36,9 @@
 //   pessoaReconectada(id)           connection rebuilt at the other side's request.
 //   trackRecebida(id, track, stream)
 //   conexaoMudou(id)
-//   amostrar(id, conexao, anteriores)   every 2 s while media is connected.
+//   amostrar(id, pc, anteriores, snapshot?) every 2 s. SFU shares its stats() snapshot.
+//   conexaoEncerrada(id, diagnostico)   archive the single SFU connection on close.
+//   telemetriaFinal()                   capture the current room for pending byte reports.
 //   relayUsado(id, conexao)          connection or page closing: report relay use.
 (() => {
   const METODOS = [

@@ -156,9 +156,9 @@ function createPC(registry) {
 }
 
 function cliente(sala, id, { relay = false } = {}) {
-  const pcs = [], timers = []
+  const pcs = [], timers = [], intervals = []
   const ctx = { RTCPeerConnection: createPC(pcs), setTimeout: (fn, ms) => timers.push({ fn, ms }), clearTimeout() {},
-    setInterval: () => 0, clearInterval() {}, Event: class { constructor(type) { this.type = type } }, structuredClone }
+    setInterval: (fn, ms) => intervals.push({ fn, ms }), clearInterval() {}, Event: class { constructor(type) { this.type = type } }, structuredClone }
   for (const nome of ['transporte.js', 'fontes.js', 'transporte-mesh.js', 'transporte-cloudflare.js'])
     runInNewContext(readPublic(nome), ctx)
   const fontes = runInNewContext('disgalmFontes.criarRegistro()', ctx)
@@ -179,6 +179,7 @@ function cliente(sala, id, { relay = false } = {}) {
     if (r.status >= 400) throw Object.assign(new Error(r.corpo.erro), { status: r.status })
     return viaNetwork(r.corpo)
   }
+  Object.assign(c, { intervals, app, PC: ctx.RTCPeerConnection })
   c.t = ctx.criarTransporteCloudflare(app, { api })
   c.pc = () => pcs.at(-1)
   // Capture in room format: mic, screen with audio, camera.
@@ -399,7 +400,8 @@ test('forced relay applies to the SFU connection; usage reports bytes per source
   assert.deepEqual(envio.map(e => [e.fonte, e.direcao, e.bytes]),
     [['tela-2/video', 'envio', 2000], ['mic-1', 'envio', 1000], ['tela-2/audio', 'envio', 3000]])
   const recebe = b.eventos.filter(e => e.evento === 'sfu_bytes')
-  assert.ok(recebe.length === 0 || recebe.every(e => e.direcao === 'recebe' && e.dono === 'aaaa0001'))
+  assert.equal(recebe.length, 3)
+  assert.ok(recebe.every(e => e.direcao === 'recebe' && e.dono === 'aaaa0001' && e.bytes === 500))
   for (const e of [...a.eventos, ...b.eventos]) assert.ok(!('nome' in e) && !JSON.stringify(e).includes('segredo'))
 })
 
@@ -460,4 +462,85 @@ test('send limits set before publishing to SFU apply as soon as publication comp
   assert.equal(trVid.sender.params.encodings[0].maxFramerate, 60)
   assert.equal(trVid.sender.params.encodings[0].scalabilityMode, 'L1T2')
   assert.equal(trVid.sender.params.degradationPreference, 'maintain-resolution')
+})
+
+test('SFU samples locally every 2 s and drains a short subscription exactly once on exit', async () => {
+  const sala = createRoom()
+  const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
+  a.camera(); a.entrar(); b.entrar()
+  await sala.ocioso()
+  const pedidos = b.pedidos.length
+  assert.equal(b.t.pares.size, 0)
+  const tick = b.intervals[0]
+  assert.equal(tick.ms, 2000)
+  let reads = 0, samples = 0
+  const pc = b.pc(), getStats = pc.getStats.bind(pc)
+  pc.getStats = () => { reads++; return getStats() }
+  b.app.amostrar = (id, p, prev, snapshot) => {
+    assert.equal(p, pc)
+    assert.equal(id, 'sfu')
+    assert.equal(snapshot.midias.get('50').dono, a.id)
+    assert.equal(snapshot.relatorio.get('50').bytesReceived, 500)
+    samples++
+  }
+  await tick.fn()
+  assert.equal(samples, 1)
+  assert.equal(reads, 1)
+  assert.equal(b.pedidos.length, pedidos)
+  pc.getStats = async () => new Map([['in', { type: 'inbound-rtp', mid: '50', bytesReceived: 701 }]])
+  await b.t.sair()
+  await b.t.sair()
+  assert.deepEqual(b.eventos.filter(e => e.evento === 'sfu_bytes').map(e => e.bytes), [701])
+})
+
+for (const failure of ['setRemoteDescription', 'createAnswer', 'renegociar']) {
+  test(`SFU rebuilds after ${failure} fails and releases the failed session's reservations`, async () => {
+    const sala = createRoom(), refs = new Set()
+    const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
+    const contexto = sala.contexto
+    sala.contexto = id => ({ ...contexto(id), orcamento: {
+      async autorizar({ reservas = [] }) {
+        for (const r of reservas) refs.add(r.ref)
+        return { ok: true, refs: reservas.map(r => r.ref) }
+      },
+      async liberar({ prefixo }) {
+        if (prefixo) for (const ref of refs) if (ref.startsWith(prefixo)) refs.delete(ref)
+      },
+    } })
+    if (failure === 'renegociar') {
+      const call = sala.cf.chamar
+      sala.cf.chamar = async (...args) => {
+        if (!args[1].endsWith('/renegotiate')) return call(...args)
+        sala.cf.chamar = call
+        return { ok: false, status: 500, json: { errorCode: 'failed' } }
+      }
+    } else {
+      const proto = b.PC.prototype, original = proto[failure]
+      proto[failure] = async () => { proto[failure] = original; throw new Error(failure) }
+    }
+    a.camera(); a.entrar(); b.entrar()
+    await sala.ocioso()
+    const old = b.pedidos.find(r => r.op === 'assinar').sessao
+    assert.equal(b.pcs[0].connectionState, 'closed')
+    assert.equal(sala.est.sessoes[old], undefined)
+    const current = estado(b)
+    assert.notEqual(current.sessao, old)
+    assert.equal(current.assinadas.length, 1)
+    assert.equal(sala.est.sessoes[current.sessao].pend, null)
+    assert.deepEqual([...refs], [`sfu:${current.sessao}:${a.id}/camera-1`])
+    assert.equal(b.recebidas.at(-1).track.eventos.length, 0)
+    if (failure !== 'setRemoteDescription') assert.deepEqual(b.recebidas[0].track.eventos, ['ended'])
+  })
+}
+
+test('persistent SFU answer failure stops after three rebuilds without a catalog feedback loop', async () => {
+  const sala = createRoom()
+  const a = cliente(sala, 'aaaa0001'), b = cliente(sala, 'bbbb0002')
+  b.PC.prototype.createAnswer = async () => { throw new Error('invalid offer') }
+  a.camera(); a.entrar(); b.entrar()
+  for (let n = 0; n < 3; n++) await sala.ocioso()
+  assert.equal(b.pcs.length, 4)
+  assert.equal(estado(b).sessao, null)
+  assert.deepEqual(estado(b).assinadas, [])
+  assert.ok(Object.values(sala.est.sessoes).every(s => s.dono === a.id))
 })

@@ -282,11 +282,14 @@ async function renegociar(c, est, sid, corpo) {
   const r = await c.api('PUT', `/sessions/${sid}/renegotiate`, { sessionDescription: corpo.sdp })
   const { est: depois, s: s2 } = await soltar(c, sid)
   if (!s2) return erro(410, 'sessão encerrada')
-  // Whether accepted or not, the offer is no longer pending: a repeated answer
-  // fails after the first succeeds, and the client rebuilds the connection.
+  // A rejected answer invalidates the entire session. Release its budget
+  // here even if the browser disappears before it can send encerrar.
+  if (!r.ok) {
+    await encerrar(c, depois, sid)
+    return apiError(c, 'renegociar', r)
+  }
   s2.pend = null
   await c.salvar(depois)
-  if (!r.ok) return apiError(c, 'renegociar', r)
   return resposta(200, {})
 }
 
@@ -335,10 +338,12 @@ async function fechar(c, est, sid, corpo) {
 
 async function encerrar(c, est, sid) {
   const mids = Object.keys(est.sessoes[sid].mids)
+  // Closing a subscriber alone must not trigger another catalog-based retry.
+  const mudou = Object.values(est.pubs).some(p => p.sessao === sid)
   removeSession(est, sid)
-  est.versao++
+  if (mudou) est.versao++
   await c.salvar(est)
-  c.difundir(est)
+  if (mudou) c.difundir(est)
   c.registrar('sfu_sessao_fechada', { id: c.autor.id, sessao: sid.slice(0, 8), motivo: 'encerrar', mids: mids.length })
   await forceClose(c, sid, mids, 'encerrar')
   await c.orcamento.liberar({ prefixo: `sfu:${sid}:` })

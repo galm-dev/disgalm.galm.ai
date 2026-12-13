@@ -535,3 +535,18 @@ test('unmeasured: trial room opens in SFU without snapshot and subscription coun
   const r = Object.values(orcamento.storage.saved.get('reservas'))
   assert.deepEqual(r.map(x => [x.tipo, x.fim]), [['sfu', null]])
 })
+
+test('a rejected SFU answer closes the reservation even without a client cleanup request', async () => {
+  const s = montar()
+  const a = await s.entra({ sub: 'pessoa-a' }), b = await s.entra({ sub: 'pessoa-b' })
+  await publishMic(s, a)
+  const { corpo: { sessao } } = await s.pede(b, 'sessao')
+  await s.pede(b, 'assinar', { sessao, alvos: [{ dono: a.id, fonte: 'mic-1' }] })
+  const reservas = () => Object.values(orcamento.storage.saved.get('reservas'))
+  assert.equal(reservas()[0].fim, null)
+  api.falhar = path => path.endsWith('/renegotiate')
+  assert.equal((await s.pede(b, 'renegociar', { sessao, sdp: resposta })).status, 502)
+  assert.equal((await s.storage.get('sfu')).sessoes[sessao], undefined)
+  assert.equal(reservas().length, 1)
+  assert.ok(Number.isFinite(reservas()[0].fim))
+})
