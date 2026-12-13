@@ -393,12 +393,11 @@
     }
     let codecsHW
     function detectarCodecs() {
-      if ($('codec')?.value === 'auto') {
-        disgalmTransporte.resolverOrdemCodecsVideo().then(({ hardware, ordem }) => {
-          codecsHW = hardware
-          CODEC_OPTIONS.auto = ordem
-        })
-      }
+      if (!$('codec')?.value) return Promise.resolve()
+      return disgalmTransporte.resolverOrdemCodecsVideo().then(({ hardware, ordem }) => {
+        codecsHW = hardware
+        CODEC_OPTIONS.auto = ordem
+      })
     }
     const ordemCodecs = () => CODEC_OPTIONS[$('codec')?.value] ?? CODEC_OPTIONS.auto
     const copyPreset = p => ({ captura: { ...p.captura }, envio: { ...p.envio } })
@@ -956,8 +955,9 @@
       }
 
       const { kbpsPorTela } = sendPlan()
-      // At high frame rates one temporal layer sustained more full-resolution frames.
-      const scalabilityMode = q.fps >= 60 ? 'L1T1' : 'L1T2'
+      // Single temporal layer: neither mesh nor single-track SFU drops temporal
+      // layers, and L1T2 caused severe frame drops on VideoToolbox H.264 (30/60 fps)
+      // and higher pacer queues on libvpx.
       await transporte.aplicarEnvio(fonte =>
         AUDIO_SEND[fonte.tipo]
         // Camera and screen share an uplink but not a ceiling: 800 kbps is
@@ -965,7 +965,7 @@
         ?? (fonte.tipo === 'camera' ? { maxBitrate: CAMERA.envio.kbps * 1000, maxFramerate: CAMERA.captura.fps, networkPriority: 'medium' }
         : fonte.tipo === 'tela-video' ? { maxBitrate: kbpsPorTela * 1000, maxFramerate: q.fps,
             degradacao: 'maintain-resolution',
-            networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode }) }
+            networkPriority: 'medium', ...(q.fps >= 30 && { scalabilityMode: 'L1T1' }) }
         : null))
 
       const s = vt?.getSettings()
@@ -1124,15 +1124,19 @@
     // Display elements only. Capture tracks and remote audio keep running.
     function syncVideoPlayback() {
       const stage = $('v-palco'), mini = $('v-palco-mini')
+      const salaEl = $('sala')
       const hidden = document.visibilityState === 'hidden' && !document.pictureInPictureElement
-      const focused = foco && !$('sala').classList.contains('sem-foco') && $('t-' + foco)
+      const noFocus = salaEl.classList.contains('sem-foco')
+      const focused = foco && !noFocus && $('t-' + foco)
+      const stripHidden = !noFocus && (salaEl.classList.contains('participantes-ocultos') || salaEl.classList.contains('maximizada'))
       for (const video of document.querySelectorAll('#v-palco, #v-palco-mini, .tile video')) {
         if (!video.srcObject) continue
         const duplicate = focused && focused.contains(video) &&
           (video.srcObject === stage.srcObject || video.srcObject === mini.srcObject)
+        const hiddenTile = stripHidden && video !== stage && video !== mini
         // Chromium can keep presenting MediaStream frames when paused before
         // the first frame. Let playback start, then freeze the loaded preview.
-        const pause = hidden || duplicate
+        const pause = hidden || duplicate || hiddenTile
         video.onplaying = pause ? syncVideoPlayback : null
         if (pause && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) video.pause()
         else if (video.paused) video.play().catch(() => {})
@@ -1194,6 +1198,7 @@
       }
       controle('b-maximize', max ? 'Restaurar tamanho' : 'Maximizar na janela')
       $('b-maximize').setAttribute('aria-pressed', String(max))
+      syncVideoPlayback()
     }
 
     const nextWithVideo = () =>
@@ -1375,6 +1380,10 @@
       activeMeters++
       const buf = new Float32Array(an.fftSize)
       let nextTimer = null, parado = false, lit = false, silentMs = 0
+      const setRing = active => {
+        const el = document.getElementById('t-' + id)
+        if (el && el.classList.contains('falando') !== active) el.classList.toggle('falando', active)
+      }
       const parar = () => {
         if (parado) return
         parado = true
@@ -1384,10 +1393,20 @@
           ctx.close()
           speechContext = null
         }
-        if (vale()) document.getElementById('t-' + id)?.classList.remove('falando')
+        if (vale()) setRing(false)
       }
       const tick = () => {
-        if (!vale() || stream.getAudioTracks().every(t => t.readyState === 'ended')) return parar()
+        const tracks = stream.getAudioTracks()
+        if (!vale() || tracks.every(t => t.readyState === 'ended')) return parar()
+        // Skip FFT/RMS work while hidden (e.g. tray) or muted.
+        const hidden = document.visibilityState === 'hidden'
+        if (hidden || tracks.every(t => t.enabled === false)) {
+          silentMs = SEGURA_MS
+          lit = false
+          setRing(false)
+          nextTimer = setTimeout(tick, hidden ? 500 : MEDIDOR_MS)
+          return
+        }
         an.getFloatTimeDomainData(buf)
         let s = 0
         for (const v of buf) s += v * v
@@ -1395,7 +1414,7 @@
         const fala = db > -50
         silentMs = fala ? 0 : silentMs + MEDIDOR_MS
         lit = fala || (lit && silentMs < SEGURA_MS)
-        document.getElementById('t-' + id)?.classList.toggle('falando', lit)
+        setRing(lit)
         nextTimer = setTimeout(tick, MEDIDOR_MS)
       }
       tick()
@@ -2139,6 +2158,8 @@
       history.replaceState(null, '', `/?sala=${encodeURIComponent(cod)}`)
       desenharTile('local')
       renderRooms()
+      // Resolve hardware encoder capabilities before the first offer/answer.
+      await Promise.race([detectarCodecs().catch(() => {}), new Promise(r => setTimeout(r, 250))])
       conectar()
     }
 
@@ -2629,10 +2650,15 @@
       el.title = label
       el.setAttribute('aria-label', label)
     }
+    let lastPeopleHtml = ''
     function atualizarParticipantes() {
-      if (!$('people')) return
+      const people = $('people')
+      if (!people) return
       const lista = [{nome: perfil.nome || 'Você', foto: perfil.foto, estado: {mudo: amMuted()}, local:true}, ...[...pessoas.values()].map(p => ({nome:p.nome,foto:p.foto,estado:p.estado}))]
-      $('people').innerHTML = lista.map(p => `<div class="person">${avatar(p.nome, p.foto)}<span class="person-name">${htmlText(p.nome)}${p.local ? ' <span class="muted">(você)</span>' : ''}</span>${p.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}${p.estado?.mudo ? ICONS.mudo : ''}</div>`).join('')
+      const html = lista.map(p => `<div class="person">${avatar(p.nome, p.foto)}<span class="person-name">${htmlText(p.nome)}${p.local ? ' <span class="muted">(você)</span>' : ''}</span>${p.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}${p.estado?.mudo ? ICONS.mudo : ''}</div>`).join('')
+      if (html === lastPeopleHtml) return
+      lastPeopleHtml = html
+      people.innerHTML = html
     }
     addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = svgIcon(el.dataset.icon))

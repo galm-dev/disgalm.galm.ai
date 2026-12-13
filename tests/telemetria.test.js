@@ -247,7 +247,7 @@ test('tipoIp classifies ipv4, ipv6 and vpn without exposing addresses; bitrateAu
   assert.ok(state.bitrateAutomatico(3840, 2160, 60) >= 30000)
 })
 
-test('screen preserves resolution and switches temporal layers at 60 fps', async () => {
+test('screen preserves resolution and uses a single temporal layer from 30 fps up', async () => {
   const f = fixture()
   const tela = { id: 'screen', kind: 'video', applyConstraints: async () => {}, getSettings: () => ({}) }
   let params
@@ -259,10 +259,10 @@ test('screen preserves resolution and switches temporal layers at 60 fps', async
   for (const preset of ['codigo', 'equil', 'fluido60', 'fluido', 'jogo', 'max']) {
     await f.run(`qualidade = copyPreset(PRESETS.${preset}); aplicarQualidade()`)
     assert.equal(params.degradationPreference, 'maintain-resolution', preset)
-    if (preset !== 'codigo') assert.equal(params.encodings[0].scalabilityMode, preset === 'equil' ? 'L1T2' : 'L1T1')
+    if (preset !== 'codigo') assert.equal(params.encodings[0].scalabilityMode, 'L1T1', preset)
   }
-  await f.run('qualidade.captura.fps = 59; aplicarQualidade()')
-  assert.equal(params.encodings[0].scalabilityMode, 'L1T2')
+  await f.run('qualidade.captura.fps = 30; aplicarQualidade()')
+  assert.equal(params.encodings[0].scalabilityMode, 'L1T1')
   assert.equal(params.degradationPreference, 'maintain-resolution')
   await f.run('qualidade.captura.fps = 60; aplicarQualidade()')
   assert.equal(params.encodings[0].scalabilityMode, 'L1T1')

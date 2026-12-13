@@ -446,6 +446,61 @@ test('automatic codec order caches one probe per advertised media codec and keep
   }
 })
 
+test('codec detection probes sdpFmtpLine profiles and prioritizes HW Main/Baseline H.264 over High 5.2 and SW', async () => {
+  const { ctx } = fixture()
+  const caps = [
+    { mimeType: 'video/VP9', sdpFmtpLine: 'profile-id=0' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640034' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f' },
+    { mimeType: 'video/rtx' },
+  ]
+  ctx.RTCRtpSender = { getCapabilities: () => ({ codecs: caps }) }
+  ctx.navigator = { mediaCapabilities: { async encodingInfo({ video: { contentType } }) {
+    // Reproduces Apple Silicon VideoToolbox: bare video/h264 and packetization-mode=0
+    // return powerEfficient=false while packetization-mode=1 42001f/4d001f/640034 return true.
+    const hw = /packetization-mode=1/.test(contentType) && /profile-level-id=(?:42001f|4d001f|640034)/.test(contentType)
+    return { supported: true, powerEfficient: hw }
+  } } }
+  const { resolverOrdemCodecsVideo, ordenarCodecsVideo } = ctx.disgalmTransporte
+  const { hardware, ordem } = await resolverOrdemCodecsVideo()
+  assert.deepEqual(plain(hardware), ['video/h264'])
+  assert.equal(ordem[0], 'video/h264')
+  const sorted = ordenarCodecsVideo(caps, ordem)
+  const h264Profiles = sorted.filter(c => c.mimeType === 'video/H264').map(c => c.sdpFmtpLine)
+  assert.deepEqual(plain(h264Profiles), [
+    'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f',
+    'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f',
+    'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640034',
+    'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f',
+    'level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f',
+  ])
+})
+
+test('aplicarPreferenciaCodec only configures transceivers with a local video sender', () => {
+  const { ctx } = fixture()
+  ctx.RTCRtpSender = { getCapabilities: () => ({ codecs: [{ mimeType: 'video/VP9' }, { mimeType: 'video/H264' }] }) }
+  const calls = []
+  const makeTr = (kind, hasSenderTrack, stopped = false) => ({
+    stopped,
+    sender: { track: hasSenderTrack ? { kind } : null },
+    receiver: { track: { kind } },
+    setCodecPreferences(pref) { calls.push({ kind, hasSenderTrack, first: pref[0].mimeType }) },
+  })
+  const pc = {
+    getTransceivers: () => [
+      makeTr('audio', true),
+      makeTr('video', false),       // receive-only: must NOT overwrite remote sender codec
+      makeTr('video', true, true),  // stopped: must skip
+      makeTr('video', true),        // active local video sender: must apply
+    ],
+  }
+  assert.equal(ctx.disgalmTransporte.aplicarPreferenciaCodec(pc, ['video/h264', 'video/vp9']), true)
+  assert.deepEqual(calls, [{ kind: 'video', hasSenderTrack: true, first: 'video/H264' }])
+})
+
 test('ICE errors group by code and URL, flush on completion, late burst and close', () => {
   const { t, ctx, eventos, logs } = fixture()
   let flush

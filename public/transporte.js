@@ -200,30 +200,66 @@
   // frames than AV1 under motion with multiple screen subscribers.
   const CODECS_VIDEO_PADRAO = ['video/vp9', 'video/h264', 'video/av1', 'video/vp8']
   const ORDEM_HW = ['video/av1', 'video/vp9', 'video/h264', 'video/vp8']
-  let consultaCodecs
+  const VIDEO_HELPERS = new Set(['video/rtx', 'video/red', 'video/ulpfec', 'video/flexfec-03'])
+  const codecContentType = c => {
+    const mime = (c?.mimeType || '').toLowerCase()
+    return c?.sdpFmtpLine ? `${mime}; ${c.sdpFmtpLine}` : mime
+  }
+  const codecKey = c => codecContentType(c).toLowerCase()
+  let consultaCodecs, perfisHW = new Set()
   function resolverOrdemCodecsVideo() {
     return consultaCodecs ??= (async () => {
       const mc = globalThis.navigator?.mediaCapabilities
       const codecs = globalThis.RTCRtpSender?.getCapabilities?.('video')?.codecs ?? []
-      const anunciados = new Set(codecs.map(c => c.mimeType.toLowerCase()))
       const eficientes = new Set()
-      if (mc?.encodingInfo) await Promise.all(ORDEM_HW.map(async contentType => {
-        if (!anunciados.has(contentType)) return
-        try {
-          const info = await mc.encodingInfo({ type: 'webrtc', video: {
-            contentType, width: 1920, height: 1080, bitrate: 4_000_000, framerate: 30,
-          } })
-          if (info.supported && info.powerEfficient) eficientes.add(contentType)
-        } catch {} // Some browsers reject WebRTC or individual codec queries.
-      }))
+      const perfisEficientes = new Set()
+      if (mc?.encodingInfo) {
+        // Probe actual sender capabilities including sdpFmtpLine: on macOS
+        // VideoToolbox (and Windows), bare "video/h264" reports powerEfficient=false
+        // while specific packetization-mode=1 profiles report powerEfficient=true.
+        const probes = []
+        const seen = new Set()
+        for (const alvo of ORDEM_HW) {
+          for (const c of codecs) {
+            if ((c?.mimeType || '').toLowerCase() !== alvo) continue
+            const contentType = codecContentType(c)
+            const key = contentType.toLowerCase()
+            if (seen.has(key)) continue
+            seen.add(key)
+            probes.push({ mime: alvo, contentType, key })
+          }
+        }
+        await Promise.all(probes.map(async ({ mime, contentType, key }) => {
+          try {
+            const info = await mc.encodingInfo({ type: 'webrtc', video: {
+              contentType, width: 1920, height: 1080, bitrate: 4_000_000, framerate: 30,
+            } })
+            if (info.supported && info.powerEfficient) {
+              eficientes.add(mime)
+              perfisEficientes.add(key)
+            }
+          } catch {} // Some browsers reject WebRTC or individual codec queries.
+        }))
+      }
+      perfisHW = perfisEficientes
       const hardware = ORDEM_HW.filter(c => eficientes.has(c))
       return { hardware, ordem: [...hardware, ...CODECS_VIDEO_PADRAO.filter(c => !eficientes.has(c))] }
     })()
   }
 
-  const VIDEO_HELPERS = new Set(['video/rtx', 'video/red', 'video/ulpfec', 'video/flexfec-03'])
+  function h264Rank(c, perfis) {
+    const fmtp = (c?.sdpFmtpLine || '').toLowerCase()
+    const hw = perfis?.size ? Number(!perfis.has(codecKey(c))) : 0
+    const pm = Number(!/packetization-mode=1\b/.test(fmtp))
+    // Prefer Main (4d00) and Baseline (4200) over Constrained Baseline (42e0)
+    // and High level 5.2 (640034), which stalls on mismatched peers on macOS.
+    const prof = /profile-level-id=4d00/.test(fmtp) ? 0
+      : /profile-level-id=4200/.test(fmtp) ? 1
+      : /profile-level-id=42e0/.test(fmtp) ? 2 : 3
+    return hw * 16 + pm * 4 + prof
+  }
 
-  function ordenarCodecsVideo(codecs, ordem = CODECS_VIDEO_PADRAO) {
+  function ordenarCodecsVideo(codecs, ordem = CODECS_VIDEO_PADRAO, perfis = perfisHW) {
     if (!Array.isArray(codecs) || !codecs.length) return []
     const lista = ordem.map(c => c.toLowerCase())
     const aux = [], midia = []
@@ -236,9 +272,16 @@
     const sorted = []
     for (const alvo of lista) {
       const group = midia.filter(c => c.mimeType.toLowerCase() === alvo)
-      // VP9 profile-id=0 (8-bit 4:2:0) has broader hardware compatibility.
-      if (alvo === 'video/vp9') {
-        group.sort((a, b) => Number(!/profile-id=0\b/.test(a.sdpFmtpLine || '')) - Number(!/profile-id=0\b/.test(b.sdpFmtpLine || '')))
+      if (alvo === 'video/h264') {
+        group.sort((a, b) => h264Rank(a, perfis) - h264Rank(b, perfis))
+      } else if (alvo === 'video/vp9') {
+        // Prefer HW-efficient profiles, then profile-id=0 (8-bit 4:2:0).
+        group.sort((a, b) => {
+          const hw = perfis?.size ? Number(!perfis.has(codecKey(a))) - Number(!perfis.has(codecKey(b))) : 0
+          return hw || Number(!/profile-id=0\b/.test(a.sdpFmtpLine || '')) - Number(!/profile-id=0\b/.test(b.sdpFmtpLine || ''))
+        })
+      } else if (perfis?.size) {
+        group.sort((a, b) => Number(!perfis.has(codecKey(a))) - Number(!perfis.has(codecKey(b))))
       }
       sorted.push(...group)
     }
@@ -247,17 +290,19 @@
     return sorted
   }
 
-  function aplicarPreferenciaCodec(pc, ordem = CODECS_VIDEO_PADRAO) {
+  // Apply local encoder preferences ONLY to transceivers sending local video:
+  // setting preferences on receive-only transceivers rewrites the SDP answer
+  // and forces the remote sender off its own hardware encoder.
+  function aplicarPreferenciaCodec(pc, ordem = CODECS_VIDEO_PADRAO, perfis = perfisHW) {
     if (typeof pc?.getTransceivers !== 'function') return false
     const caps = globalThis.RTCRtpSender?.getCapabilities?.('video')?.codecs
     if (!caps?.length) return false
-    const pref = ordenarCodecsVideo(caps, ordem)
+    const pref = ordenarCodecsVideo(caps, ordem, perfis)
     if (!pref.length) return false
     let ok = false
     for (const tr of pc.getTransceivers()) {
       if (tr?.stopped || typeof tr?.setCodecPreferences !== 'function') continue
-      const kind = tr.sender?.track?.kind || tr.receiver?.track?.kind
-      if (kind !== 'video') continue
+      if (tr.sender?.track?.kind !== 'video') continue
       try { tr.setCodecPreferences(pref); ok = true } catch {}
     }
     return ok

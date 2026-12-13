@@ -1080,3 +1080,46 @@ test('concurrent microphone changes replace the sender in order', async () => {
   assert.equal(f.run('mic.id'), 3)
   assert.equal(f.run('micSource.track'), replacements[1])
 })
+
+test('speech meter skips FFT sampling when tab is hidden or all tracks are muted', () => {
+  const f = fixture()
+  let reads = 0
+  const OrigAC = f.state.AudioContext
+  f.state.AudioContext = class extends OrigAC {
+    createAnalyser() {
+      const an = super.createAnalyser()
+      const orig = an.getFloatTimeDomainData.bind(an)
+      an.getFloatTimeDomainData = buf => { reads++; return orig(buf) }
+      return an
+    }
+  }
+  const scheduled = []
+  const origSetTimeout = f.state.setTimeout
+  f.state.setTimeout = (fn, ms) => { scheduled.push(ms); return origSetTimeout(fn, ms === 500 ? f.medidorMs : ms) }
+  const t = f.track(0.4)
+  t.enabled = true
+  f.receber(t, 'voz')
+  assert.equal(f.falando(), true)
+  const readsAtStart = reads
+  assert.ok(readsAtStart >= 1)
+
+  // Muted track skips FFT and clears speaking ring.
+  t.enabled = false
+  f.quadro()
+  assert.equal(reads, readsAtStart)
+  assert.equal(f.falando(), false)
+
+  // Re-enabled track while document is hidden skips FFT and backs off to 500 ms.
+  t.enabled = true
+  f.state.document.visibilityState = 'hidden'
+  f.quadro()
+  assert.equal(reads, readsAtStart)
+  assert.equal(f.falando(), false)
+  assert.equal(scheduled.at(-1), 500)
+
+  // Visible again resumes normal FFT sampling.
+  f.state.document.visibilityState = 'visible'
+  f.quadro()
+  assert.equal(reads, readsAtStart + 1)
+  assert.equal(f.falando(), true)
+})
