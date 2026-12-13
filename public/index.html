@@ -2271,8 +2271,13 @@
 
     // Deafen forces silence without changing the user's own mute choice.
     // Keep both choices independent of track availability and the button icons.
-    let mutedByUser = readLocal('disgalm.mudo') === '1'
-    let surdo = readLocal('disgalm.surdo') === '1'
+    let mutedByUser = false, surdo = false
+    try {
+      const saved = JSON.parse(readLocal('disgalm.audio') || 'null')
+      mutedByUser = saved?.muted === true
+      surdo = saved?.deafened === true
+    } catch {}
+
     function applyAudioSettings() {
       const mudo = mutedByUser || surdo
       const t = micStream?.getAudioTracks()[0]
@@ -2285,11 +2290,11 @@
     }
 
     function changeAudio(muted, deafened, sound) {
-      if (muted !== mutedByUser) writeLocal('disgalm.mudo', muted ? '1' : '')
-      if (deafened !== surdo) writeLocal('disgalm.surdo', deafened ? '1' : '')
       mutedByUser = muted
       surdo = deafened
       applyAudioSettings()
+      // A single write keeps the last choice intact even with multiple tabs.
+      writeLocal('disgalm.audio', JSON.stringify({ muted, deafened }))
       bip(sound)
       desenharTile('local')
       anunciar()

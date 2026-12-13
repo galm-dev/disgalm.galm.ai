@@ -504,14 +504,18 @@ function audioProfile() {
     setItem: (key, value) => saved.set(key, String(value)),
     removeItem: key => saved.delete(key),
   }
-  return async () => {
+  return async ({ micAvailable = true } = {}) => {
     const f = fixture({ localStorage })
-    f.run('bip = () => {}; openMic = async () => ({ stream: new MediaStream([{ kind: "audio", enabled: true }]) })')
+    const mic = { kind: 'audio', enabled: true }
+    f.run('bip = () => {}')
+    f.run('globalThis').openMic = async () => {
+      if (!micAvailable) throw new Error('No microphone')
+      return { stream: { getAudioTracks: () => [mic] } }
+    }
     await f.run('getMic()')
-    const mic = f.run('micSource.track')
     const voice = f.track()
     f.receber(voice, 'voice')
-    return { mic, voice: f.doStream(voice), $: f.$ }
+    return { mic: f.run('micSource?.track'), voice: f.doStream(voice), $: f.$ }
   }
 }
 
@@ -558,6 +562,31 @@ test('opening the mic while deafened clears both choices on the next join', asyn
   const last = await open()
   assert.equal(last.mic.enabled, true)
   assert.equal(last.voice.volume, 1)
+})
+
+test('the last audio change saves both choices from the same tab', async () => {
+  const open = audioProfile()
+  const first = await open(), second = await open()
+  first.$('b-mic').onclick()
+  second.$('b-surdo').onclick()
+  const next = await open()
+  assert.equal(next.voice.volume, 0)
+  next.$('b-surdo').onclick()
+  assert.equal(next.mic.enabled, true)
+})
+
+test('deafening without a microphone preserves the saved mute when it returns', async () => {
+  const open = audioProfile()
+  const first = await open()
+  first.$('b-mic').onclick()
+  const missing = await open({ micAvailable: false })
+  missing.$('b-surdo').onclick()
+  assert.equal(missing.$('b-mic').disabled, true)
+  assert.equal(missing.$('b-mic').title, 'Microfone indisponível')
+  const next = await open()
+  assert.equal(next.voice.volume, 0)
+  next.$('b-surdo').onclick()
+  assert.equal(next.mic.enabled, false)
 })
 
 // Deafen silences only others' voice; screen audio stays at each chosen volume.
