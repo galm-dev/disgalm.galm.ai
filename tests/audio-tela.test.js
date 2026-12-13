@@ -19,7 +19,7 @@ class PC {
 
 // With `tiles`, desenharTile is real: the tile gets voice and screen sliders as
 // inputs with dataset.tipo, and the test manipulates them like a user.
-function fixture({ tiles = false } = {}) {
+function fixture({ tiles = false, localStorage } = {}) {
   const elements = new Map()
   const $ = id => {
     if (!elements.has(id)) {
@@ -83,7 +83,7 @@ function fixture({ tiles = false } = {}) {
     disgalmAuth: { currentToken: () => 'teste', accessToken: async () => 'teste', isGuest: () => false,
                    member: () => true, guestInvite: () => null },
     location: { protocol: 'https:', host: 'disgalm.test' }, URLSearchParams, URL,
-    sessionStorage: { getItem: () => null, setItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {} }, localStorage,
     crypto: { randomUUID: () => `aba-${++uuid}` }, alert() {},
   }
   runClient(state)
@@ -493,6 +493,71 @@ test('100 deliveries of the same track register one ended listener', () => {
   t.encerrar()
   assert.equal(f.tamanho(), 0)
   assert.equal(f.vivosDe(t), 0)
+})
+
+// Only browser storage survives between clients. Open the mic through the same
+// path as a room join so the test observes the track handed to the transport.
+function audioProfile() {
+  const saved = new Map()
+  const localStorage = {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, String(value)),
+    removeItem: key => saved.delete(key),
+  }
+  return async () => {
+    const f = fixture({ localStorage })
+    f.run('bip = () => {}; openMic = async () => ({ stream: new MediaStream([{ kind: "audio", enabled: true }]) })')
+    await f.run('getMic()')
+    const mic = f.run('micSource.track')
+    const voice = f.track()
+    f.receber(voice, 'voice')
+    return { mic, voice: f.doStream(voice), $: f.$ }
+  }
+}
+
+test('mute persists across restarts and can be cleared again', async () => {
+  const open = audioProfile()
+  const first = await open()
+  assert.equal(first.mic.enabled, true)
+  first.$('b-mic').onclick()
+  const next = await open()
+  assert.equal(next.mic.enabled, false)
+  assert.equal(next.$('b-mic').title, 'Ativar microfone')
+  assert.equal(next.voice.volume, 1)
+  next.$('b-mic').onclick()
+  assert.equal((await open()).mic.enabled, true)
+})
+
+for (const muted of [false, true]) {
+  test(`deafen survives restart and restores a previously ${muted ? 'muted' : 'live'} mic`, async () => {
+    const open = audioProfile()
+    const first = await open()
+    if (muted) first.$('b-mic').onclick()
+    first.$('b-surdo').onclick()
+    const next = await open()
+    assert.equal(next.mic.enabled, false)
+    assert.equal(next.voice.volume, 0)
+    assert.equal(next.$('b-surdo').title, 'Ativar vozes')
+    next.$('b-surdo').onclick()
+    assert.equal(next.mic.enabled, !muted)
+    const last = await open()
+    assert.equal(last.mic.enabled, !muted)
+    assert.equal(last.voice.volume, 1)
+  })
+}
+
+test('opening the mic while deafened clears both choices on the next join', async () => {
+  const open = audioProfile()
+  const first = await open()
+  first.$('b-mic').onclick()
+  first.$('b-surdo').onclick()
+  const next = await open()
+  next.$('b-mic').onclick()
+  assert.equal(next.mic.enabled, true)
+  assert.equal(next.voice.volume, 1)
+  const last = await open()
+  assert.equal(last.mic.enabled, true)
+  assert.equal(last.voice.volume, 1)
 })
 
 // Deafen silences only others' voice; screen audio stays at each chosen volume.

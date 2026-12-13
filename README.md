@@ -51,6 +51,12 @@ or invitation.
 
 ## Microphone
 
+Disgalm remembers microphone mute and deafen in the current browser or desktop
+profile across rooms and restarts. Deafen mutes the microphone and incoming
+voices while keeping shared screen audio at its chosen volume. Turning voices
+back on restores the previous microphone choice. Opening the microphone while
+deafened clears both settings. The camera always starts off.
+
 Under **Ajustes**, microphone noise suppression has four modes: RNNoise (the
 default), DeepFilterNet, browser filtering or off. The choice is saved in the
 browser and applies immediately, even during a call, because the outgoing track
