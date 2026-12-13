@@ -44,6 +44,70 @@ function fixture() {
 }
 
 const source = { id: 'source', type: 'media-source', trackIdentifier: 'screen', width: 1920, height: 1080, framesPerSecond: 30 }
+function screenEncoder(f) {
+  const codecs = [{ mimeType: 'video/H264', payloadType: 102 }, { mimeType: 'video/AV1', payloadType: 45 }]
+  let encoding = { maxFramerate: 30, maxBitrate: 8000000 }
+  const writes = []
+  const sender = {
+    track: f.state.screen.getVideoTracks()[0],
+    getParameters: () => ({ codecs, encodings: [{ ...encoding }] }),
+    async setParameters(params) {
+      encoding = params.encodings[0]
+      writes.push(encoding.codec?.payloadType)
+      // Chromium returns RTCRtpCodecCapability without the negotiated payload type.
+      if (encoding.codec) encoding.codec = { mimeType: encoding.codec.mimeType }
+    },
+  }
+  f.pc.getSenders = () => [sender]
+  f.$('codec').value = 'auto'
+  let framesEncoded = 0, qpSum = 0
+  const tick = (qp = 45, targetBitrate = 35000) => {
+    framesEncoded += 12
+    qpSum += 12 * qp
+    return f.tick([source, { id: 'codec', ...codecs[0] },
+      out({ codecId: 'codec', ssrc: 3, framesEncoded, qpSum, targetBitrate, timestamp: framesEncoded * 100 })])
+  }
+  return { sender, codecs, writes, tick }
+}
+
+test('only sustained H264 compression switches the affected screen and recovery releases the override', async () => {
+  const { tick, writes, sender } = screenEncoder(fixture())
+  await tick()
+  await tick()
+  await tick(16)
+  await tick()
+  assert.deepEqual(writes, [])
+  await tick()
+  assert.deepEqual(writes, [45])
+  await tick(18, 2000000)
+  await tick(18, 2000000)
+  assert.deepEqual(writes, [45])
+  await tick(18, 2000000)
+  assert.deepEqual(writes, [45, 102, undefined])
+  assert.deepEqual(sender.getParameters().encodings, [{ maxFramerate: 30, maxBitrate: 8000000 }])
+})
+
+test('changing to a manual preference releases a previous automatic codec override', async () => {
+  const f = fixture()
+  const { tick, writes } = screenEncoder(f)
+  for (let i = 0; i < 3; i++) await tick()
+  f.$('codec').value = 'vp9'
+  await tick()
+  assert.deepEqual(writes, [45, undefined])
+})
+
+test('manual codec, camera, missing AV1 and healthy target never trigger automatic switching', async () => {
+  for (const mode of ['manual', 'camera', 'unsupported', 'healthy']) {
+    const f = fixture()
+    const { sender, codecs, writes, tick } = screenEncoder(f)
+    if (mode === 'manual') f.$('codec').value = 'h264'
+    if (mode === 'camera') sender.track = { id: 'camera' }
+    if (mode === 'unsupported') codecs.pop()
+    for (let i = 0; i < 4; i++) await tick(45, mode === 'healthy' ? 4000000 : 35000)
+    assert.deepEqual(writes, [], mode)
+  }
+})
+
 const out = (extra = {}) => ({
   id: 'out', type: 'outbound-rtp', kind: 'video', mediaSourceId: 'source', transportId: 'transport',
   timestamp: 1000, bytesSent: 1000, framesEncoded: 30, frameWidth: 1920, frameHeight: 1080,

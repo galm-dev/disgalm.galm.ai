@@ -1737,6 +1737,69 @@
       if (p.amostras.length > MAX_SAMPLES) p.amostras.shift()
     }
 
+    // Encoder state belongs to a single mesh copy, even when peers share a track.
+    const screenCodecs = new WeakMap()
+    async function adaptScreenCodec(sender, r, codec, automatic) {
+      let state = screenCodecs.get(sender)
+      if (!state || state.track !== sender.track) {
+        state = { track: sender.track, samples: 0 }
+        screenCodecs.set(sender, state)
+      }
+      if (state.busy || state.unsupported) return
+      const prev = state.last
+      state.last = r
+      const frames = deltaContador(r, prev, 'framesEncoded')
+      const qp = frames && deltaContador(r, prev, 'qpSum') / frames
+      // H.264 can report "none" while encoding 1080p text at QP 45 and 30 kbps.
+      // Require two bad intervals. A static screen's low byte count alone is fine.
+      const crushed = codec?.mimeType?.toLowerCase() === 'video/h264' && codec.payloadType != null &&
+        r.qualityLimitationReason !== 'cpu' &&
+        prev?.ssrc === r.ssrc && prev?.codecId === r.codecId &&
+        r.targetBitrate > 0 && r.targetBitrate <= 120000 && qp >= 38
+      const restoring = state.original !== undefined
+      const cpu = r.qualityLimitationReason === 'cpu'
+      const release = !automatic && restoring
+      const change = restoring ? r.targetBitrate >= 1000000 || cpu : automatic && crushed
+      state.samples = change ? state.samples + 1 : 0
+      if (!release && state.samples < (restoring ? 3 : 2)) return
+      state.samples = 0
+      const params = sender.getParameters()
+      if (params.encodings?.length !== 1 || !params.codecs) return
+      const encoding = params.encodings[0]
+      const original = state.original ?? codec.payloadType
+      const next = restoring
+        ? params.codecs.find(c => c.payloadType === original && c.mimeType.toLowerCase() === 'video/h264')
+        : params.codecs.find(c => c.mimeType.toLowerCase() === 'video/av1')
+      if (!next && !restoring) return
+      if (next && !release) encoding.codec = next
+      else delete encoding.codec
+      state.busy = true
+      try {
+        await sender.setParameters(params)
+        if (sender.track !== state.track) return
+        if (encoding.codec && sender.getParameters().encodings[0]?.codec?.mimeType !== next.mimeType) {
+          state.unsupported = true
+          return
+        }
+        log('codec de tela:', encoding.codec?.mimeType ?? 'negociado')
+        if (restoring) {
+          // Chromium retains the current codec when the explicit choice is cleared.
+          // Switch back first, then leave future offers free to negotiate.
+          if (encoding.codec) {
+            const reset = sender.getParameters()
+            delete reset.encodings[0].codec
+            await sender.setParameters(reset)
+          }
+          state.original = undefined
+          // Avoid cycling between a CPU-bound AV1 encoder and compressed H.264.
+          if (cpu) state.unsupported = true
+        } else state.original = original
+      } catch (e) {
+        state.unsupported = e.name === 'NotSupportedError' || e.name === 'TypeError'
+        log('codec de tela:', e.message)
+      } finally { state.busy = false }
+    }
+
     async function atualizarVideo(id, pc, previousStats, snapshot) {
       const st = snapshot?.relatorio ?? await pc.getStats()
       const p = snapshot ? transporte.diagnostico : pares.get(id), pessoa = pessoas.get(id)
@@ -1769,6 +1832,15 @@
       }
 
       if (snapshot) return atualizarVideoSfu(p, snapshot, transp, taxa, formato)
+
+      for (const r of st.values()) {
+        if (r.type !== 'outbound-rtp' || r.kind !== 'video') continue
+        const trackId = st.get(r.mediaSourceId)?.trackIdentifier
+        const sender = trackId && pc.getSenders?.().find(s => s.track?.id === trackId)
+        if (sender && telas.some(t => t.getVideoTracks().includes(sender.track)))
+          void adaptScreenCodec(sender, r, st.get(r.codecId), $('codec')?.value === 'auto')
+            .catch(e => log('codec de tela:', e.message))
+      }
 
       const cp = st.get(st.get((enviado || received)?.transportId ?? transp?.id)?.selectedCandidatePairId)
       registerRelay(p, st, cp)
