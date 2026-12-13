@@ -74,7 +74,7 @@ export async function abrirAudioSemDiscord(log = () => {}) {
       ? `áudio do sistema sem ${ev.valor.nome}; entram: ${ev.valor.incluidos}`
       : `áudio do sistema sem ${ev.valor.nome} (PID ${ev.valor.pid})`)
     else if (ev.tipo === 'inicio') log(`loopback nativo ligado (${ev.valor})`)
-    else if (ev.tipo === 'erro') log(`loopback nativo: ${ev.valor}`)
+    else if (ev.tipo === 'erro' || ev.tipo === 'aviso') log(`loopback nativo: ${ev.valor}`)
   }
   const release = d.aoEventoAudio(handle)
   let ctx = null

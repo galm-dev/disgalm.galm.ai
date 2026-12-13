@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { runClient } from './cliente.js'
+import { readPublic, runClient } from './cliente.js'
 
 // In mesh, stopping screen calls removeTrack on the sender: the track here only
 // becomes silent, without 'ended'. The announcement says screen audio ended.
@@ -523,7 +523,7 @@ function audioProfile() {
     f.run('bip = () => {}')
     f.run('globalThis').openMic = async () => {
       if (!micAvailable) throw new Error('No microphone')
-      return { stream: { getAudioTracks: () => [mic] } }
+      return { stream: { getAudioTracks: () => [mic] }, setMuted(muted) { mic.enabled = !muted } }
     }
     await f.run('getMic()')
     const voice = f.track()
@@ -609,7 +609,7 @@ function preparar(opcoes) {
   const mic = { kind: 'audio', enabled: true, getSettings: () => ({}) }
   f.run("novaPessoa('cccc0003', 'C'); bip = () => {}; controle = () => {}")
   f.run('globalThis').__mic = mic
-  f.run('micStream = new MediaStream([__mic])')
+  f.run('micStream = new MediaStream([__mic]); mic = { parar() {}, setMuted(mudo) { __mic.enabled = !mudo } }')
   const anunciarA = (id, estado) => f.run(`receberSinal('${id}', ${JSON.stringify({ de: 'x', estado })})`)
   const receberEm = (id, sid) => {
     const t = f.track()
@@ -921,6 +921,7 @@ test('changing and stopping the local mic releases its meter while remote speech
   const f = fixture()
   f.receber(f.track(1), 'voz')
   f.run(`openMic = async () => ({
+    setMuted() {},
     stream: new MediaStream([{ kind: 'audio', enabled: true, readyState: 'live', nivel: 0 }]),
     parar() {}, modo: 'navegador'
   })`)
@@ -945,6 +946,7 @@ test('changing and stopping the local mic releases its meter while remote speech
 test('leaving a room immediately stops the last local speech meter', async () => {
   const f = fixture()
   f.run(`openMic = async () => ({
+    setMuted() {},
     stream: new MediaStream([{ kind: 'audio', enabled: true, readyState: 'live' }]),
     parar() {}
   })`)
@@ -953,4 +955,59 @@ test('leaving a room immediately stops the last local speech meter', async () =>
   f.run('sairDaSala()')
   assert.equal(f.frames(), 0)
   assert.equal(f.abertos().length, 0)
+})
+
+test('mute follows microphone replacement and only local taps resume inference', async () => {
+  const localStorage = { getItem: key => key === 'disgalm.audio' ? '{"muted":true}' : null, setItem() {} }
+  const { run, track } = fixture({ localStorage })
+  const state = run('globalThis')
+  const stream = () => new state.MediaStream([{ ...track(), enabled: true, getSettings: () => ({}) }])
+  const pauses = []
+  state.window = state
+  state.navigator = { mediaDevices: { getUserMedia: stream } }
+  state.fetch = async () => ({ ok: true, arrayBuffer: () => new ArrayBuffer(0) })
+  state.AudioContext = class extends state.AudioContext {
+    state = 'running'
+    audioWorklet = { addModule() {} }
+    async resume() {}
+    async close() {}
+    createMediaStreamSource(stream) {
+      return { connect(target) { target.stream = stream; return target }, disconnect() {} }
+    }
+    createMediaStreamDestination() { return { stream: stream() } }
+  }
+  state.AudioWorkletNode = class {
+    constructor(ctx, name, opts) {
+      pauses.push(opts.processorOptions.pausado)
+      this.port = { postMessage: data => { if (data !== 'fechar') pauses.push(data.pausado) } }
+    }
+    connect(target) { return target }
+    disconnect() {}
+  }
+  run(readPublic('ruido.js'))
+  await run('bip = () => {}; getMic()')
+  assert.equal(run('micStream.getAudioTracks()[0].enabled'), false)
+  const a = run('mic.tapar()'), b = run('mic.tapar()')
+  assert.equal(a.filtrado.getAudioTracks()[0].enabled, true)
+  assert.equal(run('amMuted()'), true)
+  a.soltar()
+  a.soltar()
+  assert.deepEqual(pauses, [true, false])
+  b.soltar()
+  assert.deepEqual(pauses, [true, false, true])
+  await run('reopenMic()')
+  assert.equal(run('amMuted()'), true)
+  run("$('b-mic').onclick()")
+  assert.equal(run('amMuted()'), false)
+  run("$('b-mic').onclick()")
+  assert.deepEqual(pauses, [true, false, true, true, false, true])
+
+  // Mute may change while replaceTrack awaits the transport.
+  run(`transporte.substituir = async (_, track) => {
+    if (track.enabled) throw new Error('replacement started unmuted')
+    $('b-mic').onclick()
+  }`)
+  await run('trocarFiltroMic("rnnoise")')
+  assert.equal(run('amMuted()'), false)
+  assert.deepEqual(pauses.slice(-3), [true, false, false])
 })

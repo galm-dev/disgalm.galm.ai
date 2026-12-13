@@ -541,8 +541,10 @@
       $('micdev').value = devs.some(d => d.deviceId === chosen) ? chosen : ''
     }
 
+    const micMuted = () => mutedByUser || surdo
+    const pendingMics = new Set()
     async function openMic() {
-      const aberto = await disgalmRuido.abrir(undefined, e => log(`RNNoise indisponível (${e.name}: ${e.message}) — usando o filtro do navegador`))
+      const aberto = await disgalmRuido.abrir(undefined, e => log(`RNNoise indisponível (${e.name}: ${e.message}) — usando o filtro do navegador`), micMuted())
       log(`microfone: ${aberto.dispositivo.rotulo || 'sem nome'}, supressão de ruído ${aberto.modo}`)
       return aberto
     }
@@ -601,12 +603,17 @@
       stopMicTest()
       const old = mic
       const novo = await openMic()
-      const tOld = micStream.getAudioTracks()[0]
       const tNew = novo.stream.getAudioTracks()[0]
-      tNew.enabled = tOld.enabled
+      novo.setMuted(micMuted())
       if (micSource) {
-        await transporte.substituir(micSource, tNew)
-        fontes.substituir(micSource, tNew, novo.stream)
+        pendingMics.add(novo)
+        try {
+          await transporte.substituir(micSource, tNew)
+          fontes.substituir(micSource, tNew, novo.stream)
+        } catch (e) {
+          novo.parar()
+          throw e
+        } finally { pendingMics.delete(novo) }
       }
       mic = novo
       micStream = novo.stream
@@ -2431,9 +2438,9 @@
     } catch {}
 
     function applyAudioSettings() {
-      const mudo = mutedByUser || surdo
-      const t = micStream?.getAudioTracks()[0]
-      if (t) t.enabled = !mudo
+      const mudo = micMuted()
+      mic?.setMuted(mudo)
+      for (const pending of pendingMics) pending.setMuted(mudo)
       $('b-mic').classList.toggle('cortado', mudo)
       if (!$('b-mic').disabled) controle('b-mic', mudo ? 'Ativar microfone' : 'Silenciar microfone')
       $('b-surdo').classList.toggle('cortado', surdo)

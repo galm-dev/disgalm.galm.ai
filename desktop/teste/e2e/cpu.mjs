@@ -72,9 +72,14 @@ const SCENARIOS = {
   'sem-raf':         { ruido: 'rnnoise', js: 'window.requestAnimationFrame = () => 0' },
   'sem-transicao':   { ruido: 'rnnoise', js: "document.head.insertAdjacentHTML('beforeend', '<style>*{transition:none!important}</style>')" },
   // Silence on both sides: neither speaking ring lights up.
-  'mudo':            { ruido: 'rnnoise', js: 'micStream.getAudioTracks().forEach(t => t.enabled = false)' },
+  'mudo':            { ruido: 'rnnoise', mudo: true },
+  'deepfilter-mudo': { ruido: 'deepfilter', mudo: true },
 }
 const NAMES = opt('cenarios', Object.keys(SCENARIOS).join(',')).split(',')
+
+// Opt-in controls reproduce track-only mute, keeping inference running.
+SCENARIOS['mudo-controle'] = { ruido: 'rnnoise', controle: true }
+SCENARIOS['deepfilter-mudo-controle'] = { ruido: 'deepfilter', controle: true }
 
 function iniciar(cmd, args, opts = {}) {
   const p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'], detached: true, ...opts })
@@ -299,7 +304,6 @@ function configureSender(canvas, kbps, degradation) {
 const PREPARE = c => `(async () => {
   pararTelas?.()
   if (camStream) pararCam()
-  if (disgalmRuido.modo() !== ${JSON.stringify(c.ruido)}) await trocarFiltroMic(${JSON.stringify(c.ruido)})
   ${c.tela ? `$('preset').value = ${JSON.stringify(c.tela)}; $('preset').onchange(); await adicionarTela()` : ''}
   ${c.camera ? 'await alternarCam()' : ''}
   await new Promise(r => setTimeout(r, 1000))
@@ -309,7 +313,7 @@ const PREPARE = c => `(async () => {
     const params = p.pc.getSenders().find(s => s.track === track).getParameters()
     return { kbps: params.encodings[0].maxBitrate / 1000, degradacao: params.degradationPreference }
   })
-  return { ruido: disgalmRuido.modo(), telas: telas.length, camera: !!camStream,
+  return { ruido: mic.modo, mudo: amMuted(), telas: telas.length, camera: !!camStream,
            tela: v && \`\${v.width}x\${v.height}@\${Math.round(v.frameRate)}\`, envios, log: eventos.slice(-4) }
 })()`
 
@@ -491,6 +495,14 @@ async function main() {
   for (const nome of NAMES) {
     const c = SCENARIOS[nome]
     if (!c) throw new Error(`unknown scenario: ${nome}`)
+    const audio = await evaluate(`(async () => {
+      if (mic.modo !== ${JSON.stringify(c.ruido)}) await trocarFiltroMic(${JSON.stringify(c.ruido)})
+      setMuted(${!!c.mudo})
+      ${c.controle ? 'micStream.getAudioTracks()[0].enabled = false' : ''}
+      return { filtro: mic.modo, mudo: amMuted() }
+    })()`)
+    if (audio.some(a => a.filtro !== c.ruido || a.mudo !== !!(c.mudo || c.controle)))
+      throw new Error('microphone scenario did not take effect')
     if (c.js) await evaluate(c.js)
     await evaluate(`window.__originalMeasure ??= window.medirQuadrosTela
       window.medirQuadrosTela = ${c.semQuadros ? 'async () => {}' : 'window.__originalMeasure'}`)
