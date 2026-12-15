@@ -5,6 +5,32 @@
     content="width=device-width, initial-scale=1"
   />
   <meta name="theme-color" content="#07080B" /><title>Disgalm · Sua sala</title>
+  <script id="tema">
+    // Apply the saved palette before the first paint, including during login.
+    (() => {
+      const key = 'disgalm.tema'
+      const root = document.documentElement
+      const chrome = document.querySelector('meta[name="theme-color"]')
+      function apply(light) {
+        root.dataset.tema = light ? 'claro' : 'escuro'
+        chrome.content = light ? '#eef3fa' : '#07080B'
+      }
+      let light = false
+      try { light = localStorage.getItem(key) === 'claro' } catch {}
+      apply(light)
+      document.addEventListener('DOMContentLoaded', () => {
+        const switches = document.querySelectorAll('[data-switch-tema]')
+        for (const control of switches) {
+          control.checked = light
+          control.addEventListener('change', () => {
+            apply(control.checked)
+            for (const other of switches) other.checked = control.checked
+            try { localStorage.setItem(key, root.dataset.tema) } catch {}
+          })
+        }
+      })
+    })()
+  </script>
   <meta name="referrer" content="no-referrer" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/marca/favicon-32.png" sizes="32x32" type="image/png" />
@@ -15,7 +41,11 @@
   <link rel="stylesheet" href="/style.css" />
   <div id="entrada">
     <form class="entry-card" id="entry-form">
-      <div class="logo"><img src="/marca/simbolo.svg" alt="" width="40" height="40" /><span class="wordmark">Disgalm</span></div>
+      <div class="logo">
+        <img src="/marca/simbolo.svg" alt="" width="40" height="40" />
+        <span class="wordmark">Disgalm</span>
+        <label class="theme-switch">Tema claro <input type="checkbox" role="switch" data-switch-tema /></label>
+      </div>
       <h1>A galera <em>está aqui.</em></h1>
       <p>Compartilhe a tela, o jogo e a conversa.</p>
       <p id="auth-state" role="status">Verificando acesso GALM…</p>
@@ -159,6 +189,7 @@
       <button id="b-close-settings" aria-label="Fechar ajustes">✕</button>
     </div>
     <div class="settings-body">
+      <label class="theme-switch">Tema claro <input type="checkbox" role="switch" data-switch-tema /></label>
       <label for="micdev">Microfone</label
       ><select id="micdev" title="qual microfone"></select>
       <label for="camdev">Câmera</label

@@ -28,6 +28,11 @@
   --ok: #3ddc84;
   --shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.75);
   --shadow-sm: 0 6px 20px -6px rgba(0, 0, 0, 0.5);
+  --entry: rgba(12, 13, 18, 0.86);
+  --fade: rgba(7, 8, 11, 0.7);
+  --badge: rgba(12, 13, 18, 0.82);
+  --media-button: rgba(18, 19, 26, 0.8);
+  --maximize: rgba(12, 13, 18, 0.8);
   --body: "Geist", "Inter", system-ui, -apple-system, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
   --brand: "Archivo", "Geist", system-ui, sans-serif;
@@ -35,6 +40,40 @@
   --r-2: 12px;
   --r-3: 12px;
   --panel: 252px;
+}
+:root[data-tema="claro"] {
+  color-scheme: light;
+  --bg: #eef3fa;
+  --surface: #fff;
+  --surface-2: #f4f7fc;
+  --surface-3: #e1e9f4;
+  --fg: #162337;
+  --fg-2: #384961;
+  --fg-3: #50617a;
+  --fg-4: #576881;
+  --line: #172f501f;
+  --line-2: #172f5040;
+  --accent: #365f92;
+  --accent-soft: #366bad1a;
+  --accent-line: #366bad80;
+  --accent-text: #234e81;
+  --btn: var(--accent);
+  --btn-hover: #294d7a;
+  --danger: #a01832;
+  --danger-soft: #ffeaee;
+  --warn: #784500;
+  --warn-soft: #fff2ce;
+  --ok: #006b48;
+  --shadow: 0 24px 60px -16px #23385033;
+  --shadow-sm: 0 6px 20px -6px #23385029;
+  --entry: #ffffffed;
+  --fade: #eef3fab3;
+  --badge: #fffffff5;
+  --media-button: var(--badge);
+  --maximize: var(--badge);
+}
+:root[data-tema="claro"] :is(.logo, .sidebar-head) img {
+  filter: brightness(0.3);
 }
 * {
   box-sizing: border-box;
@@ -198,6 +237,7 @@ input[type="checkbox"] {
 }
 .logo {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
@@ -237,7 +277,7 @@ input[type="checkbox"] {
   width: 400px;
   max-width: 100%;
   padding: 32px;
-  background: rgba(12, 13, 18, 0.86);
+  background: var(--entry);
   backdrop-filter: blur(8px);
   border: 1px solid var(--line);
   border-radius: var(--r-3);
@@ -674,7 +714,7 @@ button.channel:hover:not(:disabled) {
   flex-direction: column;
   /* Brand sky and sea, with the sea faded near controls. */
   background:
-    linear-gradient(transparent 55%, rgba(7, 8, 11, 0.7)),
+    linear-gradient(transparent 55%, var(--fade)),
     url("/marca/ceu.svg") center / cover no-repeat,
     var(--bg);
 }
@@ -836,7 +876,7 @@ button.channel:hover:not(:disabled) {
   width: 32px;
   height: 32px;
   padding: 0;
-  background: rgba(18, 19, 26, 0.8);
+  background: var(--media-button);
   border-color: var(--line-2);
 }
 #capa input[type="range"] {
@@ -845,7 +885,7 @@ button.channel:hover:not(:disabled) {
 .tag {
   display: inline-flex;
   align-items: center;
-  background: rgba(12, 13, 18, 0.82);
+  background: var(--badge);
   border: 1px solid var(--line-2);
   border-radius: var(--r-1);
   padding: 2px 9px;
@@ -1492,7 +1532,7 @@ button.channel:hover:not(:disabled) {
 .room-head button:disabled { opacity: .3; cursor: default; }
 .tile-maximize {
   position: absolute; top: 8px; right: 8px; z-index: 1;
-  width: 32px; height: 32px; padding: 0; background: rgba(12, 13, 18, 0.8);
+  width: 32px; height: 32px; padding: 0; background: var(--maximize);
   border: 1px solid var(--line-2); border-radius: var(--r-1); color: var(--fg);
 }
 .tile-maximize .icon { width: 16px; height: 16px; }
@@ -1509,7 +1549,7 @@ button.channel:hover:not(:disabled) {
   display: inline-flex;
   margin-left: auto;
   pointer-events: auto;
-  background: rgba(12, 13, 18, 0.82);
+  background: var(--badge);
   border: 1px solid var(--line-2);
   border-radius: 999px;
   padding: 2px;
@@ -1651,4 +1691,60 @@ button.channel:hover:not(:disabled) {
 }
 .room-main:fullscreen:not(.mostrar-controles) {
   cursor: none;
+}
+
+/* The same switch is available before login and in call settings. */
+.logo .theme-switch,
+.settings-body > .theme-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  margin: 8px 0 0;
+  cursor: pointer;
+}
+.logo .theme-switch {
+  margin: 0 0 0 auto;
+  white-space: nowrap;
+}
+@media (max-width: 420px) {
+  .entry-card { padding: 20px; }
+  .logo { gap: 6px; }
+  .logo .wordmark { font-size: 16px; }
+}
+.theme-switch input {
+  appearance: none;
+  flex: none;
+  margin: 0;
+  padding: 3px;
+  width: 36px;
+  height: 22px;
+  border: 1px solid var(--fg-3);
+  border-radius: 12px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.theme-switch input::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg);
+}
+.theme-switch input:checked {
+  background: var(--accent);
+}
+.theme-switch input:checked::before {
+  background: var(--btn-ink);
+  transform: translateX(14px);
+}
+.theme-switch input:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+@media (forced-colors: active) {
+  .theme-switch input { appearance: auto; }
+  .theme-switch input::before { display: none; }
 }
