@@ -16,20 +16,23 @@ class Stream {
   removeTrack(t) { this.tracks = this.tracks.filter(x => x !== t) }
 }
 
-function track(id) {
+function track(id, kind = 'video') {
   return {
-    id, kind: 'video', readyState: 'live', enabled: true, muted: false,
+    id, kind, readyState: 'live', enabled: true, muted: false,
     stop() { this.readyState = 'ended' },
     getSettings: () => ({ width: 640, height: 360 }),
     addEventListener() {},
   }
 }
 
-function sala() {
+function sala(storage = new Map()) {
   const elementNodes = new Map()
+  const listeners = new Map()
+  const displayCalls = []
   class FakeElement {
     constructor() {
-      this.textContent = ''; this.value = ''; this.hidden = false; this.dataset = {}
+      this.textContent = ''; this.value = ''; this.hidden = false; this.disabled = false; this.checked = false
+      this.dataset = {}
       this.readyState = 2
       this.paused = true
       this.options = []; this.filhos = new Map(); this.entradas = []
@@ -47,6 +50,7 @@ function sala() {
     set innerHTML(html) {
       this.html = html; this.filhos.clear(); this.entradas = []
       if (html.includes('class="nome"')) this.filhos.set('.nome', new FakeElement())
+      if (html.includes('previa-oculta')) this.filhos.set('.previa-oculta', new FakeElement())
       for (const m of html.matchAll(/<video class="([^"]+)"/g)) {
         const v = new FakeElement()
         for (const c of m[1].split(' ')) this.filhos.set('.' + c, v)
@@ -71,6 +75,9 @@ function sala() {
   }
   const state = {
     document: {
+      visibilityState: 'visible',
+      hasFocus: () => true,
+      exitPictureInPicture: async () => { state.document.pictureInPictureElement = null },
       getElementById: $, createElement: () => new FakeElement(), querySelector: () => null,
       querySelectorAll(s) {
         const tiles = [...elementNodes.values()].filter(e => e.id?.startsWith('t-'))
@@ -81,21 +88,33 @@ function sala() {
       },
       addEventListener() {},
     },
-    addEventListener() {}, setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
+    localStorage: {
+      getItem: k => storage.has(k) ? storage.get(k) : null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k),
+    },
+    addEventListener(ev, fn) { (listeners.get(ev) ?? listeners.set(ev, []).get(ev)).push(fn) },
+    setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 }, MediaStream: Stream,
     navigator: {
       mediaDevices: {
         enumerateDevices: async () => [],
         getUserMedia: async () => new Stream([track('cam-local')]),
-        getDisplayMedia: async () => new Stream([track('tela-local-' + ++seq)]),
+        getDisplayMedia: async opts => {
+          displayCalls.push(structuredClone(opts))
+          const tracks = [track('tela-local-' + ++seq)]
+          if (opts?.audio) tracks.push(track('audio-local-' + seq, 'audio'))
+          return new Stream(tracks)
+        },
       },
     },
   }
   runClient(state)
   for (const f of ['atualizarParticipantes', 'aplicarQualidade', 'avisarBandeja', 'classificar']) state[f] = () => {}
   const run = code => runInNewContext(code, state)
-  run("transporte = { publicar() {}, parar() {}, planejarEnvio() { return { copias: 0, kbpsPorCopia: 0 } } }; perfil.nome = 'Eu'")
+  run("transporte = { publicar() {}, parar() {}, async substituir() {}, planejarEnvio() { return { copias: 0, kbpsPorCopia: 0 } } }; perfil.nome = 'Eu'")
 
+  const emit = ev => { for (const fn of listeners.get(ev) ?? []) fn() }
   const primeira = s => s?.getVideoTracks()[0]?.id ?? null
   const quadro = id => {
     const tile = $('t-' + id)
@@ -103,23 +122,41 @@ function sala() {
       tileTela: primeira(tile?.querySelector('.v-tela')?.srcObject),
       tileCam: primeira(tile?.querySelector('.v-cam')?.srcObject),
       tileMini: !!tile?.querySelector('.mini'),
+      tilePreviaOculta: !!tile?.querySelector('.previa-oculta'),
       palco: primeira($('v-palco').srcObject),
       palcoMini: primeira($('v-palco-mini').srcObject),
       miniOculta: $('v-palco-mini').hidden,
+      palcoPreviaOculta: $('palco-previa-oculta').hidden === false,
     }
   }
   const receber = sid => state.receberTrack('b', track(sid), { id: sid })
   const anunciar = (telas, cam = null) =>
     state.receberSinal('b', { estado: { compartilhando: telas.length > 0, idsTelas: telas, idCam: cam, camera: !!cam } })
-  return { $, state, run, quadro, receber, anunciar }
+  return { $, state, run, quadro, receber, anunciar, emit, displayCalls, storage }
 }
 
-test('camera then screen: screen in tile and stage, camera in both thumbnails', async () => {
+test('camera then screen: local screen preview starts hidden; enabling shows screen in tile and stage with camera in both thumbnails', async () => {
   const s = sala()
   await s.run('alternarCam()'); await s.run('adicionarTela()')
+  const hidden = s.quadro('local')
+  assert.equal(hidden.tileMini, true)
+  assert.equal(hidden.tileCam, 'cam-local')
+  assert.equal(hidden.tileTela, null)
+  assert.equal(hidden.tilePreviaOculta, true)
+  assert.equal(hidden.palco, null)
+  assert.equal(hidden.palcoPreviaOculta, true)
+  assert.equal(hidden.palcoMini, 'cam-local')
+  assert.equal(hidden.miniOculta, false)
+  // Telemetry still resolves the live local screen track even with preview hidden.
+  assert.equal(s.run("videoExibido('local')?.id"), s.run('telas[0].getVideoTracks()[0].id'))
+
+  s.$('b-mostrar-previa').onclick()
   const q = s.quadro('local')
   assert.equal(q.tileMini, true)
   assert.equal(q.tileCam, 'cam-local')
+  assert.equal(q.tilePreviaOculta, false)
+  assert.equal(q.palcoPreviaOculta, false)
+  assert.ok(q.tileTela)
   assert.equal(q.palco, q.tileTela)
   assert.equal(q.palcoMini, 'cam-local')
   assert.equal(q.miniOculta, false)
@@ -128,8 +165,10 @@ test('camera then screen: screen in tile and stage, camera in both thumbnails', 
 test('screen then camera: camera enters the stage thumbnail without refocusing', async () => {
   const s = sala()
   await s.run('adicionarTela()'); await s.run('alternarCam()')
+  s.$('b-mostrar-previa').onclick()
   const q = s.quadro('local')
   assert.equal(q.tileMini, true)
+  assert.ok(q.tileTela)
   assert.equal(q.palco, q.tileTela)
   assert.equal(q.palcoMini, 'cam-local')
   assert.equal(q.miniOculta, false)
@@ -139,12 +178,14 @@ test('turning off camera while sharing removes the stopped camera from stage, ev
   for (const trocada of [false, true]) {
     const s = sala()
     await s.run('alternarCam()'); await s.run('adicionarTela()')
+    s.$('b-mostrar-previa').onclick()
     if (trocada) s.$('v-palco-mini').onclick()
     assert.equal(s.quadro('local').palco, trocada ? 'cam-local' : s.quadro('local').tileTela)
     s.run('pararCam()')
     const q = s.quadro('local')
     assert.equal(q.tileCam, null)
     assert.equal(q.tileMini, false)
+    assert.ok(q.tileTela)
     assert.equal(q.palco, q.tileTela, 'a tela volta ao centro')
     assert.equal(q.palcoMini, null)
     assert.equal(q.miniOculta, true)
@@ -195,7 +236,7 @@ test('remote: camera and screen in either order form a thumbnail; removing one u
     else { s.anunciar(['S']); s.receber('S'); s.receber('C') }
     s.anunciar(['S'], 'C'); s.run("focar('b')")
     assert.deepEqual(s.quadro('b'),
-      { tileTela: 'S', tileCam: 'C', tileMini: true, palco: 'S', palcoMini: 'C', miniOculta: false })
+      { tileTela: 'S', tileCam: 'C', tileMini: true, tilePreviaOculta: false, palco: 'S', palcoMini: 'C', miniOculta: false, palcoPreviaOculta: false })
     s.$('v-palco-mini').onclick()
     assert.equal(s.quadro('b').palco, 'C')
     s.anunciar(['S'])
@@ -271,9 +312,10 @@ test('stage volume and metadata updates keep the same tile video', () => {
 
 test('stage, grid, hidden tab and PiP play only the required display copies', async () => {
   const s = sala(), doc = s.state.document
-  await s.run('alternarCam()'); await s.run('adicionarTela()')
+  s.run("novaPessoa('b', 'B')")
+  s.anunciar(['S'], 'C'); s.receber('S'); s.receber('C'); s.run("focar('b')")
   const stage = s.$('v-palco'), mini = s.$('v-palco-mini')
-  const tile = s.$('t-local'), screen = tile.querySelector('.v-tela'), cam = tile.querySelector('.v-cam')
+  const tile = s.$('t-b'), screen = tile.querySelector('.v-tela'), cam = tile.querySelector('.v-cam')
   const paused = () => [stage, mini, screen, cam].map(v => v.paused)
   assert.deepEqual(paused(), [false, false, true, true])
   doc.visibilityState = 'hidden'; doc.onvisibilitychange()
@@ -287,6 +329,168 @@ test('stage, grid, hidden tab and PiP play only the required display copies', as
   assert.deepEqual(paused(), [false, false, true, true])
   s.run('focar(null)')
   assert.equal(screen.paused || cam.paused, false)
+})
+
+test('local screen preview starts hidden, hides again on blur/tab switch unless in PiP, and never persists across restarts', async () => {
+  const storage = new Map()
+  const s = sala(storage), doc = s.state.document
+  await s.run('adicionarTela()')
+  const screenTrackId = s.run('telas[0].getVideoTracks()[0].id')
+
+  // Default: hidden on both stage and tile, without collapsing the stage or losing telemetry.
+  assert.equal(s.$('sala').classList.contains('sem-foco'), false)
+  assert.equal(s.$('v-palco').srcObject, null)
+  assert.equal(s.$('palco-previa-oculta').hidden, false)
+  assert.equal(s.$('b-pip').disabled, true)
+  assert.equal(s.$('b-previa-local').hidden, false)
+  assert.equal(s.$('t-local').querySelector('.v-tela'), null)
+  assert.equal(s.$('verprevia').checked, false)
+
+  // Opt in via stage button: attaches preview only in memory (no localStorage).
+  s.$('b-mostrar-previa').onclick()
+  assert.equal(s.quadro('local').palco, screenTrackId)
+  assert.equal(s.quadro('local').tileTela, screenTrackId)
+  assert.equal(s.$('palco-previa-oculta').hidden, true)
+  assert.equal(s.$('b-pip').disabled, false)
+  assert.equal(s.$('verprevia').checked, true)
+  assert.equal(storage.size, 0)
+
+  // Alt-tab (window blur) hides local preview immediately and detaches video elements.
+  const prevTileVideo = s.$('t-local').querySelector('.v-tela')
+  s.emit('blur')
+  assert.equal(prevTileVideo.srcObject, null)
+  assert.equal(s.$('v-palco').srcObject, null)
+  assert.equal(s.$('t-local').querySelector('.v-tela'), null)
+  assert.equal(s.$('palco-previa-oculta').hidden, false)
+  assert.equal(s.$('verprevia').checked, false)
+  assert.equal(s.run('telas[0].getVideoTracks()[0].readyState'), 'live')
+
+  // Settings checkbox also enables it; blur hides it even when another peer is focused on stage.
+  s.$('verprevia').onchange({ target: { checked: true } })
+  assert.equal(s.quadro('local').tileTela, screenTrackId)
+  s.run("novaPessoa('b', 'B')"); s.anunciar(['S']); s.receber('S'); s.run("focar('b')")
+  assert.equal(s.quadro('local').tileTela, screenTrackId)
+  s.emit('blur')
+  assert.equal(s.quadro('local').tileTela, null)
+  assert.equal(s.run('foco'), 'b')
+  assert.equal(s.quadro('b').palco, 'S')
+
+  // While in Picture-in-Picture on the local stage, blur/hidden keeps preview alive; leaving PiP while unfocused hides it.
+  s.run("focar('local')")
+  s.$('b-previa-local').onclick()
+  assert.equal(s.quadro('local').palco, screenTrackId)
+  doc.pictureInPictureElement = s.$('v-palco')
+  doc.hasFocus = () => false
+  s.emit('blur')
+  doc.visibilityState = 'hidden'; doc.onvisibilitychange()
+  assert.equal(s.quadro('local').palco, screenTrackId)
+  doc.pictureInPictureElement = null
+  s.$('v-palco').onleavepictureinpicture()
+  assert.equal(s.$('v-palco').srcObject, null)
+  assert.equal(s.$('palco-previa-oculta').hidden, false)
+
+  // Fresh app instance with the same localStorage starts hidden again.
+  s.$('b-mostrar-previa').onclick()
+  const fresh = sala(storage)
+  await fresh.run('adicionarTela()')
+  assert.equal(fresh.$('v-palco').srcObject, null)
+  assert.equal(fresh.$('palco-previa-oculta').hidden, false)
+  assert.equal(fresh.$('verprevia').checked, false)
+})
+
+test('local self-preview edge cases: PiP on non-local stream, camera swap, pre-share blur, and manual hide during PiP', async () => {
+  const s = sala(), doc = s.state.document
+  let pipExits = 0
+  doc.exitPictureInPicture = async () => { pipExits++; doc.pictureInPictureElement = null }
+
+  // 1. Pre-share opt-in resets on blur even before sharing a screen.
+  s.$('verprevia').onchange({ target: { checked: true } })
+  assert.equal(s.$('verprevia').checked, true)
+  s.emit('blur')
+  assert.equal(s.$('verprevia').checked, false)
+  await s.run('adicionarTela()')
+  assert.equal(s.$('v-palco').srcObject, null)
+  assert.equal(s.$('palco-previa-oculta').hidden, false)
+
+  // 2. Clicking camera thumbnail while local screen preview is hidden does not trap camera in center.
+  await s.run('alternarCam()')
+  assert.equal(s.$('v-palco-mini').classList.contains('estatica'), true)
+  s.$('v-palco-mini').onclick()
+  assert.equal(s.run('camNoCentro'), false)
+  assert.equal(s.quadro('local').palco, null)
+  assert.equal(s.quadro('local').palcoMini, 'cam-local')
+
+  // 3. Swapping camera to center while preview is on, then alt-tabbing resets camNoCentro and hides screen preview.
+  s.$('b-mostrar-previa').onclick()
+  assert.equal(s.$('v-palco-mini').classList.contains('estatica'), false)
+  s.$('v-palco-mini').onclick()
+  assert.equal(s.run('camNoCentro'), true)
+  assert.equal(s.quadro('local').palco, 'cam-local')
+  // Even if camera is in PiP on #v-palco, blur still hides the local screen preview (PiP is not showing the screen).
+  doc.pictureInPictureElement = s.$('v-palco')
+  s.emit('blur')
+  assert.equal(s.run('showSelfPreview'), false)
+  assert.equal(s.run('camNoCentro'), false)
+  assert.equal(s.quadro('local').palco, null)
+  assert.equal(s.quadro('local').tileTela, null)
+  assert.equal(s.quadro('local').palcoMini, 'cam-local')
+  assert.equal(pipExits, 1)
+
+  // 4. PiP showing a remote peer does not exempt local screen preview from hiding on blur.
+  s.run("novaPessoa('b', 'B')"); s.anunciar(['S']); s.receber('S'); s.run("focar('b')")
+  s.$('verprevia').onchange({ target: { checked: true } })
+  assert.ok(s.quadro('local').tileTela)
+  doc.pictureInPictureElement = s.$('v-palco')
+  s.emit('blur')
+  assert.equal(s.run('showSelfPreview'), false)
+  assert.equal(s.quadro('local').tileTela, null)
+  assert.equal(s.quadro('b').palco, 'S')
+  doc.pictureInPictureElement = null
+
+  // 5. Manually hiding local preview while local screen is in PiP exits PiP cleanly.
+  s.run("focar('local')")
+  s.$('b-mostrar-previa').onclick()
+  doc.pictureInPictureElement = s.$('v-palco')
+  s.$('b-previa-local').onclick()
+  assert.equal(pipExits, 2)
+  assert.equal(doc.pictureInPictureElement, null)
+  assert.equal(s.$('v-palco').srcObject, null)
+  assert.equal(s.$('b-pip').disabled, true)
+})
+
+test('getDisplayMedia requests clean screen audio, cursor, and surface flags on share and recapture', async () => {
+  const s = sala()
+  await s.run('adicionarTela()')
+  assert.deepEqual(s.displayCalls[0], {
+    video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, cursor: 'always' },
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      restrictOwnAudio: true,
+    },
+    systemAudio: 'include',
+    selfBrowserSurface: 'exclude',
+    surfaceSwitching: 'include',
+  })
+
+  // Second screen when the first already has audio omits audio and systemAudio.
+  await s.run('adicionarTela()')
+  assert.equal(s.displayCalls[1].audio, false)
+  assert.equal('systemAudio' in s.displayCalls[1], false)
+  assert.equal(s.displayCalls[1].video.cursor, 'always')
+  assert.equal(s.displayCalls[1].selfBrowserSurface, 'exclude')
+  assert.equal(s.displayCalls[1].surfaceSwitching, 'include')
+
+  // Recapture preserves the same clean audio constraints when the screen carries browser audio.
+  await s.run('recapturar()')
+  assert.deepEqual(s.displayCalls[2], s.displayCalls[0])
+
+  // Recapture when the screen carries native desktop audio (disgalmNativo) requests audio: false without systemAudio.
+  s.run('telas[0].getAudioTracks()[0].disgalmNativo = true')
+  await s.run('recapturar()')
+  assert.equal(s.displayCalls[3].audio, false)
+  assert.equal('systemAudio' in s.displayCalls[3], false)
 })
 
 test('hiding or maximizing the strip pauses unfocused participant tile videos and resumes them when shown', async () => {

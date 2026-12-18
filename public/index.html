@@ -130,6 +130,15 @@
               com você.
             </p>
           </div>
+          <div id="palco-previa-oculta" hidden>
+            <span class="empty-icon" data-icon="eye-off"></span
+            ><strong>Sua tela está ao vivo</strong>
+            <p>
+              Prévia oculta para poupar GPU e evitar espelho.<br />Oculta de
+              novo ao sair da janela ou reiniciar.
+            </p>
+            <button id="b-mostrar-previa" type="button">Mostrar prévia</button>
+          </div>
           <div id="capa">
             <div class="topo">
               <span class="tag" id="palco-nome"></span
@@ -150,6 +159,7 @@
                   step="0.01"
                   value="1"
                   aria-label="Volume da tela" /></label
+              ><button id="b-previa-local" title="Mostrar prévia da sua tela" hidden></button
               ><button id="b-pip" title="Picture-in-picture">⧉</button
               ><button id="b-maximize" title="Maximizar na janela">↗</button
               ><button id="b-full" title="Tela cheia">⛶</button>
@@ -209,6 +219,7 @@
       </select>
       <button id="b-recap" hidden></button>
       <label class="check"><input type="checkbox" id="verstats" /> Mostrar estatísticas de vídeo nos participantes</label>
+      <label class="check"><input type="checkbox" id="verprevia" /> Mostrar prévia da própria tela (só nesta sessão)</label>
       <span id="manual" hidden>
         <label for="res">Resolução</label
         ><select id="res">
@@ -817,6 +828,23 @@
       }
     }
 
+    // Capture screen audio without voice filters (EC/NS/AGC) and exclude this
+    // tab's own audio so calls do not echo on browsers that support it.
+    function displayMediaOptions(q, captureAudio) {
+      return {
+        video: { width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps }, cursor: 'always' },
+        audio: captureAudio ? {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          restrictOwnAudio: true,
+        } : false,
+        ...(captureAudio ? { systemAudio: 'include' } : {}),
+        selfBrowserSurface: 'exclude',
+        surfaceSwitching: 'include',
+      }
+    }
+
     async function adicionarTela() {
       const q = qualidade.captura
       // Request audio only if no open screen already carries system audio.
@@ -824,10 +852,7 @@
       const nativo = withAudio && useWithoutDiscord() ? await audioSemDiscord() : null
       let tela
       try {
-        tela = await navigator.mediaDevices.getDisplayMedia({
-          video: { width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps } },
-          audio: withAudio && !nativo,
-        })
+        tela = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions(q, withAudio && !nativo))
       } catch (e) {
         nativo?.stop()
         throw e
@@ -877,10 +902,8 @@
       const q = qualidade.captura
       // Native audio does not depend on video capture: leave it unchanged.
       const nativo = tela.getAudioTracks().some(t => t.disgalmNativo)
-      const novo = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps } },
-        audio: tela.getAudioTracks().length > 0 && !nativo,
-      })
+      const novo = await navigator.mediaDevices.getDisplayMedia(
+        displayMediaOptions(q, tela.getAudioTracks().length > 0 && !nativo))
 
       const trocar = async (old, newT) => {
         if (!newT) return
@@ -1084,8 +1107,11 @@
 
       // As in Discord: screen fills the tile and camera becomes a corner thumbnail.
       // Without screen, camera fills the tile; without either, show the initial.
+      // Local screen preview stays detached by default to save GPU and avoid mirrors.
       const tela = chosenScreen(id, d)
       const hasScreen = !!tela
+      const showScreen = hasScreen && (!d.local || showSelfPreview)
+      const screenHidden = hasScreen && !showScreen
       const hasCam = !!d.cam?.getVideoTracks().length
       const hasVideo = hasScreen || hasCam
       el.style.setProperty('--hue', personColor(d.nome))
@@ -1096,13 +1122,21 @@
            ${d.estado?.compartilhando && !d.estado?.temAudio ? '<span class="tag semaudio">sem áudio</span>' : ''}
          </span>`
       const sameMedia = hasVideo &&
-        (el.querySelector('.v-tela')?.srcObject ?? null) === tela &&
+        !!el.querySelector('.previa-oculta') === screenHidden &&
+        !!el.querySelector('.mini') === (hasScreen && hasCam) &&
+        (el.querySelector('.v-tela')?.srcObject ?? null) === (showScreen ? tela : null) &&
         (el.querySelector('.v-cam')?.srcObject ?? null) === (hasCam ? d.cam : null)
       if (sameMedia) {
         el.querySelector('.nome').innerHTML = name
       } else {
+        const oldTela = el.querySelector('.v-tela')
+        if (oldTela) oldTela.srcObject = null
+        const oldCam = el.querySelector('.v-cam')
+        if (oldCam) oldCam.srcObject = null
         el.innerHTML =
-          (hasScreen ? '<div class="midia"><video class="v-tela" playsinline muted></video>' +
+          (showScreen ? '<div class="midia"><video class="v-tela" playsinline muted></video>' +
+              (hasCam ? '<video class="v-cam mini" playsinline muted></video>' : '') + '</div>'
+            : screenHidden ? `<div class="midia"><div class="semvideo previa-oculta">${svgIcon('eye-off')}<span>Prévia oculta</span></div>` +
               (hasCam ? '<video class="v-cam mini" playsinline muted></video>' : '') + '</div>'
             : hasCam ? '<div class="midia"><video class="v-cam" playsinline muted></video></div>'
             : `<div class="semvideo">${avatar(d.nome, d.foto, 'avatar')}</div>`) +
@@ -1112,9 +1146,9 @@
              <label>voz <input type="range" min="0" max="1" step="0.01" value="1" data-tipo="voz"></label>
              <label>tela <input type="range" min="0" max="1" step="0.01" value="1" data-tipo="tela"></label>
            </div>`)
-        if (hasScreen) el.querySelector('.v-tela').srcObject = tela
+        if (showScreen) el.querySelector('.v-tela').srcObject = tela
         if (hasCam) el.querySelector('.v-cam').srcObject = d.cam
-        if (hasVideo) syncVideoPlayback()
+        if (showScreen || hasCam) syncVideoPlayback()
       }
       atualizarParticipantes()
       el.classList.toggle('focado', foco === id)
@@ -1135,6 +1169,27 @@
     // With screen and camera, one fills the stage and the other is a corner
     // thumbnail. Clicking swaps them; changing person returns screen to center.
     let camNoCentro = false
+
+    // Local screen preview stays off by default (and resets on restart or alt-tab).
+    let showSelfPreview = false
+    function setSelfPreview(on) {
+      const next = !!on
+      if (showSelfPreview === next) return
+      showSelfPreview = next
+      if (!showSelfPreview && foco === 'local') camNoCentro = false
+      const cb = $('verprevia')
+      if (cb) cb.checked = showSelfPreview
+      if (telas.length) {
+        desenharTile('local')
+        if (foco === 'local') focar('local')
+      }
+    }
+    function hideSelfPreviewOnLeave() {
+      if (!showSelfPreview) return
+      const stage = $('v-palco')
+      if (document.pictureInPictureElement === stage && telas.includes(stage?.srcObject)) return
+      setSelfPreview(false)
+    }
 
     // Multiple-screen sharers send all screens; viewers choose one per person
     // (pessoa → streamId). If the chosen screen stops, return to the first.
@@ -1173,8 +1228,16 @@
         else if (video.paused) video.play().catch(() => {})
       }
     }
-    document.onvisibilitychange = syncVideoPlayback
-    $('v-palco').onenterpictureinpicture = $('v-palco').onleavepictureinpicture = syncVideoPlayback
+    document.onvisibilitychange = () => {
+      if (document.visibilityState === 'hidden') hideSelfPreviewOnLeave()
+      syncVideoPlayback()
+    }
+    addEventListener('blur', hideSelfPreviewOnLeave)
+    $('v-palco').onenterpictureinpicture = syncVideoPlayback
+    $('v-palco').onleavepictureinpicture = () => {
+      if (document.visibilityState === 'hidden' || document.hasFocus?.() === false) hideSelfPreviewOnLeave()
+      syncVideoPlayback()
+    }
 
     function focar(id) {
       if (id !== foco) camNoCentro = false
@@ -1187,23 +1250,41 @@
         `<button type="button" data-tela="${htmlText(t.id)}" aria-pressed="${t === tela}">Tela ${i + 1}</button>`).join('')
       const cam = d?.cam?.getVideoTracks().length ? d.cam : null
       const both = !!(tela && cam)
-      const fonte = both && camNoCentro ? cam : tela || cam
-      const mini = both ? (camNoCentro ? tela : cam) : null
-      if ($('v-palco-mini').srcObject !== mini) $('v-palco-mini').srcObject = mini
-      $('v-palco-mini').hidden = !mini
-      const hasVideo = !!fonte
+      const localScreenHidden = !!(d?.local && tela && !showSelfPreview)
+      if (localScreenHidden) camNoCentro = false
+      const stageStream = both && camNoCentro ? cam : tela || cam
+      const miniStream = both ? (camNoCentro ? tela : cam) : null
+      const stageHidden = localScreenHidden && stageStream === tela
+      const miniHidden = localScreenHidden && miniStream === tela
+      const fonte = stageHidden ? null : stageStream
+      const mini = miniHidden ? null : miniStream
+      const miniEl = $('v-palco-mini')
+      if (miniEl.srcObject !== mini) miniEl.srcObject = mini
+      miniEl.hidden = !mini
+      miniEl.classList.toggle('estatica', localScreenHidden)
+      miniEl.title = localScreenHidden ? 'Sua câmera' : 'Trocar câmera e tela'
+      const hasVideo = !!stageStream
       $('sala').classList.toggle('sem-foco', !hasVideo)
       if (!hasVideo) setMaximized(false)
       updateLayout()
+      if (!fonte && document.pictureInPictureElement === $('v-palco'))
+        document.exitPictureInPicture?.().catch(() => {})
       if ($('v-palco').srcObject !== fonte) $('v-palco').srcObject = fonte
       syncVideoPlayback()
-      $('v-palco').style.display = hasVideo ? '' : 'none'
+      $('v-palco').style.display = fonte ? '' : 'none'
+      if ($('palco-previa-oculta')) $('palco-previa-oculta').hidden = !stageHidden
       $('vazio').style.display = hasVideo ? 'none' : ''
       $('v-palco').muted = true   // audio comes from <audio> elements, not the stage
       $('palco-nome').textContent = d?.nome || ''
       $('palco-stats').textContent = ''
       $('palco-live').hidden = !d?.estado?.compartilhando
       $('palco-semaudio').hidden = !(d?.estado?.compartilhando && !d?.estado?.temAudio)
+      if ($('b-pip')) $('b-pip').disabled = !fonte
+      if ($('b-previa-local')) {
+        $('b-previa-local').hidden = !(d?.local && tela)
+        $('b-previa-local').classList.toggle('cortado', !showSelfPreview)
+        controle('b-previa-local', showSelfPreview ? 'Ocultar prévia da sua tela' : 'Mostrar prévia da sua tela')
+      }
       $('palco-vol').disabled = !d || d.local
       $('palco-vol').value = (id && pessoas.get(id)?.volumes.tela) ?? 1
       for (const el of document.querySelectorAll('.tile')) el.classList.toggle('focado', el.id === 't-' + id)
@@ -2296,6 +2377,7 @@
       volumesOf.clear()
       tabOf.clear()
       pararTelas()
+      setSelfPreview(false)
       pararCam()
       stopMicTest()
       stopMic()
@@ -2666,7 +2748,17 @@
       ? document.exitFullscreen()
       : roomArea.requestFullscreen().catch(e => log('tela cheia:', e.message))
 
-    $('v-palco-mini').onclick = () => { camNoCentro = !camNoCentro; focar(foco) }
+    $('v-palco-mini').onclick = () => {
+      if (foco === 'local' && !showSelfPreview && telas.length) return
+      camNoCentro = !camNoCentro
+      focar(foco)
+    }
+    if ($('b-mostrar-previa')) $('b-mostrar-previa').onclick = () => {
+      setSelfPreview(true)
+      $('b-previa-local')?.focus?.()
+    }
+    if ($('b-previa-local')) $('b-previa-local').onclick = () => setSelfPreview(!showSelfPreview)
+    if ($('verprevia')) $('verprevia').onchange = e => setSelfPreview(e.target.checked)
     $('b-pip').onclick = () => document.pictureInPictureElement
       ? document.exitPictureInPicture()
       : $('v-palco').requestPictureInPicture().catch(e => log('PiP:', e.message))
@@ -2745,12 +2837,14 @@
       'full-sair': '<path d="M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6"/>',
       plus: '<path d="M12 5v14M5 12h14"/>',
       close: '<path d="M6 6l12 12M18 6 6 18"/>',
+      eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+      'eye-off': '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="M2 2l20 20"/>',
     }
     const svgIcon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${UI_ICONS[name]}</svg>`
     const htmlText = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
     const personColor = nome => [...(nome || '?')].reduce((s,c) => s + c.charCodeAt(0) * 13, 0) % 360
     function controle(id, label) {
-      const icons = {'b-mic':'mic','b-surdo':'headphones','b-cam':'camera','b-virar':'flip','b-tela':'screen','b-settings':'settings','b-sair':'phone','b-pip':'pip','b-full':'full','b-maximize':'maximize'}
+      const icons = {'b-mic':'mic','b-surdo':'headphones','b-cam':'camera','b-virar':'flip','b-tela':'screen','b-settings':'settings','b-sair':'phone','b-pip':'pip','b-full':'full','b-maximize':'maximize','b-previa-local':'eye'}
       const el = $(id)
       // In fullscreen the same button becomes "exit", with inward arrows.
       const icone = id === 'b-full' && document.fullscreenElement ? 'full-sair'
