@@ -811,13 +811,21 @@ button.channel:hover:not(:disabled) {
 #palco #v-palco-mini:hover {
   border-color: var(--accent);
 }
-#vazio {
+#palco #v-palco-mini.estatica {
+  cursor: default;
+}
+#palco #v-palco-mini.estatica:hover {
+  border-color: var(--line-2);
+}
+#vazio,
+#palco-previa-oculta {
   margin: auto;
   text-align: center;
   color: var(--fg-3);
   padding: 24px;
 }
-#vazio .empty-icon {
+#vazio .empty-icon,
+#palco-previa-oculta .empty-icon {
   display: grid;
   place-items: center;
   width: 56px;
@@ -828,7 +836,8 @@ button.channel:hover:not(:disabled) {
   border-radius: var(--r-3);
   color: var(--accent-text);
 }
-#vazio strong {
+#vazio strong,
+#palco-previa-oculta strong {
   display: block;
   color: var(--fg);
   font-family: var(--brand);
@@ -837,10 +846,25 @@ button.channel:hover:not(:disabled) {
   letter-spacing: -0.03em;
   margin-bottom: 6px;
 }
-#vazio p {
+#vazio p,
+#palco-previa-oculta p {
   font-size: 12.5px;
   margin: 0;
   line-height: 1.7;
+}
+#b-mostrar-previa {
+  margin-top: 16px;
+  height: 34px;
+  padding: 0 14px;
+  background: var(--surface-2);
+  border-color: var(--line-2);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+#b-mostrar-previa:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--fg-4);
 }
 #capa {
   position: absolute;
@@ -1006,6 +1030,20 @@ button.channel:hover:not(:disabled) {
   display: grid;
   place-items: center;
   background: var(--surface-2);
+}
+.tile .semvideo.previa-oculta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--fg-3);
+  font-size: 11px;
+}
+.tile .semvideo.previa-oculta .icon {
+  width: 20px;
+  height: 20px;
+  color: var(--accent-text);
 }
 .tile .avatar {
   width: 48px;
@@ -1664,6 +1702,9 @@ button.channel:hover:not(:disabled) {
   border: 0;
   border-radius: 0;
   background: #000;
+}
+.room-main:fullscreen #palco:has(#palco-previa-oculta:not([hidden])) {
+  background: var(--surface);
 }
 .room-main:fullscreen .toolbar-wrap {
   position: absolute;

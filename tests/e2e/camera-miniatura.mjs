@@ -86,11 +86,16 @@ try {
   const A = await aba('Ana'), B = await aba('Bia')
   const idA = await A.run('meuId')
 
-  // Screen first, camera second: this used to leave the local stage without thumbnail.
+  // Screen first, camera second: local screen preview starts hidden by default
+  // while remote viewers receive the live screen + camera immediately.
   await A.run('adicionarTela()')
   await A.run('alternarCam()')
-  let r = await quando(A, 'local', v => v.foco === 'local' && tileWithMini(v) && stageWithMini(v))
-  passo('Ana (tela e depois câmera): tile e palco locais com a câmera na miniatura', r.ok, r.v)
+  let r = await quando(A, 'local', v => v.foco === 'local' && v.palco?.semFonte && !v.tile?.tela && v.palcoMini?.vivo)
+  passo('Ana (tela e depois câmera): prévia local da tela começa oculta e câmera aparece na miniatura', r.ok, r.v)
+
+  await A.page.locator('#b-mostrar-previa').click()
+  r = await quando(A, 'local', v => v.foco === 'local' && tileWithMini(v) && stageWithMini(v))
+  passo('Ana habilita a prévia local: tile e palco locais com a câmera na miniatura', r.ok, r.v)
 
   r = await quando(B, idA, tileWithMini)
   passo('Bia vê o tile de Ana com a tela e a câmera no canto', r.ok, r.v)
