@@ -171,9 +171,13 @@ test('atualizarVideo resolves remote-inbound-rtp in any order, calls getSenders 
   let senderCalls = 0, envWrites = 0, envToggles = 0, palcoWrites = 0
   const env = f.$('env'), palco = f.$('palco-stats')
   let envText = '', palcoText = ''
+  const envClasses = new Set()
   Object.defineProperty(env, 'textContent', { get: () => envText, set: v => { envWrites++; envText = v } })
   Object.defineProperty(palco, 'textContent', { get: () => palcoText, set: v => { palcoWrites++; palcoText = v } })
-  env.classList = { toggle() { envToggles++ } }
+  env.classList = {
+    contains: c => envClasses.has(c),
+    toggle: (c, on) => { envToggles++; on ? envClasses.add(c) : envClasses.delete(c) },
+  }
   f.p.pc.getSenders = () => {
     senderCalls++
     return [{ track: f.state.screen.getVideoTracks()[0], getParameters: () => ({ encodings: [{ maxBitrate: 4000000, maxFramerate: 30 }] }) }]
@@ -182,25 +186,35 @@ test('atualizarVideo resolves remote-inbound-rtp in any order, calls getSenders 
   // remote-inbound-rtp intentionally placed BEFORE outbound-rtp in the stats map.
   const rows = [
     { id: 'rin', type: 'remote-inbound-rtp', localId: 'out', fractionLost: 0.02, roundTripTime: 0.04 },
-    source(), out({ timestamp: 1000, bytesSent: 1000, framesEncoded: 30 }),
+    source(), out({ timestamp: 1000, bytesSent: 1000, framesEncoded: 30, qualityLimitationReason: 'bandwidth' }),
   ]
   await f.tick(rows)
   assert.equal(senderCalls, 1)
   assert.equal(f.p.amostras.at(-1).envio.perda, 0.02)
   assert.equal(f.p.amostras.at(-1).envio.rttMs, 40)
+  assert.equal(envClasses.has('limitado'), true)
 
   // Two steady ticks with identical rendered output perform zero extra DOM writes/toggles.
   await f.tick([
     { id: 'rin', type: 'remote-inbound-rtp', localId: 'out', fractionLost: 0.02, roundTripTime: 0.04 },
-    source(), out({ timestamp: 3000, bytesSent: 501000, framesEncoded: 90 }),
+    source(), out({ timestamp: 3000, bytesSent: 501000, framesEncoded: 90, qualityLimitationReason: 'bandwidth' }),
   ])
   const writesBeforeSteady = envWrites, togglesBeforeSteady = envToggles, palcoBeforeSteady = palcoWrites
   await f.tick([
     { id: 'rin', type: 'remote-inbound-rtp', localId: 'out', fractionLost: 0.02, roundTripTime: 0.04 },
-    source(), out({ timestamp: 5000, bytesSent: 1001000, framesEncoded: 150 }),
+    source(), out({ timestamp: 5000, bytesSent: 1001000, framesEncoded: 150, qualityLimitationReason: 'bandwidth' }),
   ])
   assert.equal(senderCalls, 3)
   assert.equal(envWrites, writesBeforeSteady)
   assert.equal(envToggles, togglesBeforeSteady)
   assert.equal(palcoWrites, palcoBeforeSteady)
+
+  // If another path (e.g. SFU stats) clears the 'limitado' class directly, P2P restores it.
+  envClasses.delete('limitado')
+  await f.tick([
+    { id: 'rin', type: 'remote-inbound-rtp', localId: 'out', fractionLost: 0.02, roundTripTime: 0.04 },
+    source(), out({ timestamp: 7000, bytesSent: 1501000, framesEncoded: 210, qualityLimitationReason: 'bandwidth' }),
+  ])
+  assert.equal(envClasses.has('limitado'), true)
+  assert.equal(envToggles, togglesBeforeSteady + 1)
 })
