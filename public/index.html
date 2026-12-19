@@ -2070,10 +2070,7 @@
           : ''
         if (env.textContent !== nextEnv) env.textContent = nextEnv
         const limitado = !!motivo
-        if (env._limitado !== limitado) {
-          env._limitado = limitado
-          env.classList.toggle('limitado', limitado)
-        }
+        if (env.classList.contains('limitado') !== limitado) env.classList.toggle('limitado', limitado)
       }
 
       if (foco === 'local' && pares.keys().next().value === id) {
