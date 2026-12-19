@@ -2,12 +2,34 @@
 // counts leave this function. Reduced resolution makes the comparison approximate.
 // intervaloMinMs limits GPU→CPU readbacks (e.g. 100 ms ≈ 10 Hz in production)
 // without blocking the reader: skipped frames are closed immediately.
+let telaCanvas, telaCtx
+function pixelsChanged(a, b) {
+  if (a.length !== b.length) return true
+  if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && a.BYTES_PER_ELEMENT === 1 && b.BYTES_PER_ELEMENT === 1 &&
+      (a.byteOffset & 3) === 0 && (b.byteOffset & 3) === 0) {
+    const len32 = a.byteLength >>> 2
+    const a32 = new Uint32Array(a.buffer, a.byteOffset, len32)
+    const b32 = new Uint32Array(b.buffer, b.byteOffset, len32)
+    for (let i = 0; i < len32; i++) if (a32[i] !== b32[i]) return true
+    for (let i = len32 << 2; i < a.length; i++) if (a[i] !== b[i]) return true
+    return false
+  }
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return true
+  return false
+}
+
 async function observarQuadrosTela(track, windowMs, intervaloMinMs = 0) {
   if (!globalThis.MediaStreamTrackProcessor) return { observacao: 'indisponivel' }
   let reader, timer
   try {
-    const canvas = new OffscreenCanvas(96, 54)
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!telaCtx || telaCtx.isContextLost?.()) {
+      const c = new OffscreenCanvas(96, 54)
+      const g = c.getContext('2d', { willReadFrequently: true })
+      if (!g) throw new Error('sem contexto 2d')
+      telaCanvas = c
+      telaCtx = g
+    }
+    const canvas = telaCanvas, ctx = telaCtx
     const processor = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 })
     reader = processor.readable.getReader()
     timer = setTimeout(() => reader.cancel().catch(() => {}), windowMs)
@@ -25,7 +47,7 @@ async function observarQuadrosTela(track, windowMs, intervaloMinMs = 0) {
       } finally { quadro.close() }
       lastSample = agora
       const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
-      if (previous && pixels.some((valor, i) => valor !== previous[i])) mudancas++
+      if (previous && pixelsChanged(pixels, previous)) mudancas++
       previous = pixels
       observed++
     }

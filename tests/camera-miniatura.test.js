@@ -510,3 +510,72 @@ test('hiding or maximizing the strip pauses unfocused participant tile videos an
   s.run('setMaximized(false)')
   assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, false])
 })
+
+test('voice-only tile preserves DOM across mute/state redraws and rebuilds on name, photo or video change', () => {
+  const s = sala()
+  s.run("novaPessoa('b', 'B')")
+  const tile = s.$('t-b')
+  // Mark .vols presence in FakeElement so sameMedia detects existing voice-only DOM.
+  let htmlWrites = 0, nomeWrites = 0
+  const origInner = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(tile), 'innerHTML')
+  Object.defineProperty(tile, 'innerHTML', {
+    get() { return origInner.get.call(this) },
+    set(v) {
+      htmlWrites++
+      origInner.set.call(this, v)
+      if (v.includes('class="vols"')) this.filhos.set('.vols', {})
+      const nomeEl = this.filhos.get('.nome')
+      if (nomeEl) {
+        let cur = ''
+        Object.defineProperty(nomeEl, 'innerHTML', {
+          get() { return cur },
+          set(x) { nomeWrites++; cur = x },
+        })
+      }
+    },
+  })
+  // Initial build on voice-only tile.
+  s.run("desenharTile('b')")
+  assert.equal(htmlWrites, 1)
+  const slider = tile.querySelector('.vols input[data-tipo="voz"]')
+
+  // Unchanged redraw skips both tile innerHTML and .nome innerHTML.
+  s.run("desenharTile('b')")
+  assert.equal(htmlWrites, 1)
+  assert.equal(nomeWrites, 0)
+  assert.equal(tile.querySelector('.vols input[data-tipo="voz"]'), slider)
+
+  // Mute toggle updates only .nome without rebuilding tile or replacing slider.
+  s.run("pessoas.get('b').estado = { mudo: true }; desenharTile('b')")
+  assert.equal(htmlWrites, 1)
+  assert.equal(nomeWrites, 1)
+  assert.equal(tile.querySelector('.vols input[data-tipo="voz"]'), slider)
+  assert.match(tile.querySelector('.nome').innerHTML, /microfone mudo/)
+
+  // Slider handler stays wired and updates volume.
+  slider.value = '0.4'
+  slider.oninput()
+  assert.equal(s.run("pessoas.get('b').volumes.voz"), 0.4)
+
+  // Renaming rebuilds the voice-only tile so the avatar initial updates.
+  s.run("pessoas.get('b').nome = 'Clara'; desenharTile('b')")
+  assert.equal(htmlWrites, 2)
+})
+
+test('fullscreen pauses unfocused participant tile videos and resumes them on exit', () => {
+  const s = sala(), doc = s.state.document
+  s.run("novaPessoa('b', 'B'); novaPessoa('c', 'C')")
+  s.anunciar(['S']); s.receber('S')
+  s.run(`receberSinal('c', { de: 'x', estado: { compartilhando: true, idsTelas: ['SC'] } }); receberTrack('c', { id: 'SC', kind: 'video', readyState: 'live', enabled: true, muted: false, stop() {}, addEventListener() {} }, { id: 'SC' })`)
+  s.run("focar('b')")
+  const stage = s.$('v-palco'), tileB = s.$('t-b').querySelector('.v-tela'), tileC = s.$('t-c').querySelector('.v-tela')
+  assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, false])
+
+  doc.fullscreenElement = s.$('area-sala')
+  doc.onfullscreenchange()
+  assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, true])
+
+  doc.fullscreenElement = null
+  doc.onfullscreenchange()
+  assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, false])
+})

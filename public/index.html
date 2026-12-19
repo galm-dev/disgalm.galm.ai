@@ -1114,20 +1114,32 @@
       const screenHidden = hasScreen && !showScreen
       const hasCam = !!d.cam?.getVideoTracks().length
       const hasVideo = hasScreen || hasCam
-      el.style.setProperty('--hue', personColor(d.nome))
+      const hue = personColor(d.nome)
+      if (el._hue !== hue) {
+        el.style.setProperty('--hue', hue)
+        el._hue = hue
+      }
       const name = `<span>${htmlText(d.nome)}${d.local ? ' <span class="muted">(você)</span>' : ''}</span><span class="badges">
            ${d.estado?.mudo ? ICONS.mudo : ''}
            ${d.estado?.surdo ? ICONS.surdo : ''}
            ${d.estado?.compartilhando ? '<span class="tag live">AO VIVO</span>' : ''}
            ${d.estado?.compartilhando && !d.estado?.temAudio ? '<span class="tag semaudio">sem áudio</span>' : ''}
          </span>`
-      const sameMedia = hasVideo &&
-        !!el.querySelector('.previa-oculta') === screenHidden &&
-        !!el.querySelector('.mini') === (hasScreen && hasCam) &&
-        (el.querySelector('.v-tela')?.srcObject ?? null) === (showScreen ? tela : null) &&
-        (el.querySelector('.v-cam')?.srcObject ?? null) === (hasCam ? d.cam : null)
+      const avatarKey = hasVideo ? null : `${d.nome}\0${d.foto ?? ''}`
+      const sameMedia = hasVideo
+        ? !!el.querySelector('.previa-oculta') === screenHidden &&
+          !!el.querySelector('.mini') === (hasScreen && hasCam) &&
+          (el.querySelector('.v-tela')?.srcObject ?? null) === (showScreen ? tela : null) &&
+          (el.querySelector('.v-cam')?.srcObject ?? null) === (hasCam ? d.cam : null)
+        : el._avatarKey === avatarKey &&
+          !el.querySelector('.v-tela') && !el.querySelector('.v-cam') &&
+          !el.querySelector('.previa-oculta') && !el.querySelector('.tile-maximize') &&
+          !!el.querySelector('.vols') === !d.local && !!el.querySelector('.nome')
       if (sameMedia) {
-        el.querySelector('.nome').innerHTML = name
+        if (el._nomeHtml !== name) {
+          el.querySelector('.nome').innerHTML = name
+          el._nomeHtml = name
+        }
       } else {
         const oldTela = el.querySelector('.v-tela')
         if (oldTela) oldTela.srcObject = null
@@ -1146,6 +1158,9 @@
              <label>voz <input type="range" min="0" max="1" step="0.01" value="1" data-tipo="voz"></label>
              <label>tela <input type="range" min="0" max="1" step="0.01" value="1" data-tipo="tela"></label>
            </div>`)
+        el._avatarKey = avatarKey
+        el._nomeHtml = name
+        el._volInputs = d.local ? null : [...el.querySelectorAll('.vols input')]
         if (showScreen) el.querySelector('.v-tela').srcObject = tela
         if (hasCam) el.querySelector('.v-cam').srcObject = d.cam
         if (showScreen || hasCam) syncVideoPlayback()
@@ -1155,13 +1170,23 @@
       el.classList.toggle('eu', !!d.local)
       el.classList.toggle('traseira', !!d.local && camSide === 'environment')
 
-      for (const inp of el.querySelectorAll('.vols input')) {
+      if (!d.local) {
         const p = pessoas.get(id)
-        inp.value = p?.volumes[inp.dataset.tipo] ?? 1
-        inp.oninput = () => {
-          p.volumes[inp.dataset.tipo] = +inp.value
-          aplicarVolumes(id)
-          if (inp.dataset.tipo === 'tela' && foco === id) $('palco-vol').value = inp.value
+        const inputs = el._volInputs ?? el.querySelectorAll('.vols input')
+        for (let i = 0; i < inputs.length; i++) {
+          const inp = inputs[i]
+          const tipo = inp.dataset.tipo
+          const vol = p?.volumes[tipo] ?? 1
+          if (String(inp.value) !== String(vol)) inp.value = vol
+          if (!inp.oninput) {
+            inp.oninput = () => {
+              const cur = pessoas.get(id)
+              if (!cur) return
+              cur.volumes[tipo] = +inp.value
+              aplicarVolumes(id)
+              if (tipo === 'tela' && foco === id) $('palco-vol').value = inp.value
+            }
+          }
         }
       }
     }
@@ -1214,7 +1239,8 @@
       const hidden = document.visibilityState === 'hidden' && !document.pictureInPictureElement
       const noFocus = salaEl.classList.contains('sem-foco')
       const focused = foco && !noFocus && $('t-' + foco)
-      const stripHidden = !noFocus && (salaEl.classList.contains('participantes-ocultos') || salaEl.classList.contains('maximizada'))
+      const stripHidden = !noFocus && (salaEl.classList.contains('participantes-ocultos') ||
+        salaEl.classList.contains('maximizada') || !!document.fullscreenElement)
       for (const video of document.querySelectorAll('#v-palco, #v-palco-mini, .tile video')) {
         if (!video.srcObject) continue
         const duplicate = focused && focused.contains(video) &&
@@ -1266,7 +1292,7 @@
       const hasVideo = !!stageStream
       $('sala').classList.toggle('sem-foco', !hasVideo)
       if (!hasVideo) setMaximized(false)
-      updateLayout()
+      updateLayout(false)
       if (!fonte && document.pictureInPictureElement === $('v-palco'))
         document.exitPictureInPicture?.().catch(() => {})
       if ($('v-palco').srcObject !== fonte) $('v-palco').srcObject = fonte
@@ -1294,7 +1320,7 @@
       $('sala').classList.toggle('maximizada', ativa)
       updateLayout()
     }
-    function updateLayout() {
+    function updateLayout(sync = true) {
       const sala = $('sala')
       const max = sala.classList.contains('maximizada')
       const noVideo = sala.classList.contains('sem-foco')
@@ -1310,7 +1336,7 @@
       }
       controle('b-maximize', max ? 'Restaurar tamanho' : 'Maximizar na janela')
       $('b-maximize').setAttribute('aria-pressed', String(max))
-      syncVideoPlayback()
+      if (sync) syncVideoPlayback()
     }
 
     const nextWithVideo = () =>
@@ -1479,10 +1505,22 @@
     // fluctuating around the threshold toggled the ring several times per second.
     const MEDIDOR_MS = 100
     const SEGURA_MS = 400
-    let speechContext = null, activeMeters = 0
+    // Equivalent to 20 * log10(sqrt(sum / len) + 1e-12) > -50 without sqrt/log10.
+    const SPEECH_RMS_SQ = (10 ** -2.5 - 1e-12) ** 2
+    let speechContext = null, activeMeters = 0, measuringMeters = 0, speechSuspended = false
+    function syncSpeechContext() {
+      if (!speechContext || !activeMeters) return
+      if (measuringMeters === 0 && !speechSuspended) {
+        speechSuspended = true
+        speechContext.suspend?.()?.catch?.(() => {})
+      } else if (measuringMeters > 0 && speechSuspended) {
+        speechSuspended = false
+        speechContext.resume?.()?.catch?.(() => {})
+      }
+    }
     function measureSpeech(id, stream, vale = () => true) {
       const ctx = speechContext ??= new AudioContext()
-      if (!activeMeters) ctx.resume()
+      if (!activeMeters) { speechSuspended = false; ctx.resume?.()?.catch?.(() => {}) }
       const an = ctx.createAnalyser()
       // Keep ~43 ms at 48 kHz. Shorter RMS windows miss speech across
       // brief gaps after noise suppression and repeatedly toggle the ring.
@@ -1491,45 +1529,72 @@
       fonte.connect(an)
       activeMeters++
       const buf = new Float32Array(an.fftSize)
-      let nextTimer = null, parado = false, lit = false, silentMs = 0
+      const limit = buf.length * SPEECH_RMS_SQ
+      let nextTimer = null, parado = false, paused = true, lit = false, silentMs = 0
+      let tileEl = null, lastRing = null
+      const setPaused = next => {
+        if (next === paused) return
+        paused = next
+        measuringMeters += paused ? -1 : 1
+        syncSpeechContext()
+      }
       const setRing = active => {
-        const el = document.getElementById('t-' + id)
-        if (el && el.classList.contains('falando') !== active) el.classList.toggle('falando', active)
+        if (tileEl && tileEl.isConnected === false) { tileEl = null; lastRing = null }
+        if (active === lastRing && tileEl) return
+        tileEl ??= document.getElementById('t-' + id)
+        if (!tileEl) return
+        lastRing = active
+        if (tileEl.classList.contains('falando') !== active) tileEl.classList.toggle('falando', active)
       }
       const parar = () => {
         if (parado) return
         parado = true
         clearTimeout(nextTimer)
         fonte.disconnect()
+        if (!paused) { paused = true; measuringMeters-- }
         if (--activeMeters === 0) {
+          speechSuspended = false
           ctx.close()
           speechContext = null
+        } else {
+          syncSpeechContext()
         }
         if (vale()) setRing(false)
       }
       const tick = () => {
         const tracks = stream.getAudioTracks()
-        if (!vale() || tracks.every(t => t.readyState === 'ended')) return parar()
-        // Skip FFT/RMS work while hidden (e.g. tray) or muted.
+        let allEnded = true, allMuted = true
+        for (let i = 0; i < tracks.length; i++) {
+          const t = tracks[i]
+          if (t.readyState !== 'ended') allEnded = false
+          if (t.enabled !== false) allMuted = false
+        }
+        if (!vale() || allEnded) return parar()
+        // Skip FFT/RMS work and suspend shared AudioContext while hidden or all meters muted.
         const hidden = document.visibilityState === 'hidden'
-        if (hidden || tracks.every(t => t.enabled === false)) {
+        if (hidden || allMuted) {
+          setPaused(true)
           silentMs = SEGURA_MS
           lit = false
           setRing(false)
           nextTimer = setTimeout(tick, hidden ? 500 : MEDIDOR_MS)
           return
         }
+        setPaused(false)
         an.getFloatTimeDomainData(buf)
-        let s = 0
-        for (const v of buf) s += v * v
-        const db = 20 * Math.log10(Math.sqrt(s / buf.length) + 1e-12)
-        const fala = db > -50
+        let s = 0, fala = false
+        for (let i = 0, len = buf.length; i < len; i++) {
+          const v = buf[i]
+          s += v * v
+          if (s > limit) { fala = true; break }
+        }
         silentMs = fala ? 0 : silentMs + MEDIDOR_MS
         lit = fala || (lit && silentMs < SEGURA_MS)
         setRing(lit)
         nextTimer = setTimeout(tick, MEDIDOR_MS)
       }
       tick()
+      syncSpeechContext()
       return parar
     }
 
@@ -1689,8 +1754,9 @@
 
     // What the encoder actually received, read back from the sender: shows
     // whether the requested ceiling and degradation preference were applied.
-    function sendConfig(pc, track) {
-      const par = track && pc.getSenders?.().find(s => s.track === track)?.getParameters()
+    function sendConfig(pc, track, senders) {
+      const list = senders ?? pc.getSenders?.()
+      const par = track && list?.find(s => s.track === track)?.getParameters()
       if (!par) return null
       const e = par.encodings?.[0]
       return {
@@ -1925,12 +1991,15 @@
       const localVideo = videoExibido('local')
       const remoteVideo = !snapshot && videoExibido(id)
       let received, enviado, remoteInbound, transp
+      const outboundVideos = snapshot ? null : []
       st.forEach(r => {
         if (r.type === 'transport') transp ??= r
         if (snapshot || r.kind !== 'video') return
         if (r.type === 'inbound-rtp' && remoteVideo && r.trackIdentifier === remoteVideo.id) received = r
-        if (r.type === 'outbound-rtp' && localVideo &&
-            st.get(r.mediaSourceId)?.trackIdentifier === localVideo.id) enviado = r
+        else if (r.type === 'outbound-rtp') {
+          outboundVideos.push(r)
+          if (localVideo && st.get(r.mediaSourceId)?.trackIdentifier === localVideo.id) enviado = r
+        }
       })
       st.forEach(r => { if (r.type === 'remote-inbound-rtp' && r.localId === enviado?.id) remoteInbound = r })
 
@@ -1951,13 +2020,22 @@
 
       if (snapshot) return atualizarVideoSfu(p, snapshot, transp, taxa, formato)
 
-      for (const r of st.values()) {
-        if (r.type !== 'outbound-rtp' || r.kind !== 'video') continue
-        const trackId = st.get(r.mediaSourceId)?.trackIdentifier
-        const sender = trackId && pc.getSenders?.().find(s => s.track?.id === trackId)
-        if (sender && telas.some(t => t.getVideoTracks().includes(sender.track)))
-          void adaptScreenCodec(sender, r, st.get(r.codecId), $('codec')?.value === 'auto')
-            .catch(e => log('codec de tela:', e.message))
+      const senders = (outboundVideos.length || localVideo) ? pc.getSenders?.() : null
+      if (outboundVideos.length && senders?.length && telas.length) {
+        const automatic = $('codec')?.value === 'auto'
+        for (let i = 0; i < outboundVideos.length; i++) {
+          const r = outboundVideos[i]
+          const trackId = st.get(r.mediaSourceId)?.trackIdentifier
+          const sender = trackId && senders.find(s => s.track?.id === trackId)
+          if (!sender) continue
+          let isScreen = false
+          for (let j = 0; j < telas.length; j++) {
+            if (telas[j].getVideoTracks().includes(sender.track)) { isScreen = true; break }
+          }
+          if (isScreen)
+            void adaptScreenCodec(sender, r, st.get(r.codecId), automatic)
+              .catch(e => log('codec de tela:', e.message))
+        }
       }
 
       const cp = st.get(st.get((enviado || received)?.transportId ?? transp?.id)?.selectedCandidatePairId)
@@ -1967,7 +2045,7 @@
         envio: resumoEnvio(st, enviado, remoteInbound, taxa, previousStats.get(enviado?.id)),
         recebe: receiveSummary(st, received, taxa, previousStats.get(received?.id)),
         transporte: resumoTransporte(st, cp),
-        config: sendConfig(pc, localVideo),
+        config: sendConfig(pc, localVideo, senders),
       }
       if (p.relato && a.t - p.relato.recebidoEm < 6000) a.relato = p.relato
       a.causa = diagnosticar(a.recebe, a.relato, pessoa.nome)
@@ -1985,23 +2063,33 @@
         const caminho = cp && [st.get(cp.localCandidateId), st.get(cp.remoteCandidateId)]
         const via = caminho?.every(Boolean)
           ? ` · ${caminho.some(c => c.candidateType === 'relay') ? 'relay' : 'direto'}` : ''
-        env.textContent = enviado
+        const nextEnv = enviado
           ? `→ ${localVideo.id === camStream?.getVideoTracks()[0]?.id ? 'câmera' : 'tela'} ${formato(enviado, true)}` +
             `${banda === undefined ? '' : ` · banda estimada ${Math.round(banda / 1000)}kbps`}` +
             `${via}${motivo ? ` · limitado: ${motivo}` : ''}`
           : ''
-        env.classList.toggle('limitado', !!motivo)
+        if (env.textContent !== nextEnv) env.textContent = nextEnv
+        const limitado = !!motivo
+        if (env._limitado !== limitado) {
+          env._limitado = limitado
+          env.classList.toggle('limitado', limitado)
+        }
       }
 
-      if (foco === 'local' && pares.keys().next().value === id)
-        $('palco-stats').textContent = enviado ? `→ ${nameOf(id)} · ${formato(enviado, true)}` : ''
+      if (foco === 'local' && pares.keys().next().value === id) {
+        const palcoStats = $('palco-stats')
+        const nextPalco = enviado ? `→ ${nameOf(id)} · ${formato(enviado, true)}` : ''
+        if (palcoStats.textContent !== nextPalco) palcoStats.textContent = nextPalco
+      }
       if (foco === id) {
+        const palcoStats = $('palco-stats')
         const antes = received && previousStats.get(received.id)
         const perda = antes && received.packetsLost - antes.packetsLost
-        $('palco-stats').textContent = received ? formato(received, false) +
+        const nextPalco = received ? formato(received, false) +
           `${perda > 0 ? ` · perdeu ${perda}` : ''}` +
           `${received.freezeCount ? ` · freezes ${received.freezeCount}` : ''}` +
           `${a.causa ? ` · ${a.causa}` : ''}` : ''
+        if (palcoStats.textContent !== nextPalco) palcoStats.textContent = nextPalco
       }
       previousStats.clear()
       for (const r of [received, enviado]) if (r) previousStats.set(r.id, r)
@@ -2743,6 +2831,7 @@
         roomArea.classList.remove('mostrar-controles')
         $('palco').classList.remove('mostrar-capa')
       }
+      syncVideoPlayback()
     }
     $('b-full').onclick = () => document.fullscreenElement
       ? document.exitFullscreen()

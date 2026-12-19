@@ -1123,3 +1123,92 @@ test('speech meter skips FFT sampling when tab is hidden or all tracks are muted
   assert.equal(reads, readsAtStart + 1)
   assert.equal(f.falando(), true)
 })
+
+test('speech meter suspends shared AudioContext only when all meters pause, caches tile element, and keeps -50 dB threshold', () => {
+  const f = fixture()
+  let suspends = 0, resumes = 0, tileLookups = 0, ctxState = 'running'
+  const OrigAC = f.state.AudioContext
+  f.state.AudioContext = class extends OrigAC {
+    get state() { return ctxState }
+    resume() { resumes++; ctxState = 'running' }
+    suspend() { suspends++; ctxState = 'suspended' }
+  }
+  const origGetById = f.state.document.getElementById
+  f.state.document.getElementById = id => {
+    if (id === 't-bbbb0002') tileLookups++
+    return origGetById(id)
+  }
+  const origSetTimeout = f.state.setTimeout
+  f.state.setTimeout = (fn, ms) => origSetTimeout(fn, ms === 500 ? f.medidorMs : ms)
+
+  // Solo local mic starts muted: shared context suspends immediately.
+  const localTrack = f.track(0)
+  localTrack.enabled = false
+  const stopSolo = f.state.measureSpeech('local', new f.state.MediaStream([localTrack]), () => true)
+  assert.equal(suspends, 1)
+  assert.equal(ctxState, 'suspended')
+
+  // A new active peer joining while local is muted alone must resume the shared context.
+  const t1 = f.track(10 ** -2.5 - 1e-4)
+  t1.enabled = true
+  f.receber(t1, 'voz')
+  assert.equal(resumes, 2)
+  assert.equal(ctxState, 'running')
+  assert.equal(f.falando(), false)
+  stopSolo()
+
+  // Just above -50 dB lights the ring.
+  t1.nivel = 10 ** -2.5 + 1e-4
+  f.quadro()
+  assert.equal(f.falando(), true)
+
+  // Steady-state ticks do not repeat getElementById while tile stays connected.
+  const lookupsAfterLight = tileLookups
+  for (let i = 0; i < 5; i++) f.quadro()
+  assert.equal(tileLookups, lookupsAfterLight)
+
+  // Detaching the cached tile forces re-query when state changes.
+  f.$('t-bbbb0002').isConnected = false
+  t1.enabled = false
+  f.quadro()
+  assert.ok(tileLookups > lookupsAfterLight)
+  assert.equal(suspends, 2)
+  assert.equal(ctxState, 'suspended')
+
+  // With two meters, muting only one keeps the shared context running; muting both suspends it.
+  t1.enabled = true
+  f.quadro()
+  const t2 = f.track(0)
+  t2.enabled = true
+  const stopLocal = f.state.measureSpeech('local', new f.state.MediaStream([t2]), () => true)
+  const suspendsBeforePartial = suspends
+  t1.enabled = false
+  f.quadro()
+  assert.equal(suspends, suspendsBeforePartial)
+  assert.equal(ctxState, 'running')
+  t2.enabled = false
+  f.quadro()
+  assert.equal(suspends, suspendsBeforePartial + 1)
+  assert.equal(ctxState, 'suspended')
+
+  // Stopping one muted meter while the other is unmuted keeps running; hiding tab suspends.
+  t1.enabled = true
+  f.quadro()
+  stopLocal()
+  const suspendsBeforeHide = suspends
+  f.state.document.visibilityState = 'hidden'
+  f.quadro()
+  assert.equal(suspends, suspendsBeforeHide + 1)
+  assert.equal(ctxState, 'suspended')
+
+  // A new peer joining while the tab is hidden must not spuriously resume/suspend the context.
+  const resumesBeforeHiddenJoin = resumes
+  const suspendsBeforeHiddenJoin = suspends
+  const tHidden = f.track(0.4)
+  tHidden.enabled = true
+  const stopHidden = f.state.measureSpeech('hidden-peer', new f.state.MediaStream([tHidden]), () => true)
+  assert.equal(resumes, resumesBeforeHiddenJoin)
+  assert.equal(suspends, suspendsBeforeHiddenJoin)
+  assert.equal(ctxState, 'suspended')
+  stopHidden()
+})

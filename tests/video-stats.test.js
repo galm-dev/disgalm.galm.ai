@@ -165,3 +165,42 @@ test('one SFU connection reports both directions, without peer entries or duplic
   assert.equal(changes().at(-1).recebe, null)
   assert.equal(f.$('palco-stats').textContent, '')
 })
+
+test('atualizarVideo resolves remote-inbound-rtp in any order, calls getSenders once, and skips unchanged DOM writes', async () => {
+  const f = fixture()
+  let senderCalls = 0, envWrites = 0, envToggles = 0, palcoWrites = 0
+  const env = f.$('env'), palco = f.$('palco-stats')
+  let envText = '', palcoText = ''
+  Object.defineProperty(env, 'textContent', { get: () => envText, set: v => { envWrites++; envText = v } })
+  Object.defineProperty(palco, 'textContent', { get: () => palcoText, set: v => { palcoWrites++; palcoText = v } })
+  env.classList = { toggle() { envToggles++ } }
+  f.p.pc.getSenders = () => {
+    senderCalls++
+    return [{ track: f.state.screen.getVideoTracks()[0], getParameters: () => ({ encodings: [{ maxBitrate: 4000000, maxFramerate: 30 }] }) }]
+  }
+
+  // remote-inbound-rtp intentionally placed BEFORE outbound-rtp in the stats map.
+  const rows = [
+    { id: 'rin', type: 'remote-inbound-rtp', localId: 'out', fractionLost: 0.02, roundTripTime: 0.04 },
+    source(), out({ timestamp: 1000, bytesSent: 1000, framesEncoded: 30 }),
+  ]
+  await f.tick(rows)
+  assert.equal(senderCalls, 1)
+  assert.equal(f.p.amostras.at(-1).envio.perda, 0.02)
+  assert.equal(f.p.amostras.at(-1).envio.rttMs, 40)
+
+  // Two steady ticks with identical rendered output perform zero extra DOM writes/toggles.
+  await f.tick([
+    { id: 'rin', type: 'remote-inbound-rtp', localId: 'out', fractionLost: 0.02, roundTripTime: 0.04 },
+    source(), out({ timestamp: 3000, bytesSent: 501000, framesEncoded: 90 }),
+  ])
+  const writesBeforeSteady = envWrites, togglesBeforeSteady = envToggles, palcoBeforeSteady = palcoWrites
+  await f.tick([
+    { id: 'rin', type: 'remote-inbound-rtp', localId: 'out', fractionLost: 0.02, roundTripTime: 0.04 },
+    source(), out({ timestamp: 5000, bytesSent: 1001000, framesEncoded: 150 }),
+  ])
+  assert.equal(senderCalls, 3)
+  assert.equal(envWrites, writesBeforeSteady)
+  assert.equal(envToggles, togglesBeforeSteady)
+  assert.equal(palcoWrites, palcoBeforeSteady)
+})
