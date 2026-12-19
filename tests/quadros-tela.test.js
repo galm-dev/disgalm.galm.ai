@@ -140,3 +140,83 @@ test('SFU screen samples use local mids without track identifiers and reject a r
     ])
   }
 })
+
+test('observarQuadrosTela reuses its OffscreenCanvas and detects byte changes across Uint8ClampedArray frames', async () => {
+  let canvasCreates = 0
+  let current
+  const makeFrame = (len, diffIndex = -1) => {
+    const a = new Uint8ClampedArray(len)
+    for (let i = 0; i < len; i++) a[i] = (i * 13) & 255
+    if (diffIndex >= 0) a[diffIndex] ^= 1
+    return a
+  }
+  const makeReader = frames => ({
+    async read() {
+      if (!frames.length) return { done: true }
+      return { value: { buf: frames.shift(), close() {} } }
+    },
+    async cancel() {}, releaseLock() {},
+  })
+  let nextFrames = []
+  const ctx = {
+    clearTimeout, setTimeout, performance,
+    MediaStreamTrackProcessor: class { readable = { getReader: () => makeReader(nextFrames) } },
+    OffscreenCanvas: class {
+      constructor(w, h) { this.width = w; this.height = h; canvasCreates++ }
+      getContext() { return { drawImage(q) { current = q.buf }, getImageData: () => ({ data: current }) } }
+    },
+  }
+  runInNewContext(readPublic('quadros-tela.js'), ctx)
+
+  // Cycle 1: 96x54 RGBA frames with identical pair, first-byte diff, and last-byte diff.
+  const base = makeFrame(96 * 54 * 4)
+  nextFrames = [base, makeFrame(96 * 54 * 4), makeFrame(96 * 54 * 4, 0), makeFrame(96 * 54 * 4, 96 * 54 * 4 - 1)]
+  const r1 = await ctx.observarQuadrosTela({}, 1500)
+  assert.equal(r1.quadrosObservados, 4)
+  assert.equal(r1.mudancas, 2)
+
+  // Cycle 2: non-multiple-of-4 tail diff, verifying canvas is reused without reallocation.
+  nextFrames = [makeFrame(10), makeFrame(10), makeFrame(10, 9)]
+  const r2 = await ctx.observarQuadrosTela({}, 1500)
+  assert.equal(r2.quadrosObservados, 3)
+  assert.equal(r2.mudancas, 1)
+  assert.equal(canvasCreates, 1)
+
+  // Cycle 3: lost 2D context forces canvas recreation; null context reports 'falhou'.
+  let lost = true, returnNullCtx = false
+  ctx.OffscreenCanvas = class {
+    constructor(w, h) { this.width = w; this.height = h; canvasCreates++ }
+    getContext() {
+      if (returnNullCtx) return null
+      return { isContextLost: () => lost, drawImage(q) { current = q.buf }, getImageData: () => ({ data: current }) }
+    }
+  }
+  // Mark the previously cached context lost via a fresh run with isContextLost=true.
+  const ctx2 = {
+    clearTimeout, setTimeout, performance,
+    MediaStreamTrackProcessor: class { readable = { getReader: () => makeReader(nextFrames) } },
+    OffscreenCanvas: ctx.OffscreenCanvas,
+  }
+  runInNewContext(readPublic('quadros-tela.js'), ctx2)
+  canvasCreates = 0
+  nextFrames = [makeFrame(8)]
+  await ctx2.observarQuadrosTela({}, 1500)
+  assert.equal(canvasCreates, 1)
+  nextFrames = [makeFrame(8)]
+  await ctx2.observarQuadrosTela({}, 1500)
+  assert.equal(canvasCreates, 2) // recreated because isContextLost() was true
+  lost = false
+  nextFrames = [makeFrame(8)]
+  await ctx2.observarQuadrosTela({}, 1500)
+  assert.equal(canvasCreates, 2) // reused once healthy
+
+  returnNullCtx = true
+  const ctx3 = {
+    clearTimeout, setTimeout, performance,
+    MediaStreamTrackProcessor: class { readable = { getReader: () => makeReader([makeFrame(8)]) } },
+    OffscreenCanvas: ctx.OffscreenCanvas,
+  }
+  runInNewContext(readPublic('quadros-tela.js'), ctx3)
+  const failed = await ctx3.observarQuadrosTela({}, 1500)
+  assert.equal(failed.observacao, 'falhou')
+})
