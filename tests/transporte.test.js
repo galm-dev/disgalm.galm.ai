@@ -62,8 +62,8 @@ test('contract lists methods and rejects an incomplete transport', () => {
     assert.ok(METODOS.includes(m), m)
   for (const m of METODOS) assert.equal(typeof t[m], 'function', m)
   assert.equal(validar(t), t)
-  const partialSfu = { nome: 'sfu', entrar() {}, sair() {}, publicar() {} }
-  assert.throws(() => validar(partialSfu), /transporte sfu sem pessoaEntrou, .*substituir.*stats/)
+  const parcial = { nome: 'parcial', entrar() {}, sair() {}, publicar() {} }
+  assert.throws(() => validar(parcial), /transporte parcial sem pessoaEntrou, .*substituir.*stats/)
 })
 
 test('transport rejects a room without hooks', () => {
@@ -209,7 +209,7 @@ test('renewed TURN credential updates all configurations and restarts ICE only f
   assert.equal(relay.reinicios, 1)
 })
 
-test('stereo Opus in every audio section, including screen audio and SFU OPUS', () => {
+test('stereo Opus in every audio section, including screen audio and uppercase OPUS', () => {
   const { ctx } = fixture()
   const sdp = ['v=0', 'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=mid:0', 'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1',
     'm=video 9 UDP/TLS/RTP/SAVPF 96', 'a=mid:1', 'a=rtpmap:96 VP8/90000',

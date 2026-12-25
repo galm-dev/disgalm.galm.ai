@@ -10,14 +10,13 @@ const group = (hora, egressBytes, ingressBytes) =>
   ({ dimensions: { datetimeHour: hora }, sum: { egressBytes, ingressBytes } })
 
 // Run cron with mocked fetch and return calls and log lines.
-async function cron(agora, graphqlResponse, testEnv = env,
-  sfuResponse = () => Response.json({ data: { viewer: { accounts: [{ callsUsageAdaptiveGroups: [] }] } } })) {
+async function cron(agora, graphqlResponse, testEnv = env) {
   const chamadas = []
   const originalFetch = globalThis.fetch, originalLog = console.log
   globalThis.fetch = async (url, init) => {
     chamadas.push({ url, init })
     if (url === 'https://api.cloudflare.com/client/v4/graphql')
-      return JSON.parse(init.body).query.includes('callsUsageAdaptiveGroups') ? sfuResponse() : graphqlResponse()
+      return graphqlResponse()
     return new Response(null, { status: 202 })
   }
   console.log = () => {}
@@ -30,7 +29,7 @@ async function cron(agora, graphqlResponse, testEnv = env,
     globalThis.fetch = originalFetch
     console.log = originalLog
   }
-  const graphql = chamadas.filter(c => c.url.includes('graphql') && !JSON.parse(c.init.body).query.includes('callsUsageAdaptiveGroups'))
+  const graphql = chamadas.filter(c => c.url.includes('graphql'))
   const logs = chamadas.filter(c => c.url === 'https://logs.example').flatMap(c => JSON.parse(c.init.body))
   return { graphql, logs, chamadas }
 }

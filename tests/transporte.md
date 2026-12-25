@@ -1,6 +1,6 @@
 # Regression: separation of capture, person and transport
 
-Phase 0 of the SFU migration moved mesh from `index.html` to
+Mesh moved from `index.html` to
 `public/transporte-mesh.js` behind the `public/transporte.js` contract and gave
 sources their own registry (`public/fontes.js`). Mesh behavior should remain
 the same. Changes visible to room participants:
@@ -202,8 +202,6 @@ No current sender path removes and reannounces the same stream:
   `getUserMedia` again, always with a new id.
 - Mesh: a reused transceiver can deliver the same `receiver.track` with another
   source's stream; this is the “arrives with another stream” case.
-- SFU: the catalog closes the subscription with `ended` and reopens it with
-  another track while the announcement remains.
 
 Readmission of the same id covers other client versions and a browser
 redelivering a track, not a current sender path.

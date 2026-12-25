@@ -322,7 +322,6 @@
   <script src="/fontes.js"></script>
   <script src="/quadros-tela.js"></script>
   <script src="/transporte-mesh.js"></script>
-  <script src="/transporte-cloudflare.js"></script>
   <script>
     const $ = id => document.getElementById(id)
     // Each line has a timestamp: otherwise the report cannot show whether the
@@ -485,10 +484,9 @@
     // Room occupants as shown by the interface: name, photo, announced state
     // and received media. Connections belong to the transport, not this map.
     const pessoas = new Map()
-    const nameOf = id => id === 'sfu' ? 'SFU' : pessoas.get(id)?.nome ?? nomes.get(id)
+    const nameOf = id => pessoas.get(id)?.nome ?? nomes.get(id)
 
-    // Room hooks shared by mesh and SFU. Welcome selects the transport; outside
-    // SFU trial rooms, always use mesh.
+    // Room hooks for the mesh transport.
     const ganchos = {
       meuId: () => meuId,
       nome: nameOf,
@@ -501,16 +499,7 @@
       log: (...a) => log(...a),
       telemetria: (evento, fields) => telemetria(evento, fields),
       pessoaConectando: (id, nome) => novaPessoa(id, nome),
-      telemetriaFinal() {
-        const room = sala, eu = meuId, batch = []
-        return (evento, fields) => {
-          if (room === sala && eu === meuId) return telemetria(evento, fields)
-          batch.push({ dt: new Date().toISOString(), evento, eu, nav: BROWSER, ...fields })
-          if (batch.length === 1) queueMicrotask(() => sendTelemetry(true, room, batch))
-        }
-      },
-      pessoaDesconectando: (id, p) => ganchos.conexaoEncerrada(id, p),
-      conexaoEncerrada: (id, p) => {
+      pessoaDesconectando: (id, p) => {
         // Departing peers take samples with them; the report still needs them.
         saidos.push({ ...peerState([id, p]), saiuEm: new Date().toISOString() })
         if (saidos.length > 8) saidos.shift()
@@ -525,8 +514,7 @@
       aviso: codigo => warn(codigo),
     }
     let transporte = criarTransporteMesh(ganchos)
-    // id → mesh connection map for diagnostics and reporting. Empty in SFU,
-    // which has no per-person connection; follows transport changes.
+    // id → mesh connection map for diagnostics and reporting.
     let pares = transporte.pares
 
     // ---------- announced state ----------
@@ -1009,7 +997,7 @@
       }
 
       const { kbpsPorTela } = sendPlan()
-      // Single temporal layer: neither mesh nor single-track SFU drops temporal
+      // Single temporal layer: mesh does not drop temporal
       // layers, and L1T2 caused severe frame drops on VideoToolbox H.264 (30/60 fps)
       // and higher pacer queues on libvpx.
       await transporte.aplicarEnvio(fonte =>
@@ -1768,7 +1756,7 @@
 
     // Likely cause of poor image, ordered by which masks another. Without the
     // sender report, only the path up to here can be described.
-    function diagnosticar(recebe, relato, nome, sfu = false) {
+    function diagnosticar(recebe, relato, nome) {
       if (!recebe) return ''
       const env = relato?.envio, tr = relato?.transporte, cfg = relato?.config
       const perda = Math.max(recebe.perda ?? 0, env?.perda ?? 0)
@@ -1795,7 +1783,7 @@
         return `envio de ${nome}: ${env.fps} fps codificados, ${env.fpsCaptura} fps na captura`
       }
       if (recebe.descartadosPorS > 1) return `seu navegador descarta quadros (decoder ${recebe.decoder ?? '?'})`
-      if (!relato && !sfu) return 'sem relato do emissor'
+      if (!relato) return 'sem relato do emissor'
       return ''
     }
 
@@ -1852,67 +1840,6 @@
       const tela = chosenScreen(id, d)
       const cam = d?.cam?.getVideoTracks()[0]
       return id === foco && camNoCentro && cam ? cam : tela?.getVideoTracks()[0] || cam
-    }
-
-    function atualizarVideoSfu(p, snapshot, transp, taxa, formato) {
-      const { pc, anteriores: previousStats } = p
-      const st = snapshot.relatorio
-      const t = Date.now(), fluxos = [], atuais = new Map(), transicoes = new Map()
-      const envs = new Map()
-      for (const owner of ['local', ...pessoas.keys()]) {
-        const env = document.querySelector(`#t-${owner} .env`)
-        if (env) {
-          env.textContent = ''
-          env.classList.toggle('limitado', false)
-          envs.set(owner, env)
-        }
-      }
-      if (foco) $('palco-stats').textContent = ''
-      const caminho = st.get(transp?.selectedCandidatePairId)
-      registerRelay(p, st, caminho)
-      for (const r of st.values()) {
-        if (r.kind !== 'video' || !['outbound-rtp', 'inbound-rtp'].includes(r.type)) continue
-        const envio = r.type === 'outbound-rtp'
-        const m = midiaRtp(snapshot, r)
-        if (!m) continue
-        const { track, stream, ...midia } = m
-        const owner = envio ? 'local' : m.dono
-        const anuncio = pessoas.get(owner)?.estado?.fontes?.find?.(f => f?.id === m.fonte && f.stream === stream)
-        if (anuncio) midia.geracao = anuncio.geracao
-        const key = JSON.stringify([m.mid, track, midia.geracao, r.id, r.ssrc])
-        if (!p.transicoes.has(key)) previousStats.delete(r.id)
-        const antes = previousStats.get(r.id)
-        const cp = st.get(st.get(r.transportId)?.selectedCandidatePairId) ?? caminho
-        registerRelay(p, st, cp)
-        const remoto = envio && (st.get(r.remoteId) || [...st.values()].find(x => x.type === 'remote-inbound-rtp' && x.localId === r.id))
-        const a = { midia, transporte: resumoTransporte(st, cp),
-          envio: envio ? resumoEnvio(st, r, remoto, taxa, antes) : null,
-          recebe: envio ? null : receiveSummary(st, r, taxa, antes),
-          config: envio ? sendConfig(pc, fontes.porId(m.fonte)?.track) : null }
-        a.causa = diagnosticar(a.recebe, null, 'SFU', true)
-        const estado = p.transicoes.get(key) ?? { midia }
-        recordChanges('sfu', estado, a)
-        transicoes.set(key, estado)
-        fluxos.push(a)
-        atuais.set(r.id, r)
-        if (!track || videoExibido(owner)?.id !== track) continue
-        const motivo = envio && ({ cpu: 'CPU', bandwidth: 'banda', other: 'outro' })[r.qualityLimitationReason]
-        const texto = formato(r, envio) + (motivo ? ` · limitado: ${motivo}` : '') +
-          (a.causa ? ` · ${a.causa}` : '') + (r.freezeCount ? ` · freezes ${r.freezeCount}` : '')
-        const env = envs.get(owner)
-        if (env) {
-          env.textContent = `${envio ? '→' : '←'} SFU · ${texto}`
-          env.classList.toggle('limitado', !!motivo)
-        }
-        if (foco === owner) $('palco-stats').textContent = texto
-      }
-      for (const [key, estado] of p.transicoes) {
-        if (!transicoes.has(key)) recordChanges('sfu', estado, { midia: estado.midia, envio: null, recebe: null })
-      }
-      p.transicoes = transicoes
-      p.anteriores = atuais
-      p.amostras.push({ t, transporte: resumoTransporte(st, caminho), fluxos })
-      if (p.amostras.length > MAX_SAMPLES) p.amostras.shift()
     }
 
     // Encoder state belongs to a single mesh copy, even when peers share a track.
@@ -1984,17 +1911,17 @@
       } finally { state.busy = false }
     }
 
-    async function atualizarVideo(id, pc, previousStats, snapshot) {
-      const st = snapshot?.relatorio ?? await pc.getStats()
-      const p = snapshot ? transporte.diagnostico : pares.get(id), pessoa = pessoas.get(id)
-      if (!p || p.pc !== pc || (!snapshot && !pessoa)) return
+    async function atualizarVideo(id, pc, previousStats) {
+      const st = await pc.getStats()
+      const p = pares.get(id), pessoa = pessoas.get(id)
+      if (!p || p.pc !== pc || !pessoa) return
       const localVideo = videoExibido('local')
-      const remoteVideo = !snapshot && videoExibido(id)
+      const remoteVideo = videoExibido(id)
       let received, enviado, remoteInbound, transp
-      const outboundVideos = snapshot ? null : []
+      const outboundVideos = []
       st.forEach(r => {
         if (r.type === 'transport') transp ??= r
-        if (snapshot || r.kind !== 'video') return
+        if (r.kind !== 'video') return
         if (r.type === 'inbound-rtp' && remoteVideo && r.trackIdentifier === remoteVideo.id) received = r
         else if (r.type === 'outbound-rtp') {
           outboundVideos.push(r)
@@ -2017,8 +1944,6 @@
           ` · ${fps === undefined ? '?' : fps.toFixed(1)}fps` +
           ` · ${bytes === undefined ? '?' : Math.round(bytes * 8 / 1000)}kbps`
       }
-
-      if (snapshot) return atualizarVideoSfu(p, snapshot, transp, taxa, formato)
 
       const senders = (outboundVideos.length || localVideo) ? pc.getSenders?.() : null
       if (outboundVideos.length && senders?.length && telas.length) {
@@ -2108,7 +2033,6 @@
         qualidade, orcamentoKbps: +($('orc')?.value || 0),
         compartilhando: telas.length > 0, camera: !!camStream,
         transporte: transporte.nome, pares: [...pares].map(peerState), saidos, eventos,
-        sfu: transporte.diagnostico && peerState(['sfu', transporte.diagnostico]),
       }, null, 1)
     }
 
@@ -2169,38 +2093,6 @@
     const sinalizar = (to, data) => ws?.readyState === 1 &&
       ws.send(JSON.stringify({ t: 'signal', to, data }))
 
-    // ---------- SFU (trial) ----------
-    // The Worker enables SFU only in trial-listed rooms. The key in welcome
-    // binds each request to this connection and changes with each welcome.
-    const SFU = typeof globalThis.criarTransporteCloudflare === 'function'
-    let chaveSfu = null
-    async function sfuApi(op, corpo) {
-      if (!sala || !chaveSfu || !meuId) throw new Error('fora da sala')
-      const cod = sala.cod
-      const token = disgalmAuth.isGuest(cod) ? null : await disgalmAuth.accessToken()
-      const r = await fetch(`/sfu?sala=${encodeURIComponent(cod)}`, {
-        method: 'POST', cache: 'no-store', body: JSON.stringify({ ...corpo, op, id: meuId }),
-        headers: { 'content-type': 'application/json', 'x-disgalm-sfu': chaveSfu,
-          ...(token && { authorization: `Bearer ${token}` }) },
-      })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw Object.assign(new Error(j.erro || `HTTP ${r.status}`), { status: r.status })
-      return j
-    }
-
-    // Transport changes only on welcome, before any connection.
-    function chooseTransport(m) {
-      const modo = SFU && m.modo === 'sfu' && m.sfu ? 'sfu' : 'mesh'
-      chaveSfu = m.sfu?.chave ?? null
-      if (modo === transporte.nome) return false
-      transporte.sair()
-      transporte = modo === 'sfu' ? criarTransporteCloudflare(ganchos, { api: sfuApi }) : criarTransporteMesh(ganchos)
-      pares = transporte.pares
-      log(`transporte: ${modo}`)
-      telemetria('transporte', { modo })
-      return true
-    }
-
     // Identifies the tab, not page load: survives F5. This lets the server
     // recognize this tab's old id as a ghost and announce departure.
     function tabId() {
@@ -2225,7 +2117,7 @@
         visivel: globalThis.document?.visibilityState ?? null, online: globalThis.navigator?.onLine ?? null })
       log(`${new Date().toISOString()} sinalização fechou: código=${ev.code}; ` +
           `motivo=${ev.reason || '(não informado)'}; fechamento completo=${ev.wasClean}`)
-      for (const [id, p] of transporte.diagnostico ? [['sfu', transporte.diagnostico]] : pares)
+      for (const [id, p] of pares)
         log(`conexão com ${nameOf(id)}: ${p.pc.connectionState}; ICE=${p.pc.iceConnectionState}`)
       atualizarSinalizacao(false)
     }
@@ -2245,7 +2137,6 @@
       }
       const q = new URLSearchParams({ sala: sala.cod, nome: sala.nome, aba: tabId() })
       if (meuId) q.set('id', meuId)
-      if (SFU) q.set('cap', 'sfu1')
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
       const s = ws = new WebSocket(`${proto}://${location.host}/ws?${q}`,
         guest ? ['disgalm'] : ['disgalm', `auth.${token}`])
@@ -2300,10 +2191,7 @@
       naSala.clear()
       for (const par of m.peers) { naSala.add(par.id); rememberTab(par) }
       atualizarSinalizacao(true)
-      const changed = chooseTransport(m)
-      if (m.aviso) warn(m.aviso)
-      transporte.entrar(m.peers.map(par => ({ id: par.id, nome: par.name })), { retomada: retomada && !changed })
-      if (m.sfu) transporte.atualizarCatalogo(m.sfu)
+      transporte.entrar(m.peers.map(par => ({ id: par.id, nome: par.name })), { retomada })
       // Existing members announce on peer-join; the joiner announces here or
       // others would see its microphone as open.
       anunciar()
@@ -2324,11 +2212,9 @@
       if (m.t === 'pong') return
       if (m.t === 'cheia') {
         sairDaSala()
-        $('ui-notice').textContent = m.motivo === 'versao' ? 'Esta sala está num ensaio que exige a versão nova do app.'
-          : 'Sala cheia (limite de 4).'
+        $('ui-notice').textContent = 'Sala cheia (limite de 4).'
         return
       }
-      if (m.t === 'sfu') return transporte.atualizarCatalogo(m)
       if (m.t === 'welcome') return welcome(m)
       if (m.t === 'peer-back') return voltou(m)
       if (m.t === 'peer-join') {
@@ -2391,8 +2277,6 @@
 
     // Budget warnings: once per room, without reconnecting anything.
     const WARNINGS = {
-      sfu_cota: 'SFU indisponível: limite gratuito próximo; compartilhamento continua direto.',
-      sfu_cota_fonte: 'SFU indisponível: limite gratuito próximo; esta fonte não foi enviada.',
       relay_cota: 'Relay indisponível: cota gratuita reservada; conexão direta será tentada.',
       relay_medicao: 'Relay indisponível: medição da cota gratuita fora do ar; conexão direta será tentada.',
     }

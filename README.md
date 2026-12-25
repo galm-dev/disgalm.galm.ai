@@ -98,99 +98,35 @@ separate from connection map `pares`) and diagnostics. State announcements carry
 the source catalog in `fontes`; older clients ignore it. See the regression
 guide in `tests/transporte.md`.
 
-## Cloudflare SFU (trial, phase 1)
+Calls always use mesh, limited to four people. A Cloudflare Realtime SFU
+transport was built and removed without reaching a real call; it is in Git
+history before the commit that removed it.
 
-`public/transporte-cloudflare.js` implements the same contract over
-[Cloudflare Realtime SFU](https://developers.cloudflare.com/realtime/sfu/): one
-connection per client, each source published once, and single-layer subscriptions
-to the room catalog. The browser never calls the SFU API. It requests one of
-`sessao`, `publicar`, `assinar`, `renegociar`, `fechar` or `encerrar` from the
-Worker (`POST /sfu?sala=…`); `worker/src/sfu.js` calls the API with the App
-Secret after checking:
+## TURN allowance budget
 
-- GALM member by bearer or guest by cookie, as with `/ice`;
-- a live room connection with that id and the key sent in its welcome (the
-  Durable Object keeps only the hash), with the same `sub` or a still-valid
-  invitation, within token and connection expiry;
-- session ownership, that mids being closed belong to that session, and that
-  the subscription target is in the catalog and published by someone present.
-
-The client neither sends nor receives another person's `sessionId` or `trackName`.
-The catalog, sessions and room version live in Durable Object storage and survive
-hibernation. The object has no new timer; ping still receives an automatic reply.
-
-The welcome states the mode: `modo: 'sfu'` with `sfu: { chave, versao, fontes }`,
-or `modo: 'mesh'`. Whoever opens an empty room chooses the call mode. SFU starts
-only if the room is in `SFU_SALAS`, app secrets exist, the client sends
-`cap=sfu1` and the budget permits it. Old clients stay in mesh. If a call is
-already using SFU, an old client cannot join: it receives a welcome with one
-fictional "person" named "Recarregue o Disgalm" and a close reason `substituída`,
-which stops retries. A client from before 01/10 without `aba` receives `cheia`.
-If an old client opened the room, the entire call stays in mesh. The limit remains 4.
-
-SFU telemetry contains no name, email, token, key or IP: `sfu_sessao_criada`,
-`sfu_sessao_fechada`, `sfu_publicou`, `sfu_assinou`, `sfu_api_erro` and
-`sfu_recusado` from the Worker; `sfu_conexao`, `sfu_erro` and `sfu_bytes` (bytes
-per source, sent and received) from the browser.
-
-### Trial setup
-
-1. In the Cloudflare dashboard, **Realtime → Serverless SFU**
-   (<https://dash.cloudflare.com/?to=/:account/realtime/sfu>), create an app
-   for Disgalm, for example `disgalm-ensaio`. Keep the **App ID** and **App Secret**.
-2. In `worker/`, store both as secrets (the terminal prompts for the value and
-   it does not enter shell history):
-
-   ```sh
-   npx wrangler secret put SFU_APP_ID
-   npx wrangler secret put SFU_APP_SECRET
-   ```
-
-   With the value in the vault (see "Secrets" below), use
-   `fleet secret publish segredos.json --var SFU_APP_SECRET`.
-
-   They can also go in `local/turn.env` and be published with `./secrets.sh`.
-3. Choose a room for the trial, for example `ensaio-sfu`, and put its name in
-   `SFU_SALAS` in `worker/wrangler.toml`. Use lowercase, as in the URL, and
-   separate multiple rooms with commas: `SFU_SALAS = "ensaio-sfu"`. Deploy the Worker.
-4. To turn it off, set `SFU_SALAS = ""` and deploy. All rooms return to mesh
-   on the next call. Removing the secrets has the same effect.
-
-See `tests/sfu.md` for the real trial procedure.
-
-## Realtime allowance budget
-
-Cloudflare SFU and TURN share 1,000 GB of monthly egress, and Cloudflare has no
+Cloudflare TURN includes 1,000 GB of monthly egress, and Cloudflare has no
 spending cap. Our guard in `worker/src/orcamento.js` uses one account-wide
 `Orcamento` Durable Object to store the latest usage snapshot and reservations
 for authorized usage not yet reflected in measurements.
 
 - **Protected usage** = measured TURN + TURN reservations since measurement +
-  SFU (the greater of measured usage and monthly authorized subscription
-  ceilings) + SFU reservations until the next measurement + 10 GB margin.
-- **90%**: the gateway denies new SFU publications and subscriptions; a trial
-  room opening then uses mesh with the warning "SFU indisponível: limite
-  gratuito próximo; compartilhamento continua direto".
+  10 GB margin.
 - **98%**: `/ice` stops issuing Cloudflare TURN (STUN and home coturn, if any,
   remain), with the warning "Relay indisponível: cota gratuita reservada".
 - **No valid measurement** (snapshot missing, incomplete, from another month or
-  over 75 min old): deny both. Before denying, the object attempts an on-demand
+  over 75 min old): deny TURN. Before denying, the object attempts an on-demand
   collection at most once per 5 min.
-- **5 min TURN credential**, with `customIdentifier` `disgalm` or `disgalm-sfu`
-  (relay to SFU is not charged again). The client fetches `/ice` one minute
+- **5 min TURN credential**, with `customIdentifier` `disgalm`. The client fetches `/ice` one minute
   before expiry, updates connection configuration and restarts ICE for relay
   peers. On expiry Cloudflare stops charging and drops the allocation.
 
-Hourly cron collects GraphQL Analytics measurements: TURN from the documented
-`callsTurnUsageAdaptiveGroups` dataset
-(<https://developers.cloudflare.com/realtime/turn/analytics/>); SFU from
-`callsUsageAdaptiveGroups`, present in the GraphQL schema but undocumented.
-SFU usage therefore never falls below the monthly gateway-authorized ceiling;
-if the query fails, that ceiling alone applies (`sfu_uso_falhou`).
+Hourly cron collects TURN usage from the GraphQL Analytics dataset
+`callsTurnUsageAdaptiveGroups`
+(<https://developers.cloudflare.com/realtime/turn/analytics/>).
 
 Events: `orcamento_snapshot`, `orcamento_snapshot_vencido`,
 `rota_cota_bloqueio` (consecutive identical denials become one line),
-`sfu_uso_falhou`, and browser events `ice_renovado`, `ice_renovacao_falhou`
+and browser events `ice_renovado`, `ice_renovacao_falhou`
 and `aviso_cota`. None contains names, email, tokens, credentials or IPs.
 
 **Unmeasured mode** (currently in use when `CF_ANALYTICS_TOKEN` is unset).
@@ -199,11 +135,8 @@ budget does not query analytics:
 
 - Cloudflare TURN is not blocked, as before the budget, but still uses and
   renews the 5 min credential;
-- SFU counts only monthly gateway authorizations (each subscription's ceiling
-  × time open), stored in the object and reset at UTC month rollover. At 90% it
-  denies publish and subscribe, as in measured mode. An expired snapshot blocks nothing;
 - `orcamento_modo` goes to Better Stack once daily (on the first request) and
-  on mode changes, with `sfu_estimado_gb_mes` and `uso_protegido_pct`.
+  on mode changes.
 
 With both secrets stored, the same code returns to measured mode without a
 change or migration.
@@ -253,8 +186,8 @@ stream, generation and time. RTP totals allow deltas between windows of one SSRC
 Hourly (cron `10 * * * *`), the Worker queries Cloudflare TURN usage and sends
 `turn_uso`: `egress_bytes_periodo` and `ingress_bytes_periodo` for the previous
 full hour, and `egress_bytes_mes`, `ingress_bytes_mes`, `egress_gb_mes` and
-`cota_pct` for the current UTC month. Only egress is billed, and the free 1,000 GB
-per month is shared with SFU. Query failures produce `turn_uso_falhou`. Data comes
+`cota_pct` for the current UTC month. Only egress is billed, against the free
+1,000 GB per month. Query failures produce `turn_uso_falhou`. Data comes
 from the [GraphQL Analytics API](https://developers.cloudflare.com/realtime/turn/analytics/)
 dataset `callsTurnUsageAdaptiveGroups` and covers the entire account, not only
 Disgalm's TURN key. The billing month may differ from the UTC calendar month.
@@ -282,8 +215,7 @@ git push origin master         # CI deploys
 ```
 
 The Worker uses existing TURN secrets (`CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN`,
-with optional coturn). The SFU trial uses `SFU_APP_ID`, `SFU_APP_SECRET` and the
-`SFU_SALAS` list in `wrangler.toml`. The `turn_uso` event and measured budget
+with optional coturn). The `turn_uso` event and measured budget
 require two more secrets. Without them the budget uses unmeasured mode (see Budget).
 
 - `CF_ACCOUNT_ID`: the Account ID of the account holding the TURN key (shown on
@@ -319,7 +251,7 @@ fleet secret materialize segredos.json                    # recreate local copie
 version: run it only with publication authorized. Without `--var`, the command
 refuses while any variable lacks a reference.
 
-- **Without references**, these enter the vault only on first rotation or capture: `SFU_APP_ID`, `SFU_APP_SECRET`, `CF_TURN_KEY_ID`, `CF_TURN_API_TOKEN`, `TURN_USER`, `TURN_PASS`, `BETTERSTACK_TOKEN`.
+- **Without references**, these enter the vault only on first rotation or capture: `CF_TURN_KEY_ID`, `CF_TURN_API_TOKEN`, `TURN_USER`, `TURN_PASS`, `BETTERSTACK_TOKEN`.
 - **Outside the manifest**: GitHub Actions' `CLOUDFLARE_API_TOKEN`, `CSC_LINK` and `CSC_KEY_PASSWORD` (deploy and desktop signing), and configuration values `TURN_HOST`, `TURN_PORT`, `TURN_REALM` and `BETTERSTACK_HOST`.
 
-No Disgalm secret has a readable copy on the operator host; the `SFU_*` and certificate copies are on the source host. To put a value in the vault without rotating it, declare it without a reference and capture it with `fleet secret wait <arquivo> --var NOME --host <source-host> --bw --vault-only --manifest segredos.json`. Until then, `worker/secrets.sh` and `wrangler secret put` remain available.
+No Disgalm secret has a readable copy on the operator host; the certificate copies are on the source host. To put a value in the vault without rotating it, declare it without a reference and capture it with `fleet secret wait <arquivo> --var NOME --host <source-host> --bw --vault-only --manifest segredos.json`. Until then, `worker/secrets.sh` and `wrangler secret put` remain available.

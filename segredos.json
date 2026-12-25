@@ -16,26 +16,6 @@
     }
   },
   "arquivos": {
-    "~/.config/disgalm/sfu.env": {
-      "SFU_APP_ID": {
-        "origem": "clipboard",
-        "classe": "cfg",
-        "host": "polaris",
-        "nota": "app do Cloudflare Realtime SFU; copia so no polaris; sem copia legivel no sirius: entra no cofre na primeira rotacao ou captura (F5)",
-        "destinos": [
-          "worker:disgalm"
-        ]
-      },
-      "SFU_APP_SECRET": {
-        "origem": "clipboard",
-        "classe": "P",
-        "host": "polaris",
-        "nota": "segredo do app SFU; copia so no polaris; sem copia legivel no sirius: entra no cofre na primeira rotacao ou captura (F5)",
-        "destinos": [
-          "worker:disgalm"
-        ]
-      }
-    },
     "~/.config/disgalm/turn.env": {
       "CF_TURN_KEY_ID": {
         "origem": "clipboard",

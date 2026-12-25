@@ -1,8 +1,6 @@
 // Contract between the room and media transport. The room (index.html) handles
 // people, capture and WebSocket control; the transport carries sources
-// (fontes.js). Mesh (transporte-mesh.js) has one RTCPeerConnection per person;
-// SFU (transporte-cloudflare.js) has one connection to Cloudflare Realtime SFU.
-// The welcome selects the room's transport.
+// (fontes.js). Mesh (transporte-mesh.js) has one RTCPeerConnection per person.
 //
 // Transport methods:
 //   entrar(presentes, { retomada })   server welcome; presentes = [{ id, nome }].
@@ -13,7 +11,6 @@
 //   limparAusentes(presentes)         discard dead media for peers absent from the server list.
 //   sair()                            close everything.
 //   receberSinal(de, data)            transport message received via room control.
-//   atualizarCatalogo({ versao, fontes })  room source catalog (SFU only; mesh ignores it).
 //   publicar(fonte)                   start sending the source to everyone.
 //   substituir(fonte, track)          replace track without renegotiation; room updates registry.
 //   parar(fonte)                      stop sending.
@@ -22,7 +19,6 @@
 //                                     plano = { copias, kbpsPorCopia, kbpsPorTela }.
 //   aplicarEnvio(limites) → Promise   limites(fonte) → { maxBitrate, maxFramerate, degradacao } or null.
 //   stats() → Promise<[{ pessoa, relatorio }]>   one RTCStatsReport per connection.
-//                                      SFU adds conexao (attempt) and midias (local mid → source).
 //   relatarUso()                      send relay traffic since the last report to telemetry.
 //   atualizarIce(servidores) → Promise<n>  new TURN credential (the old one expires in minutes):
 //                                     update configuration and restart ICE for relay connections.
@@ -36,13 +32,11 @@
 //   pessoaReconectada(id)           connection rebuilt at the other side's request.
 //   trackRecebida(id, track, stream)
 //   conexaoMudou(id)
-//   amostrar(id, pc, anteriores, snapshot?) every 2 s. SFU shares its stats() snapshot.
-//   conexaoEncerrada(id, diagnostico)   archive the single SFU connection on close.
-//   telemetriaFinal()                   capture the current room for pending byte reports.
+//   amostrar(id, pc, anteriores)    every 2 s.
 //   relayUsado(id, conexao)          connection or page closing: report relay use.
 (() => {
   const METODOS = [
-    'entrar', 'pessoaEntrou', 'pessoaVoltou', 'pessoaSaiu', 'limparAusentes', 'sair', 'receberSinal', 'atualizarCatalogo',
+    'entrar', 'pessoaEntrou', 'pessoaVoltou', 'pessoaSaiu', 'limparAusentes', 'sair', 'receberSinal',
     'publicar', 'substituir', 'parar', 'assinar', 'planejarEnvio', 'aplicarEnvio', 'stats', 'relatarUso',
     'atualizarIce',
   ]
@@ -91,8 +85,7 @@
   // Microphone is mono voice (ruido.js): reserving 128 kbps stereo without DTX
   // made BitrateAllocator hold ~158 kbps even while muted, leaving 1080p video
   // at 30 kbps during network fluctuations. usedtx=1 saves bandwidth in silence
-  // while keeping comfort packets (Cloudflare SFU garbage-collects tracks with
-  // no packets for 30 s). Screen audio remains stereo at 128 kbps.
+  // while keeping comfort packets. Screen audio remains stereo at 128 kbps.
   const OPUS_PERFIS = {
     voz: { stereo: '0', 'sprop-stereo': '0', maxaveragebitrate: '48000', useinbandfec: '1', usedtx: '1' },
     estereo: { stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000', useinbandfec: '1' },
@@ -118,7 +111,7 @@
   // In the first offer tr.mid is null before setLocalDescription; then
   // a=msid:<stream> <trackId> identifies mic or tela-audio through fontes.
   // Without a match, use 'estereo' to avoid degrading screen audio from older
-  // clients or the SFU.
+  // clients.
   function ajustarOpus(sdp, profilesByMid = null, fontes = null) {
     if (typeof sdp !== 'string' || !sdp) return sdp
     const byTrackId = fontes?.lista ? new Map(fontes.lista().filter(f => f?.track?.id).map(f => [f.track.id, f.tipo])) : null

@@ -324,39 +324,17 @@ test('polite peer offers on timeout if no offer arrives', async () => {
   assert.equal(f.sinais('bbbb0002').filter(d => d.description?.type === 'offer').length, 1)
 })
 
-test('welcome selects transport: SFU only when the server says so, and client announces support', async () => {
+test('welcome always uses mesh, the client announces no capability, and a full room says so', () => {
   const f = fixture()
-  const pedidos = []
-  f.state.fetch = async (url, init) => {
-    pedidos.push({ url, headers: init.headers, corpo: JSON.parse(init.body) })
-    const op = JSON.parse(init.body).op
-    return { ok: true, json: async () => op === 'sessao' ? { sessao: 'sessao-de-teste' } : { alvos: [], renegociar: false } }
-  }
   f.run('conectar()')
-  assert.equal(f.ws().url.searchParams.get('cap'), 'sfu1')
+  assert.equal(f.ws().url.searchParams.get('cap'), null)
   f.abrir()
-  const chave = 'c'.repeat(64)
-  f.chega({ t: 'welcome', id: 'aaaa0001', protocolo: 1, modo: 'sfu', peers: [{ id: 'bbbb0002', name: 'B' }],
-    sfu: { chave, versao: 2, fontes: [{ dono: 'bbbb0002', fonte: 'mic-1', tipo: 'mic', stream: 'voz-b', geracao: 1 }] } })
-  assert.equal(f.run('transporte.nome'), 'sfu')
-  assert.equal(f.run('pares.size'), 0)
-  await f.run('transporte.ocioso()')
-  // The client requests only its room gateway with the welcome key and its own id.
-  assert.deepEqual(pedidos.map(p => p.corpo.op), ['sessao', 'assinar'])
-  for (const p of pedidos) {
-    assert.equal(p.url, '/sfu?sala=galm')
-    assert.equal(p.headers['x-disgalm-sfu'], chave)
-    assert.equal(p.headers.authorization, 'Bearer teste')
-    assert.equal(p.corpo.id, 'aaaa0001')
-  }
-  assert.deepEqual(JSON.parse(JSON.stringify(pedidos[1].corpo.alvos)), [{ dono: 'bbbb0002', fonte: 'mic-1' }])
-
-  // Room outside trial, or old server without the field: mesh.
-  f.chega({ t: 'welcome', id: 'aaaa0009', peers: [{ id: 'bbbb0002', name: 'B' }] })
+  // A server field from an older deployment does not change transport.
+  f.chega({ t: 'welcome', id: 'aaaa0001', protocolo: 1, modo: 'sfu', peers: [{ id: 'bbbb0002', name: 'B' }] })
   assert.equal(f.run('transporte.nome'), 'mesh')
   assert.equal(f.run("pares.has('bbbb0002')"), true)
   f.chega({ t: 'cheia', motivo: 'versao' })
-  assert.match(f.$('ui-notice').textContent, /versão nova/)
+  assert.equal(f.$('ui-notice').textContent, 'Sala cheia (limite de 4).')
 })
 
 test('TURN credential renews one minute before expiry; relay denial warns once without retrying', async () => {
@@ -411,11 +389,3 @@ test('TURN credential renews one minute before expiry; relay denial warns once w
   assert.equal(pedidos.length, antes)
 })
 
-test('welcome with quota warning shows the SFU message', () => {
-  const f = fixture()
-  f.run('conectar()')
-  f.abrir()
-  f.chega({ t: 'welcome', id: 'aaaa0001', peers: [], protocolo: 1, modo: 'mesh', aviso: 'sfu_cota' })
-  assert.equal(f.run('transporte.nome'), 'mesh')
-  assert.equal(f.$('ui-notice').textContent, 'SFU indisponível: limite gratuito próximo; compartilhamento continua direto.')
-})
