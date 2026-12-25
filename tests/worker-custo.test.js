@@ -124,21 +124,6 @@ test('telemetry: a batch within the limit remains accepted', () => withJwks(asyn
   await Promise.all(tarefas)
 }))
 
-test('/sfu: large body stops at the limit before authentication', () => withJwks(async ({ worker, jwks }) => {
-  const corpo = endlessBody()
-  const relayedOnes = []
-  const env = { SFU_SALAS: 'ensaio', SFU_APP_ID: 'app', SFU_APP_SECRET: 'segredo',
-    SALA: { idFromName: n => n, get: () => ({ fetch: async r => { relayedOnes.push(r); return Response.json({}) } }) } }
-  const pedido = new Request(`${ORIGIN}/sfu?sala=ensaio`, { method: 'POST', duplex: 'half', body: corpo.stream,
-    headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-disgalm-sfu': 'a'.repeat(64),
-      authorization: `Bearer ${await token('k1')}` } })
-  const r = await withDeadline(worker.fetch(pedido, env, {}))
-  assert.equal(r.status, 413)
-  assert.ok(corpo.puxados <= 12, `puxou ${corpo.puxados} pedaços`)
-  assert.equal(jwks.buscas, 0)
-  assert.equal(relayedOnes.length, 0)
-}))
-
 test('/auth/code: large body stops at the limit without calling auth', () => withJwks(async ({ worker, jwks }) => {
   const corpo = endlessBody()
   const pedido = new Request(`${ORIGIN}/auth/code`, { method: 'POST', duplex: 'half', body: corpo.stream,

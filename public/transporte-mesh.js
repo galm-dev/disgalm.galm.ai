@@ -338,9 +338,6 @@
 
       receberSinal,
 
-      // In mesh each peer sends what it has; there is no room catalog.
-      atualizarCatalogo() {},
-
       // Mesh: each connection carries its own copy of each source.
       publicar(fonte) {
         for (const [, p] of pares) p.pc.addTrack(fonte.track, fonte.stream)

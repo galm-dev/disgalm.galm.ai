@@ -13,8 +13,8 @@ binding = "ASSETS"
 name = "SALA"
 class_name = "Sala"
 
-# Realtime allowance budget (SFU + TURN), one object for the entire account.
-# Without it /ice issues no Cloudflare TURN and SFU neither publishes nor subscribes.
+# Cloudflare TURN allowance budget, one object for the entire account.
+# Without it /ice issues no Cloudflare TURN.
 [[durable_objects.bindings]]
 name = "ORCAMENTO"
 class_name = "Orcamento"
@@ -37,12 +37,6 @@ crons = ["10 * * * *"]
 
 [observability]
 enabled = true
-
-[vars]
-# SFU phase 1 trial only: comma-separated rooms where Cloudflare Realtime SFU
-# starts (lowercase room names, as in the URL). Empty: all use mesh. Also
-# requires SFU_APP_ID and SFU_APP_SECRET secrets; see README.
-SFU_SALAS = "ensaio-sfu"
 
 # TURN is configured via secrets, never here (./secrets.sh publishes those in
 # ../local/turn.env). Primary is Cloudflare TURN, CF_TURN_KEY_ID and

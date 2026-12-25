@@ -99,18 +99,6 @@ function cargaConcorrente(antes, depois, tela) {
   return { audioKbps: Math.round(audio), outroVideoKbps: Math.round(video) }
 }
 
-// A browser may expose only one of the two identifiers. If both are
-// present they must describe the same local track on this connection.
-function midiaRtp(snapshot, r) {
-  if (!snapshot.midias) return
-  const envio = r.type === 'outbound-rtp'
-  const direcao = envio ? 'envio' : 'recebe'
-  const track = envio ? snapshot.relatorio.get(r.mediaSourceId)?.trackIdentifier : r.trackIdentifier
-  const m = r.mid != null ? snapshot.midias.get(String(r.mid))
-    : track && [...snapshot.midias.values()].find(m => m.direcao === direcao && m.track === track)
-  if (m?.direcao === direcao && (!track || m.track === track)) return m
-}
-
 async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emit) {
   const telas = fontes.lista().filter(f => f.tipo === 'tela-video').map(f => ({ ...f }))
   const recebidas = receivedScreens(pessoas)
@@ -139,17 +127,13 @@ async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emit) {
 
   const atuais = receivedScreens(pessoas)
   for (const snapshot of depois) {
-    const { pessoa, relatorio, conexao, midias } = snapshot
-    const inicio = antes.find(p => p.pessoa === pessoa && p.conexao === conexao)
-    const previous = inicio?.relatorio
+    const { pessoa, relatorio } = snapshot
+    const previous = antes.find(p => p.pessoa === pessoa)?.relatorio
     if (!previous) continue
     for (const r of relatorio.values()) {
       const first = previous.get(r.id)
       if (r.kind !== 'video' || !first || !(r.timestamp > first.timestamp)) continue
       if (first.type !== r.type || first.ssrc !== r.ssrc || first.mid !== r.mid) continue
-      const m = midiaRtp(snapshot, r), original = midiaRtp(inicio, first)
-      if (midias && (!m || !original || m.tipo !== 'tela-video' ||
-          ['mid', 'track', 'dono', 'fonte', 'geracao', 'stream', 'tipo'].some(k => m[k] !== original[k]))) continue
       const ms = r.timestamp - first.timestamp
       const delta = (fim, inicio) => Number.isFinite(fim) && Number.isFinite(inicio) && fim >= inicio ? fim - inicio : undefined
       const taxa = (r, field) => {
@@ -160,12 +144,11 @@ async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emit) {
       const tr = resumoTransporte(relatorio, icePair)
       const caminho = { caminho: tr?.caminho, rttTransporteMs: tr?.rttMs, bweKbps: tr?.bweKbps }
       if (r.type === 'inbound-rtp') {
-        const track = r.trackIdentifier ?? m?.track
-        if ((first.trackIdentifier ?? original?.track) !== track) continue
+        const track = r.trackIdentifier
+        if (first.trackIdentifier !== track) continue
         const f = recebidas.get(track), fim = atuais.get(track)
         if (!f || !fim || fim.stream !== f.stream || fim.dono !== f.dono || fim.geracao !== f.geracao) continue
-        if (m && (m.dono !== f.dono || m.stream !== f.stream || (f.fonte && f.fonte !== m.fonte))) continue
-        emit('recepcao_tela', { ...comum, ...f, fonte: f.fonte ?? m?.fonte, geracao: f.geracao ?? m?.geracao,
+        emit('recepcao_tela', { ...comum, ...f,
           par: pessoa, intervaloStatsMs: Math.round(ms),
           ...caminho, recebe: receiveSummary(relatorio, r, taxa, first), ssrc: r.ssrc,
           quadrosDecodificadosTotal: r.framesDecoded, quadrosDescartadosTotal: r.framesDropped,
@@ -173,14 +156,13 @@ async function medirQuadrosTela(fontes, pessoas, transporte, ativa, emit) {
           segundosDecodificandoTotal: r.totalDecodeTime })
       } else if (r.type === 'outbound-rtp') {
         const origem = relatorio.get(r.mediaSourceId), originBefore = previous.get(first.mediaSourceId)
-        const track = origem?.trackIdentifier ?? m?.track
+        const track = origem?.trackIdentifier
         const f = local.get(track)
-        if (!f || (originBefore?.trackIdentifier ?? original?.track) !== track) continue
-        if (m && (m.track !== track || m.fonte !== f.fonte || m.geracao !== f.geracao)) continue
+        if (!f || originBefore?.trackIdentifier !== track) continue
         const remoteInbound = relatorio.get(r.remoteId)
         const pacotes = delta(r.packetsSent, first.packetsSent)
         const sendDelay = delta(r.totalPacketSendDelay, first.totalPacketSendDelay)
-        emit('envio_tela', { ...f, dono: m?.dono, par: pessoa, intervaloStatsMs: Math.round(ms), ...caminho,
+        emit('envio_tela', { ...f, par: pessoa, intervaloStatsMs: Math.round(ms), ...caminho,
           cargaConcorrente: cargaConcorrente(previous, relatorio, r),
           filaEnvioMsPorPacote: pacotes > 0 && sendDelay !== undefined ? Math.round(sendDelay * 1000 / pacotes) : undefined,
           quadrosCapturados: delta(origem?.frames, originBefore?.frames),

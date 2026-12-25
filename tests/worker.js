@@ -31,7 +31,7 @@ export const makeSnapshot = (fields = {}) => {
   const agora = Date.now()
   const hora = new Date(agora); hora.setUTCMinutes(0, 0, 0)
   return { mes: new Date(agora).toISOString().slice(0, 7), coletado_em: agora, medido_ate: +hora - 3600_000,
-    completo: true, turn_bytes: 0, turn_bytes_sfu: 0, sfu_bytes: 0, sfu_fonte: 'graphql', ...fields }
+    completo: true, turn_bytes: 0, ...fields }
 }
 
 // ORCAMENTO binding with the real object and in-memory storage. RPC becomes a

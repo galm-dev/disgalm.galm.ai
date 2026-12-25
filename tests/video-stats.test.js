@@ -135,37 +135,6 @@ test('stage follows the second selected screen and then the enlarged camera', as
   assert.match(f.$('palco-stats').textContent, /1280x480/)
 })
 
-test('one SFU connection reports both directions, without peer entries or duplicate transitions', async () => {
-  const f = fixture()
-  f.state.navigator = { userAgent: 'test' }
-  f.state.document.querySelector = f.$
-  runInNewContext(`pares.clear()
-    transporte = { nome: 'sfu', pares, diagnostico: { pc, amostras: [], anteriores: new Map(), transicoes: new Map() } }`, f.state)
-  const midias = new Map([
-    ['0', { mid: '0', direcao: 'envio', dono: 'me', track: 'screen', fonte: 'tela-1/video' }],
-    ['1', { mid: '1', direcao: 'recebe', dono: 'peer', track: 'remote-screen', fonte: 'tela-1/video' }],
-  ])
-  for (const timestamp of [1000, 3000]) {
-    const relatorio = new Map([['out', out({ timestamp, mid: '0' })],
-      ['in', incoming({ timestamp, mid: '1', trackIdentifier: undefined, framesDecoded: timestamp * 0.03 })]])
-    await f.state.atualizarVideo('sfu', f.state.pc, runInNewContext('transporte.diagnostico.anteriores', f.state), { midias, relatorio })
-  }
-  assert.match(f.$('#t-local .env').textContent, /→ SFU · 1920x1080/)
-  assert.match(f.$('#t-peer .env').textContent, /← SFU · 1280x720/)
-  assert.match(f.$('palco-stats').textContent, /30.0fps/)
-  assert.doesNotMatch(f.$('palco-stats').textContent, /sem relato/)
-  const report = JSON.parse(f.state.relatorio())
-  assert.deepEqual(report.pares, [])
-  assert.equal(report.sfu.amostras.length, 2)
-  assert.deepEqual(report.sfu.amostras[1].fluxos.map(a => a.midia.dono), ['me', 'peer'])
-  const changes = () => runInNewContext("filaTelemetria.filter(e => e.evento === 'video')", f.state)
-  assert.equal(changes().length, 2)
-  await f.state.atualizarVideo('sfu', f.state.pc, new Map(), { midias, relatorio: new Map() })
-  assert.equal(changes().length, 4)
-  assert.equal(changes().at(-1).recebe, null)
-  assert.equal(f.$('palco-stats').textContent, '')
-})
-
 test('atualizarVideo resolves remote-inbound-rtp in any order, calls getSenders once, and skips unchanged DOM writes', async () => {
   const f = fixture()
   let senderCalls = 0, envWrites = 0, envToggles = 0, palcoWrites = 0
@@ -209,7 +178,7 @@ test('atualizarVideo resolves remote-inbound-rtp in any order, calls getSenders 
   assert.equal(envToggles, togglesBeforeSteady)
   assert.equal(palcoWrites, palcoBeforeSteady)
 
-  // If another path (e.g. SFU stats) clears the 'limitado' class directly, P2P restores it.
+  // If something else clears the 'limitado' class directly, P2P restores it.
   envClasses.delete('limitado')
   await f.tick([
     { id: 'rin', type: 'remote-inbound-rtp', localId: 'out', fractionLost: 0.02, roundTripTime: 0.04 },
