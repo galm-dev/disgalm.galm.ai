@@ -111,6 +111,30 @@ test('publish, replace and stop affect only the requested source across connecti
   for (const pc of PC.criadas) assert.deepEqual(pc.senders.map(s => s.track?.id ?? null), ['mic2', null])
 })
 
+for (const rollbackFails of [false, true]) test('partial mic switch restores voice and allows retry, rollback fails: ' + rollbackFails, async () => {
+  const { t, fontes } = fixture()
+  const original = track('original'), rejected = track('rejected'), retry = track('retry')
+  const mic = fontes.abrir('mic', original, stream('voz'))
+  t.entrar([{ id: 'b', nome: 'B' }, { id: 'c', nome: 'C' }])
+  const [b, c] = PC.criadas.map(pc => pc.senders[0])
+  if (rollbackFails) b.replaceTrack = async function (next) {
+    if (next === original) throw Error('rollback')
+    this.track = next
+  }
+  c.replaceTrack = async function (next) {
+    if (next === rejected) {
+      assert.equal(b.track, rejected)
+      throw Error('second sender')
+    }
+    this.track = next
+  }
+  const sent = () => [...t.pares.values()].map(p => p.pc.senders[0].track)
+  await assert.rejects(t.substituir(mic, rejected), /second sender/)
+  assert.deepEqual(sent(), [original, original])
+  await t.substituir(mic, retry)
+  assert.deepEqual(sent(), [retry, retry])
+})
+
 test('mesh budget divides by copy and screen; limits follow source type', async () => {
   const f = fixture()
   assert.deepEqual(plain(f.t.planejarEnvio({ kbpsTela: 4000, telas: 1 })), { copias: 1, kbpsPorCopia: 4000, kbpsPorTela: 4000 })

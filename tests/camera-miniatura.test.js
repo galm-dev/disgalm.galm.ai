@@ -135,6 +135,56 @@ function sala(storage = new Map()) {
   return { $, state, run, quadro, receber, anunciar, emit, displayCalls, storage }
 }
 
+for (const first of [0, 1]) test('overlapping camera opens, response ' + first + ' first, leave no active sender after stop', async () => {
+  const { run, state } = sala()
+  const requests = [Promise.withResolvers(), Promise.withResolvers()]
+  const cameras = [track('a'), track('b')]
+  let i = 0
+  state.navigator.mediaDevices.getUserMedia = () => requests[i++].promise
+  const senders = new Set()
+  run('transporte').publicar = f => senders.add(f.track)
+  run('transporte').parar = f => senders.delete(f.track)
+  const opens = [run('alternarCam()'), run('alternarCam()')]
+  for (const n of [first, 1 - first]) {
+    requests[n].resolve(new Stream([cameras[n]]))
+    await opens[n]
+  }
+  assert.equal(run('camStream.getVideoTracks()[0]'), cameras[1])
+  run('pararCam()')
+  assert.deepEqual(cameras.map(c => c.readyState), ['ended', 'ended'])
+  assert.equal(run('fontes.lista().length'), 0)
+  assert.equal(senders.size, 0)
+})
+
+test('stopping while permission is pending discards the late camera', async () => {
+  const { run, state } = sala()
+  const camera = track('late')
+  state.navigator.mediaDevices.getUserMedia = async () => new Stream([camera])
+  const opening = run('alternarCam()')
+  run('pararCam()')
+  await opening
+  assert.equal(camera.readyState, 'ended')
+  assert.ok(!run('camStream'))
+  assert.equal(run('fontes.lista().length'), 0)
+})
+
+test('missing loopback stops the unpublished screen and no selection allows video alone', async () => {
+  const { $, state, run } = sala()
+  const video = track('screen')
+  const devices = state.navigator.mediaDevices
+  devices.getDisplayMedia = async () => new Stream([video])
+  devices.getUserMedia = async () => { throw Error('missing loopback') }
+  $('loopdev').value = 'gone'
+  await assert.rejects(run('adicionarTela()'), /missing loopback/)
+  assert.equal(video.readyState, 'ended')
+  assert.equal(run('telas.length'), 0)
+  assert.equal(run('fontes.lista().length'), 0)
+  $('loopdev').value = ''
+  devices.getDisplayMedia = async () => new Stream([track('retry')])
+  await run('adicionarTela()')
+  assert.equal(run('fontes.lista().map(f => f.tipo).join()'), 'tela-video')
+})
+
 test('camera then screen: local screen preview starts hidden; enabling shows screen in tile and stage with camera in both thumbnails', async () => {
   const s = sala()
   await s.run('alternarCam()'); await s.run('adicionarTela()')

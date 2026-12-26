@@ -346,9 +346,27 @@
       // replaceTrack does not renegotiate, so the receiver does not see a
       // swap, and the dead transceiver left by removeTrack/addTrack disappears.
       async substituir(fonte, track) {
-        for (const [, p] of pares)
-          for (const sd of p.pc.getSenders())
-            if (sd.track === fonte.track) await sd.replaceTrack(track)
+        const previous = fonte.track
+        const changed = []
+        try {
+          for (const [id, p] of pares)
+            for (const sd of p.pc.getSenders()) {
+              if (sd.track !== previous) continue
+              await sd.replaceTrack(track)
+              changed.push({ id, p, sd })
+            }
+        } catch (e) {
+          // The caller stops the rejected capture. Restore every sender first.
+          for (const { id, p, sd } of changed) {
+            if (pares.get(id) !== p || sd.track !== track) continue
+            try { await sd.replaceTrack(previous) }
+            catch {
+              // A broken sender can rejoin from the still-current registry.
+              if (pares.get(id) === p) recriar(id, app.nome(id))
+            }
+          }
+          throw e
+        }
       },
 
       parar(fonte) {
