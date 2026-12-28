@@ -943,6 +943,62 @@ test('changing and stopping the local mic releases its meter while remote speech
   assert.equal(f.frames(), 0)
 })
 
+test('failed device enumeration releases the mic and meter and retries the list on re-entry', async () => {
+  const f = fixture()
+  f.run('sairDaSala()')
+  const tracks = []
+  f.state.openMic = async () => {
+    const t = f.track()
+    tracks.push(t)
+    return { stream: new f.state.MediaStream([t]), setMuted() {}, parar: () => t.stop() }
+  }
+  let lists = 0
+  f.state.navigator = { mediaDevices: { async enumerateDevices() {
+    if (++lists === 1) throw Error('device list')
+    return []
+  } } }
+  f.state.disgalmRuido = { microfone: () => '' }
+  f.state.fetchIce = async () => ({ lista: [] })
+  f.state.history = { replaceState() {} }
+  f.state.renderRooms = () => {}
+  f.$('sala').classList.add = () => {}
+  await assert.rejects(f.run("joinRoom('galm')"), /device list/)
+  assert.equal(tracks[0].stops, 1)
+  assert.equal(f.frames(), 0)
+  assert.equal(f.abertos().length, 0)
+  assert.equal(f.run('fontes.lista().length'), 0)
+  assert.equal(f.run('sala'), null)
+  await f.run("joinRoom('galm')")
+  assert.equal(lists, 4)
+  assert.equal(f.run('micSource.track'), tracks[1])
+})
+
+for (const inRoom of [true, false]) test('failed second recorder releases only test resources, in room: ' + inRoom, async () => {
+  const f = fixture()
+  if (!inRoom) f.run('sairDaSala()')
+  const track = f.track()
+  let released = 0, active = 0
+  f.state.openMic = async () => ({
+    stream: new f.state.MediaStream([track]), setMuted() {}, parar: () => track.stop(),
+    tapar: () => ({ bruto: {}, filtrado: {}, soltar() { released++ } }),
+  })
+  if (inRoom) await f.run('getMic()')
+  f.state.MediaRecorder = class {
+    static isTypeSupported() { return true }
+    start() {
+      if (active) throw Error('second recorder')
+      this.state = 'recording'
+      active++
+    }
+    stop() { active--; this.state = 'inactive' }
+  }
+  await assert.rejects(f.run('startMicTest()'), /second recorder/)
+  assert.equal(active, 0)
+  assert.equal(released, 1)
+  assert.equal(track.stops, inRoom ? 0 : 1)
+  assert.equal(f.run('teste'), null)
+})
+
 test('leaving a room immediately stops the last local speech meter', async () => {
   const f = fixture()
   f.run(`openMic = async () => ({
