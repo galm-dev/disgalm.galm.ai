@@ -2,9 +2,9 @@
   "base": "master",
   "reviewer": true,
   "pr_updater": true,
+  "auto_fix": true,
+  "auto_merge": true,
   "verify": [
     "npm test"
-  ],
-  "auto_fix": true,
-  "auto_merge": false
+  ]
 }
