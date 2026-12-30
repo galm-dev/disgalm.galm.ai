@@ -252,6 +252,28 @@ test('sender sends its own send stats, transport and applied encoder settings to
   assert.match(f.$('log').textContent, /envio para A: limitado por bandwidth em 1920x1080 30fps, estimativa 140kbps/)
 })
 
+test('config reports the audio parameters read back from each sender and a change reaches telemetry', async () => {
+  const f = fixture()
+  const sent = []
+  f.state.telemetria = (evento, fields) => sent.push({ evento, ...fields })
+  const mic = { id: 'mic', kind: 'audio' }
+  f.state.audioTrack = mic
+  f.run("fontes.abrir('mic', audioTrack, {})")
+  let encoding = { maxBitrate: 48000, networkPriority: 'high' }
+  f.pc.getSenders = () => [
+    { track: f.state.screen.getVideoTracks()[0], getParameters: () => ({ encodings: [{ maxBitrate: 4000000 }] }) },
+    { track: mic, getParameters: () => ({ encodings: [encoding] }) },
+    { track: null, getParameters() { throw Error('stopped sender') } },
+  ]
+  await f.tick([source, out(), ...transporte])
+  assert.deepEqual(f.enviados.at(-1).config.audio, [{ tipo: 'mic', maxKbps: 48, prioridade: 'high' }])
+  await f.tick([source, out({ timestamp: 3000 }), ...transporte])
+  assert.equal(sent.length, 1)
+  encoding = { maxBitrate: 48000, networkPriority: 'low' }
+  await f.tick([source, out({ timestamp: 5000 }), ...transporte])
+  assert.deepEqual(sent.map(e => e.config.audio[0].prioridade), ['high', 'low'])
+})
+
 test('transitions enter the log once; samples stop at five minutes', async () => {
   const f = fixture()
   for (let i = 0; i < 160; i++) await f.tick([source, out({ timestamp: 1000 + i * 2000 }), ...transporte])

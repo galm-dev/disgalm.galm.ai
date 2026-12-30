@@ -49,6 +49,8 @@ repeated images.
 - Every 2 s, each peer stores a sample, retaining the last 150 (5 min). The
   sample covers sending, receiving, transport and encoder configuration:
   resolution, fps, kbps, target, capture, limitation, codec and encoder/decoder.
+  Configuration includes `audio`: the ceiling and `networkPriority` read back
+  from each audio sender, which reserves bandwidth from the same estimate.
   It also stores loss, RTT, jitter, buffer, freezes and dropped frames, as well
   as the path and protocol to TURN and the bandwidth estimate.
 - Each side sends the other its sending summary over the negotiated

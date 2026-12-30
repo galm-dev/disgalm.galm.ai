@@ -928,13 +928,20 @@
         tela.addTrack(newT)
       }
 
-      const vNew = novo.getVideoTracks()[0]
-      vNew.contentHint = q.hint
-      vNew.onended = () => stopScreenFromBrowser(tela)
-      await trocar(tela.getVideoTracks()[0], vNew)
+      try {
+        const vNew = novo.getVideoTracks()[0]
+        vNew.contentHint = q.hint
+        vNew.onended = () => stopScreenFromBrowser(tela)
+        await trocar(tela.getVideoTracks()[0], vNew)
 
-      const aNew = novo.getAudioTracks()[0]
-      if (aNew) { aNew.contentHint = 'music'; aNew.onended = () => stopScreenFromBrowser(tela); await trocar(tela.getAudioTracks()[0], aNew) }
+        const aNew = novo.getAudioTracks()[0]
+        if (aNew) { aNew.contentHint = 'music'; aNew.onended = () => stopScreenFromBrowser(tela); await trocar(tela.getAudioTracks()[0], aNew) }
+      } finally {
+        // After a failed swap, or if the screen was stopped meanwhile, no stop
+        // button reaches the new tracks that the screen did not adopt.
+        const adopted = telas.includes(tela) ? tela.getTracks() : []
+        for (const t of novo.getTracks()) if (!adopted.includes(t)) t.stop()
+      }
 
       atualizarBotoesTela()
       desenharTile('local')
@@ -1773,6 +1780,11 @@
         maxKbps: e?.maxBitrate && e.maxBitrate / 1000, maxFps: e?.maxFramerate,
         degradacao: par.degradationPreference, dica: track.contentHint,
         pedido: `${qualidade.captura.w}x${qualidade.captura.h}@${qualidade.captura.fps}`,
+        // Audio reserves bandwidth from the same estimate as video.
+        audio: list.filter(s => s.track?.kind === 'audio').map(s => {
+          const a = s.getParameters().encodings?.[0]
+          return { tipo: fontes.porTrack(s.track)?.tipo, maxKbps: a?.maxBitrate && a.maxBitrate / 1000, prioridade: a?.networkPriority }
+        }),
       }
     }
 
@@ -1820,7 +1832,7 @@
             `${a.envio.res} ${a.envio.fps ?? '?'}fps, estimativa ${a.transporte?.bweKbps ?? '?'}kbps`)
       p.limite = limite ?? p.limite
       if (a.causa && a.causa !== p.causa) log(`vídeo de ${nameOf(id)}: ${a.causa}`)
-      const resumo = JSON.stringify([a.envio?.limite, a.envio?.res, a.recebe?.res, !!a.recebe, !!a.envio, caminho])
+      const resumo = JSON.stringify([a.envio?.limite, a.envio?.res, a.recebe?.res, !!a.recebe, !!a.envio, caminho, a.config?.audio])
       if (resumo !== p.resumoEnvio) {
         p.resumoEnvio = resumo
         telemetria('video', { par: id, ...a.midia, envio: a.envio, recebe: a.recebe, transporte: a.transporte, config: a.config })
