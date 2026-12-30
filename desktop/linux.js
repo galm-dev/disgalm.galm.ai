@@ -71,10 +71,12 @@ function integrarLinux({ nativeImage, icone, appimage = process.env.APPIMAGE, en
 // then it waits until nothing runs from the mount, for at most 10 s.
 const HOLD_MOUNT = `
 cat >/dev/null
-i=0
-while [ $i -lt 100 ] && ls -l /proc/[0-9]*/exe 2>/dev/null | grep -qF -- "-> $1/"; do
-  sleep 0.1
-  i=$((i + 1))
+max_checks=100
+interval_seconds=0.1
+checks=0
+while [ $checks -lt $max_checks ] && ls -l /proc/[0-9]*/exe 2>/dev/null | grep -qF -- "-> $1/"; do
+  sleep $interval_seconds
+  checks=$((checks + 1))
 done
 `
 
