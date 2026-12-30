@@ -543,6 +543,31 @@ test('getDisplayMedia requests clean screen audio, cursor, and surface flags on 
   assert.equal('systemAudio' in s.displayCalls[3], false)
 })
 
+test('two overlapping shares keep a single system audio, whichever picker answers first', async () => {
+  for (const first of [0, 1]) {
+    const { run, state } = sala()
+    const requests = [Promise.withResolvers(), Promise.withResolvers()]
+    const audios = [track('audio-a', 'audio'), track('audio-b', 'audio')]
+    let i = 0
+    state.navigator.mediaDevices.getDisplayMedia = () => requests[i++].promise
+    const published = []
+    run('transporte').publicar = f => published.push(f.tipo)
+    const events = []
+    state.telemetria = evento => events.push(evento)
+    // Both requests ask for audio: no screen is open yet.
+    const opens = [run('adicionarTela()'), run('adicionarTela()')]
+    for (const n of [first, 1 - first]) {
+      requests[n].resolve(new Stream([track('screen-' + n), audios[n]]))
+      await opens[n]
+    }
+    assert.deepEqual(published, ['tela-video', 'tela-audio', 'tela-video'])
+    assert.equal(audios[first].readyState, 'live')
+    assert.equal(audios[1 - first].readyState, 'ended')
+    assert.equal(run('telas.length'), 2)
+    assert.equal(events.filter(e => e === 'audio_tela_repetido').length, 1)
+  }
+})
+
 for (const failure of ['video', 'audio', 'stopped']) test('recapture releases every new track the screen did not adopt: ' + failure, async () => {
   const { state, run } = sala()
   await run('adicionarTela()')
