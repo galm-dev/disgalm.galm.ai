@@ -3,6 +3,7 @@
 // hand, they kept the old Electron icon indefinitely. The AppImage rewrites
 // them on every launch so the path and icon follow each version, including
 // versions installed by the updater.
+const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -63,4 +64,32 @@ function integrarLinux({ nativeImage, icone, appimage = process.env.APPIMAGE, en
   }
 }
 
-module.exports = { entradaDesktop, integrarLinux }
+// The AppImage runtime unmounts the app when the last read end of its keepalive
+// pipe closes, and Chromium's children do not inherit that pipe. When main dies
+// before them (compositor gone at logout, crash), their code disappears and they
+// die with SIGBUS. A shell holds the pipe as well: `cat` returns when main exits,
+// then it waits until nothing runs from the mount, for at most 10 s.
+const HOLD_MOUNT = `
+cat >/dev/null
+max_checks=100
+interval_seconds=0.1
+checks=0
+while [ $checks -lt $max_checks ] && ls -l /proc/[0-9]*/exe 2>/dev/null | grep -qF -- "-> $1/"; do
+  sleep $interval_seconds
+  checks=$((checks + 1))
+done
+`
+
+// Only for a mounted AppImage: the runtime names the mount .mount_*. The shell
+// inherits the keepalive because Electron leaves it without O_CLOEXEC. AppRun's
+// environment points into the mount, so the shell gets a clean one.
+function holdMount(mount = path.dirname(process.execPath)) {
+  if (process.platform !== 'linux' || !path.basename(mount).startsWith('.mount_')) return
+  const shell = spawn('/bin/sh', ['-c', HOLD_MOUNT, 'disgalm-mount', mount],
+    { cwd: '/', env: { PATH: '/usr/bin:/bin' }, detached: true, stdio: ['pipe', 'ignore', 'ignore'] })
+  shell.on('error', e => console.error('AppImage mount:', e.message))
+  shell.unref()
+  return shell
+}
+
+module.exports = { entradaDesktop, holdMount, integrarLinux }

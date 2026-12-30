@@ -11,7 +11,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { raizesDe } = require('./alvo.js')
-const { integrarLinux } = require('./linux.js')
+const { holdMount, integrarLinux } = require('./linux.js')
 const { criarRetorno, urlDeLoginValida } = require('./login.js')
 const { criarBandeja, lerUltima, gravarUltima, acharUltima } = require('./bandeja.js')
 const { criarSaude } = require('./saude.js')
@@ -21,6 +21,8 @@ const { criarAtualizacao } = require('./atualizacao.js')
 // forward instead of joining the room twice. Exit before counting the launch
 // toward version health.
 if (!process.argv.some(a => a.startsWith('--teste=')) && !app.requestSingleInstanceLock()) process.exit(0)
+
+holdMount()
 
 // Count this launch first: this detects crash loops (saude.js).
 const saude = process.argv.some(a => a.startsWith('--teste=')) ? null : criarSaude(app)
