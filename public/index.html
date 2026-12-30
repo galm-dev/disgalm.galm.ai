@@ -853,7 +853,8 @@
     async function adicionarTela() {
       const q = qualidade.captura
       // Request audio only if no open screen already carries system audio.
-      const withAudio = !telas.some(t => t.getAudioTracks().length)
+      const hasSystemAudio = () => telas.some(t => t.getAudioTracks().length)
+      const withAudio = !hasSystemAudio(), requestedAt = Date.now()
       const nativo = withAudio && useWithoutDiscord() ? await audioSemDiscord() : null
       let tela
       try {
@@ -883,6 +884,16 @@
               'na aba Tela inteira; no Linux escolha o loopback nos ajustes.')
         }
       }
+
+      // The picker can stay open for minutes, and a screen shared meanwhile may
+      // already carry system audio. Two copies play out of step for viewers.
+      if (hasSystemAudio())
+        for (const t of tela.getAudioTracks()) {
+          tela.removeTrack(t)
+          t.stop()
+          log('áudio do sistema já vem de outra tela — descartando a segunda cópia')
+          telemetria('audio_tela_repetido', { esperaMs: Date.now() - requestedAt })
+        }
 
       for (const t of tela.getTracks()) {
         t.contentHint = t.kind === 'video' ? q.hint : 'music'

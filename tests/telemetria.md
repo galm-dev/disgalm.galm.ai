@@ -53,6 +53,9 @@ repeated images.
   from each audio sender, which reserves bandwidth from the same estimate.
   It also stores loss, RTT, jitter, buffer, freezes and dropped frames, as well
   as the path and protocol to TURN and the bandwidth estimate.
+- `audio_tela_repetido` records a second system audio capture discarded because
+  another open screen already carried one. `esperaMs` is the time between the
+  share request and the picker's answer.
 - Each side sends the other its sending summary over the negotiated
   `telemetria` data channel (id 0). The receiver can thus see why the sender
   degraded. The channel is direct between peers, with no Durable Object messages.
