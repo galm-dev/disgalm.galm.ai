@@ -1,11 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
-const { entradaDesktop, integrarLinux } = createRequire(import.meta.url)('../desktop/linux.js')
+const { entradaDesktop, holdMount, integrarLinux } = createRequire(import.meta.url)('../desktop/linux.js')
 const linux = { skip: process.platform !== 'linux' && 'Linux only' }
 
 // Fake nativeImage: the PNG is the requested size as text.
@@ -53,4 +55,20 @@ test('outside AppImage (dev) writes nothing', linux, () => {
   const d = dados()
   integrarLinux({ nativeImage, icone: 'icon.png', appimage: '', env: { XDG_DATA_HOME: d } })
   assert.deepEqual(fs.readdirSync(d), [])
+})
+
+test('the mount is held until its last process ends, even after main exits', linux, async () => {
+  const mount = dados()
+  fs.copyFileSync('/bin/sleep', path.join(mount, 'sleep'))
+  const child = spawn(path.join(mount, 'sleep'), ['60'])
+  await once(child, 'spawn')
+  const shell = holdMount({ mount, pipes: () => [] })
+  shell.stdin.end() // main exited
+  assert.equal(await Promise.race([once(shell, 'exit'), new Promise(r => setTimeout(r, 1000, 'held'))]), 'held')
+  child.kill()
+  assert.deepEqual(await once(shell, 'exit'), [0, null])
+})
+
+test('outside AppImage (dev) holds nothing', linux, () => {
+  assert.equal(holdMount({ mount: '' }), undefined)
 })

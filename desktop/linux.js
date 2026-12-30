@@ -3,6 +3,7 @@
 // hand, they kept the old Electron icon indefinitely. The AppImage rewrites
 // them on every launch so the path and icon follow each version, including
 // versions installed by the updater.
+const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -63,4 +64,40 @@ function integrarLinux({ nativeImage, icone, appimage = process.env.APPIMAGE, en
   }
 }
 
-module.exports = { entradaDesktop, integrarLinux }
+// The AppImage runtime unmounts the app when the last read end of its keepalive
+// pipe closes, and Chromium's children do not inherit that pipe. When main dies
+// before them (compositor gone at logout, crash), their code disappears and they
+// die with SIGBUS. A shell holds the pipe as well: `cat` returns when main exits,
+// then it waits until nothing runs from the mount, for at most 10 s.
+const HOLD_MOUNT = `
+cat >/dev/null
+i=0
+while [ $i -lt 100 ] && ls -l /proc/[0-9]*/exe 2>/dev/null | grep -qF -- "-> $1/"; do
+  sleep 0.1
+  i=$((i + 1))
+done
+`
+
+// The keepalive is an inherited (no O_CLOEXEC), blocking, read-only pipe. Other
+// pipes that match only stay open a little longer.
+function inheritedPipes() {
+  return fs.readdirSync('/proc/self/fd').filter(fd => {
+    try {
+      return fs.readlinkSync(`/proc/self/fd/${fd}`).startsWith('pipe:') &&
+        /^flags:\s*00$/m.test(fs.readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))
+    } catch { return false } // the fd that listed the directory
+  }).map(Number)
+}
+
+function holdMount({ mount = process.env.APPDIR, pipes = inheritedPipes } = {}) {
+  if (process.platform !== 'linux' || !mount) return
+  // AppRun points LD_LIBRARY_PATH into the mount; the shell must not depend on it.
+  const { LD_LIBRARY_PATH, ...env } = process.env
+  const shell = spawn('/bin/sh', ['-c', HOLD_MOUNT, 'disgalm-mount', mount],
+    { cwd: '/', env, detached: true, stdio: ['pipe', 'ignore', 'ignore', ...pipes()] })
+  shell.on('error', e => console.error('AppImage mount:', e.message))
+  shell.unref()
+  return shell
+}
+
+module.exports = { entradaDesktop, holdMount, integrarLinux }
