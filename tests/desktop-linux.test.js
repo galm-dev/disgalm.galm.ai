@@ -64,6 +64,7 @@ test('the mount is held until its last process ends, even after main exits', lin
   t.after(() => { child.kill(); fs.rmSync(mount, { recursive: true }) })
   await once(child, 'spawn')
   const shell = holdMount(mount)
+  shell.ref() // the app does not wait for the shell; the test does
   shell.stdin.end() // main exited
   const exit = once(shell, 'exit')
   assert.equal(await Promise.race([exit, new Promise(r => setTimeout(r, 1000, 'held'))]), 'held')
