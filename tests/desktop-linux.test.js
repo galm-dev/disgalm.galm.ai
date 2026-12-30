@@ -57,18 +57,20 @@ test('outside AppImage (dev) writes nothing', linux, () => {
   assert.deepEqual(fs.readdirSync(d), [])
 })
 
-test('the mount is held until its last process ends, even after main exits', linux, async () => {
-  const mount = dados()
+test('the mount is held until its last process ends, even after main exits', linux, async t => {
+  const mount = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), '.mount_test-'))
   fs.copyFileSync('/bin/sleep', path.join(mount, 'sleep'))
   const child = spawn(path.join(mount, 'sleep'), ['60'])
+  t.after(() => { child.kill(); fs.rmSync(mount, { recursive: true }) })
   await once(child, 'spawn')
-  const shell = holdMount({ mount, pipes: () => [] })
+  const shell = holdMount(mount)
   shell.stdin.end() // main exited
-  assert.equal(await Promise.race([once(shell, 'exit'), new Promise(r => setTimeout(r, 1000, 'held'))]), 'held')
+  const exit = once(shell, 'exit')
+  assert.equal(await Promise.race([exit, new Promise(r => setTimeout(r, 1000, 'held'))]), 'held')
   child.kill()
-  assert.deepEqual(await once(shell, 'exit'), [0, null])
+  assert.deepEqual(await exit, [0, null])
 })
 
-test('outside AppImage (dev) holds nothing', linux, () => {
-  assert.equal(holdMount({ mount: '' }), undefined)
+test('outside a mounted AppImage (dev) holds nothing', linux, () => {
+  assert.equal(holdMount(), undefined)
 })

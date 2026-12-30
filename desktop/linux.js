@@ -78,23 +78,13 @@ while [ $i -lt 100 ] && ls -l /proc/[0-9]*/exe 2>/dev/null | grep -qF -- "-> $1/
 done
 `
 
-// The keepalive is an inherited (no O_CLOEXEC), blocking, read-only pipe. Other
-// pipes that match only stay open a little longer.
-function inheritedPipes() {
-  return fs.readdirSync('/proc/self/fd').filter(fd => {
-    try {
-      return fs.readlinkSync(`/proc/self/fd/${fd}`).startsWith('pipe:') &&
-        /^flags:\s*00$/m.test(fs.readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))
-    } catch { return false } // the fd that listed the directory
-  }).map(Number)
-}
-
-function holdMount({ mount = process.env.APPDIR, pipes = inheritedPipes } = {}) {
-  if (process.platform !== 'linux' || !mount) return
-  // AppRun points LD_LIBRARY_PATH into the mount; the shell must not depend on it.
-  const { LD_LIBRARY_PATH, ...env } = process.env
+// Only for a mounted AppImage: the runtime names the mount .mount_*. The shell
+// inherits the keepalive because Electron leaves it without O_CLOEXEC. AppRun's
+// environment points into the mount, so the shell gets a clean one.
+function holdMount(mount = path.dirname(process.execPath)) {
+  if (process.platform !== 'linux' || !path.basename(mount).startsWith('.mount_')) return
   const shell = spawn('/bin/sh', ['-c', HOLD_MOUNT, 'disgalm-mount', mount],
-    { cwd: '/', env, detached: true, stdio: ['pipe', 'ignore', 'ignore', ...pipes()] })
+    { cwd: '/', env: { PATH: '/usr/bin:/bin' }, detached: true, stdio: ['pipe', 'ignore', 'ignore'] })
   shell.on('error', e => console.error('AppImage mount:', e.message))
   shell.unref()
   return shell
