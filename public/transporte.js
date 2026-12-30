@@ -326,6 +326,8 @@
       await sender.setParameters(montar(hasExtras))
     } catch (e) {
       if (hasExtras) {
+        const extras = ['networkPriority', ...(kind === 'video' ? ['scalabilityMode'] : [])].filter(k => lim[k])
+        log(`setParameters (${kind}) recusado, repetindo sem ${extras.join(' e ')}:`, e.message)
         await sender.setParameters(montar(false)).catch(e2 => log('setParameters:', e2.message))
       } else {
         log('setParameters:', e.message)

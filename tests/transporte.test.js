@@ -437,6 +437,23 @@ test('aplicarParametrosSender applies extras and cleanly falls back if the brows
   assert.equal(estado.degradationPreference, 'maintain-resolution')
 })
 
+test('dropping networkPriority on the audio fallback is logged with the original reason', async () => {
+  const { ctx } = fixture()
+  const sender = new Sender(track('voz'))
+  sender.setParameters = async function (p) {
+    if (p.encodings[0].networkPriority) throw Error('priority unsupported')
+    this.params = p
+  }
+  const logs = []
+  const apply = networkPriority => ctx.disgalmTransporte.aplicarParametrosSender(
+    sender, { audio: true, maxBitrate: 48000, networkPriority }, (...a) => logs.push(a.join(' ')))
+  await apply()
+  assert.deepEqual(logs, [])
+  await apply('high')
+  assert.deepEqual(logs, ['setParameters (audio) recusado, repetindo sem networkPriority: priority unsupported'])
+  assert.deepEqual(plain(sender.params.encodings), [{ maxBitrate: 48000 }])
+})
+
 test('a late answer in stable state is ignored without sinal_erro', async () => {
   const f = fixture()
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
