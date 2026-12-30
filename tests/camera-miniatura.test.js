@@ -543,6 +543,26 @@ test('getDisplayMedia requests clean screen audio, cursor, and surface flags on 
   assert.equal('systemAudio' in s.displayCalls[3], false)
 })
 
+for (const failure of ['video', 'audio', 'stopped']) test('recapture releases every new track the screen did not adopt: ' + failure, async () => {
+  const { state, run } = sala()
+  await run('adicionarTela()')
+  const old = run('telas[0].getTracks()')
+  const fresh = [track('new-video'), track('new-audio', 'audio')]
+  state.navigator.mediaDevices.getDisplayMedia = async () => new Stream(fresh)
+  run('transporte').substituir = async fonte => {
+    if (failure === 'stopped') run('pararTelas()')
+    else if (fonte.tipo === 'tela-' + failure) throw Error('replaceTrack')
+  }
+  const states = tracks => tracks.map(t => t.readyState).join()
+  const recapture = run('recapturar()')
+  if (failure === 'stopped') await recapture
+  else await assert.rejects(recapture, /replaceTrack/)
+  assert.equal(states(fresh), failure === 'audio' ? 'live,ended' : 'ended,ended')
+  assert.equal(states(old), { video: 'live,live', audio: 'ended,live', stopped: 'ended,ended' }[failure])
+  run('pararTelas()')
+  assert.equal(states([...old, ...fresh]), 'ended,ended,ended,ended')
+})
+
 test('hiding or maximizing the strip pauses unfocused participant tile videos and resumes them when shown', async () => {
   const s = sala()
   s.run("novaPessoa('b', 'B'); novaPessoa('c', 'C')")

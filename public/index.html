@@ -928,13 +928,20 @@
         tela.addTrack(newT)
       }
 
-      const vNew = novo.getVideoTracks()[0]
-      vNew.contentHint = q.hint
-      vNew.onended = () => stopScreenFromBrowser(tela)
-      await trocar(tela.getVideoTracks()[0], vNew)
+      try {
+        const vNew = novo.getVideoTracks()[0]
+        vNew.contentHint = q.hint
+        vNew.onended = () => stopScreenFromBrowser(tela)
+        await trocar(tela.getVideoTracks()[0], vNew)
 
-      const aNew = novo.getAudioTracks()[0]
-      if (aNew) { aNew.contentHint = 'music'; aNew.onended = () => stopScreenFromBrowser(tela); await trocar(tela.getAudioTracks()[0], aNew) }
+        const aNew = novo.getAudioTracks()[0]
+        if (aNew) { aNew.contentHint = 'music'; aNew.onended = () => stopScreenFromBrowser(tela); await trocar(tela.getAudioTracks()[0], aNew) }
+      } finally {
+        // After a failed swap, or if the screen was stopped meanwhile, no stop
+        // button reaches the new tracks that the screen did not adopt.
+        const adopted = telas.includes(tela) ? tela.getTracks() : []
+        for (const t of novo.getTracks()) if (!adopted.includes(t)) t.stop()
+      }
 
       atualizarBotoesTela()
       desenharTile('local')
