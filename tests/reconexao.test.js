@@ -151,7 +151,7 @@ test('a peer returning with the same id receives the pending offer again', async
 test('an offer from another instance recreates the connection; remaining old-instance signals are ignored', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
-  await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })")
+  await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })")
   const velho = f.run("pares.get('bbbb0002')")
   assert.equal(velho.remota, 'velha')
 
@@ -170,7 +170,7 @@ test('an offer from another instance recreates the connection; remaining old-ins
 test('state applies even from a new instance before its offer', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
-  await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })")
+  await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })")
   await f.run("receberSinal('bbbb0002', { de: 'nova', estado: { compartilhando: true } })")
   assert.equal(f.run("pessoas.get('bbbb0002').estado.compartilhando"), true)
 })
@@ -178,9 +178,11 @@ test('state applies even from a new instance before its offer', async () => {
 test('a new instance’s offer does not erase state it announced earlier', async () => {
   const f = fixture()
   f.entrar('aaaa0001', [{ id: 'bbbb0002', name: 'B' }])
-  await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })")
+  await f.run("receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })")
+  const velho = f.run("pares.get('bbbb0002')")
   await f.run("receberSinal('bbbb0002', { de: 'nova', estado: { compartilhando: false, mudo: true } })")
   await f.run("receberSinal('bbbb0002', { de: 'nova', description: { type: 'offer', sdp: '' } })")
+  assert.notEqual(f.run("pares.get('bbbb0002')"), velho)
   assert.equal(f.run("pessoas.get('bbbb0002').estado.mudo"), true)
 })
 
