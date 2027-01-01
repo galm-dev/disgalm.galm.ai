@@ -203,11 +203,69 @@ test('pessoaVoltou recreates only when media is dead', () => {
 test('an offer from a new remote instance recreates the connection and notifies the room', async () => {
   const f = fixture()
   f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
-  await f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })
+  await f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })
   await f.t.receberSinal('bbbb0002', { de: 'nova', description: { type: 'offer', sdp: '' } })
   assert.equal(f.t.pares.get('bbbb0002').remota, 'nova')
   assert.ok(f.chamadas.some(c => c[0] === 'reconectada' && c[1] === 'bbbb0002'))
   assert.equal(f.sinais.at(-1).data.description.type, 'answer')
+})
+
+// After an outage, one side resends an offer pending on its live connection
+// while the other has already recreated its own.
+test('an answer from a recreated remote connection recreates ours instead of leaving the offer pending', async () => {
+  const f = fixture()
+  f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
+  await f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })
+  const orphan = f.t.pares.get('bbbb0002')
+  await orphan.pc.onnegotiationneeded()
+  f.t.pessoaVoltou('bbbb0002', 'B')
+  assert.equal(f.sinais.at(-1).data.description.type, 'offer')
+
+  await f.t.receberSinal('bbbb0002', { de: 'nova', description: { type: 'answer', sdp: '' } })
+  const fresh = f.t.pares.get('bbbb0002')
+  assert.notEqual(fresh, orphan)
+  assert.equal(orphan.pc.connectionState, 'closed')
+  assert.equal(fresh.pc.remoteDescription, null)
+  assert.equal(fresh.remota, null)
+  assert.equal(f.eventos.some(e => e.evento === 'resposta_ignorada'), false)
+  assert.ok(f.chamadas.some(c => c[0] === 'reconectada' && c[1] === 'bbbb0002'))
+})
+
+test('an ignored offer or stray candidate from the replaced connection does not block the new one', async () => {
+  const f = fixture({ eu: 'cccc0003' })
+  f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
+  const p = f.t.pares.get('bbbb0002')
+  assert.equal(p.polite, false)
+  await p.pc.onnegotiationneeded()
+  await f.t.receberSinal('bbbb0002', { de: 'velha', candidate: { candidate: 'x' } })
+  await f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'offer', sdp: '' } })
+  assert.equal(p.pc.remoteDescription, null)
+  assert.equal(p.remota, null)
+
+  await f.t.receberSinal('bbbb0002', { de: 'nova', description: { type: 'answer', sdp: '' } })
+  assert.equal(f.t.pares.get('bbbb0002'), p)
+  assert.equal(p.pc.remoteDescription.type, 'answer')
+  assert.equal(p.pc.signalingState, 'stable')
+})
+
+test('an old answer that arrives while offering, or is rejected, does not block the new connection', async () => {
+  for (const when of ['offering', 'rejected']) {
+    const f = fixture({ eu: 'cccc0003' })
+    f.t.entrar([{ id: 'bbbb0002', nome: 'B' }])
+    const p = f.t.pares.get('bbbb0002')
+    const apply = p.pc.setRemoteDescription
+    p.pc.setRemoteDescription = async () => { throw new Error('does not match the offer') }
+    const offering = p.pc.onnegotiationneeded()
+    if (when === 'rejected') await offering
+    await f.t.receberSinal('bbbb0002', { de: 'velha', description: { type: 'answer', sdp: '' } })
+    await offering
+    p.pc.setRemoteDescription = apply
+
+    await f.t.receberSinal('bbbb0002', { de: 'nova', description: { type: 'answer', sdp: '' } })
+    assert.equal(f.t.pares.get('bbbb0002'), p, when)
+    assert.equal(p.remota, 'nova', when)
+    assert.equal(p.pc.signalingState, 'stable', when)
+  }
 })
 
 test('renewed TURN credential updates all configurations and restarts ICE only for relay peers', async () => {

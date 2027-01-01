@@ -42,9 +42,10 @@ requires a new offer, and `sinalizar` silently discarded it with a closed socket
   4000 and errors indicate a drop. After a drop, the connection remains while
   media is alive. The peer leaves only when media dies and the person has not
   returned.
-- Each peer connection has an id sent in every message. An offer from another
-  instance recreates the local connection; messages from the old instance are
-  ignored.
+- Each peer connection has an id sent in every message. An offer or answer from
+  another instance recreates the local connection; an answer is then dropped,
+  because it was for the replaced connection. Only an applied description sets
+  the remote instance, and candidates from any other instance are ignored.
 - Polite and impolite roles depend on id order, so both sides agree when they
   recreate connections simultaneously.
 - ICE `failed` with signaling open calls `restartIce()`.

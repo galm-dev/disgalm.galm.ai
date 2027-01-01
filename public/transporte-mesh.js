@@ -237,26 +237,26 @@
     // state belongs to the room.
     async function receberSinal(id, data) {
       let p = pares.get(id)
-      // Offer from another instance: the other side recreated its connection
-      // (resumed after an outage or found ours dead). Ours is orphaned; recreate
-      // it and accept.
-      if (data.de && data.description?.type === 'offer' && (!p || (p.remota && p.remota !== data.de))) {
+      // Description from another instance: the other side recreated its
+      // connection (resumed after an outage or found ours dead). Ours is
+      // orphaned; recreate it and accept the offer. An answer was for the
+      // orphaned connection: the new one negotiates from scratch.
+      const offer = data.description?.type === 'offer'
+      if (data.de && data.description && (p ? p.remota && p.remota !== data.de : offer)) {
         log(`${app.nome(id) ?? id} recriou a conexão — recriando a nossa`)
         telemetria('par_recriado', { par: id })
         p = recriar(id, app.nome(id) ?? '?')
         app.pessoaReconectada(id)
+        if (!offer) return
       }
       if (!p) return
-      if (data.de) {
-        if (p.remota && p.remota !== data.de) return      // resto da instância velha
-        p.remota = data.de
-      }
+      if (data.de && !data.description && p.remota && p.remota !== data.de) return
       const { pc } = p
       try {
         if (data.description) {
           // A late answer to an offer already replaced or rolled back after a
           // collision arrives in 'stable': ignore it without dropping the call.
-          if (data.description.type === 'answer' && pc.signalingState === 'stable' && !p.fazendoOferta) {
+          if (data.description.type === 'answer' && pc.signalingState === 'stable') {
             telemetria('resposta_ignorada', { par: id })
             return log(`resposta atrasada de ${app.nome(id)} ignorada`)
           }
@@ -271,8 +271,12 @@
             telemetria('oferta_ignorada', { par: id })
             return log(`oferta ignorada de ${app.nome(id)} (impolite)`)
           }
+          // Only an applied description binds the instance: a leftover from the
+          // connection ours replaced would make us drop the new one's answer.
+          if (data.de) p.remota = data.de
           p.respostaPendente = data.description.type === 'answer'
           try { await pc.setRemoteDescription(data.description) }
+          catch (e) { if (!pc.remoteDescription) p.remota = null; throw e }
           finally { p.respostaPendente = false }
           // The connection was recreated while this waited: the answer would
           // be sent with the new connection's id.
