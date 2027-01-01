@@ -384,6 +384,10 @@ input[type="checkbox"] {
   -webkit-app-region: drag;
   user-select: none;
 }
+/* On Mac the strip keeps taking clicks from behind the fullscreen room. */
+.desktop-app #sala:has(.room-main:fullscreen) .app-top {
+  -webkit-app-region: no-drag;
+}
 .desktop-app #entrada::before {
   content: '';
   position: fixed;
@@ -1582,14 +1586,16 @@ button.channel:hover:not(:disabled) {
   #capa .base { flex-wrap: wrap; justify-content: flex-end; }
   #palco-stats:empty { display: none; }
 }
-/* When two screens are shared, viewers choose which stays on stage. */
+/* When two screens are shared, viewers choose which stays on stage. Keep this
+   out of the top row: the camera thumbnail covers its right side, and in Mac
+   fullscreen the system menu and title bars slide over it. */
 #capa .telas {
   display: inline-flex;
-  margin-left: auto;
-  pointer-events: auto;
+  flex-wrap: wrap;
+  margin-right: auto;
   background: var(--badge);
   border: 1px solid var(--line-2);
-  border-radius: 999px;
+  border-radius: 16px;
   padding: 2px;
 }
 #capa .telas[hidden] {
@@ -1726,6 +1732,11 @@ button.channel:hover:not(:disabled) {
 }
 .room-main:fullscreen.mostrar-controles :is(#barra > *, #menu-telas) {
   pointer-events: auto;
+}
+/* Stage controls go above the call bar at any width: the screen switch grows
+   with each shared screen and would slide under the bar. */
+.room-main:fullscreen #capa .base {
+  margin-bottom: 84px;
 }
 .room-main:fullscreen.mostrar-controles {
   cursor: default;
