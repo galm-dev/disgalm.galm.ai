@@ -108,7 +108,7 @@ class PC {
   close() { this.connectionState = 'closed' }
 }
 
-function openPage() {
+function openPage(globals = {}) {
   const elements = new Map()
   const $ = id => {
     if (!elements.has(id))
@@ -122,6 +122,7 @@ function openPage() {
     addEventListener() {}, setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
     RTCPeerConnection: PC, MediaStream: Stream,
     navigator: { mediaDevices: { getDisplayMedia: async () => captura() } },
+    ...globals,
   }
   runClient(state)
   for (const f of ['desenharTile', 'focar', 'atualizarBotoesTela', 'aplicarQualidade', 'atualizarParticipantes', 'classificar', 'classificarVideo'])
@@ -153,6 +154,52 @@ test('a shared screen becomes video and audio sources announced with existing fi
   assert.equal(est.temAudio, true)
   assert.deepEqual(est.fontes.map(f => [f.id, f.tipo, f.geracao, f.stream, f.tela]),
     [[fv.id, 'tela-video', 1, tela.id, fv.tela], [fa.id, 'tela-audio', 1, tela.id, fv.tela]])
+})
+
+test('a screen chosen after leaving the room is released and not published in the next one', async () => {
+  for (const next of [null, { cod: 'outra', nome: 'Eu' }]) {
+    const p = openPage()
+    p.state.proxima = next
+    p.state.disgalmAuth = { guestInvite: () => null }
+    p.run("sala = { cod: 'galm', nome: 'Eu' }")
+    const v = faixa('video'), a = faixa('audio'), picker = Promise.withResolvers()
+    p.capturar(() => picker.promise)
+    const open = p.run('adicionarTela()')
+    p.run('sairDaSala(); sala = proxima')
+    picker.resolve(new Stream([v, a]))
+    await open
+    assert.deepEqual([v.parada, a.parada], [true, true])
+    assert.equal(p.run('telas.length'), 0)
+    assert.equal(p.run('fontes.lista().length'), 0)
+  }
+})
+
+test('leaving while the audio for a screen is being opened releases it without asking for more', async () => {
+  const leave = "sairDaSala(); sala = { cod: 'outra', nome: 'Eu' }"
+  for (const wait of ['native', 'loopback']) {
+    const p = openPage(wait === 'native' ? { disgalmDesktop: { audioSemDiscord: { disponivel: true } } } : {})
+    p.state.disgalmAuth = { guestInvite: () => null }
+    p.run("sala = { cod: 'galm', nome: 'Eu' }")
+    const v = faixa('video'), a = faixa('audio'), audio = Promise.withResolvers()
+    let pickers = 0
+    p.capturar(() => { pickers++; return new Stream([v]) })
+    if (wait === 'native') {
+      p.run("$('semdiscord').checked = true")
+      p.state.audioSemDiscord = () => audio.promise
+    } else {
+      p.run("$('loopdev').value = 'loop'")
+      p.state.navigator.mediaDevices.getUserMedia = () => audio.promise
+    }
+    const open = p.run('adicionarTela()')
+    await new Promise(setImmediate)
+    p.run(leave)
+    audio.resolve(wait === 'native' ? a : new Stream([a]))
+    await open
+    assert.equal(pickers, wait === 'native' ? 0 : 1)
+    assert.equal(a.parada, true)
+    assert.equal(v.parada, wait === 'native' ? undefined : true)
+    assert.equal(p.run('fontes.lista().length'), 0)
+  }
 })
 
 test('recapture replaces tracks without changing source id and increments generation', async () => {

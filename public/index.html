@@ -851,11 +851,12 @@
     }
 
     async function adicionarTela() {
-      const q = qualidade.captura
+      const q = qualidade.captura, room = sala
       // Request audio only if no open screen already carries system audio.
       const hasSystemAudio = () => telas.some(t => t.getAudioTracks().length)
       const withAudio = !hasSystemAudio(), requestedAt = Date.now()
       const nativo = withAudio && useWithoutDiscord() ? await audioSemDiscord() : null
+      if (sala !== room) return nativo?.stop()
       let tela
       try {
         tela = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions(q, withAudio && !nativo))
@@ -864,6 +865,13 @@
         throw e
       }
       if (nativo) tela.addTrack(nativo)
+      // Chosen for a room already left: the next one must not receive it.
+      const descartarCapturaSeSalaMudou = () => {
+        if (sala === room) return false
+        for (const t of tela.getTracks()) t.stop()
+        return true
+      }
+      if (descartarCapturaSeSalaMudou()) return
 
       if (withAudio && tela.getAudioTracks().length === 0) {
         const dev = $('loopdev').value
@@ -874,6 +882,7 @@
                        autoGainControl: false, channelCount: 2 },
             })
             tela.addTrack(s.getAudioTracks()[0])
+            if (descartarCapturaSeSalaMudou()) return
           } catch (e) {
             for (const t of tela.getTracks()) t.stop()
             throw e
