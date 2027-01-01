@@ -30,6 +30,11 @@ requires a new offer, and `sinalizar` silently discarded it with a closed socket
   stops when the room is full. A network failure renewing the token counts as
   an attempt; a rejected session stops. `online` and returning to the tab
   advance the attempt.
+- A tab replaced by its duplicate reconnects only through the button. Each
+  page load sends its own `pagina` id, which a duplicated tab does not copy, so
+  the Worker closes with `substituída` only when another page took over. When an
+  earlier socket of the same page arrives late, the reason is `reconectada` and
+  the page reconnects by itself.
 - The client reconnects with the same id and tab, stored in `sessionStorage`.
   The Worker replaces the old socket and announces `peer-back`, without
   `peer-left`. The `RTCPeerConnection`s remain and pending offers are resent.

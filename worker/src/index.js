@@ -218,6 +218,7 @@ export class Sala extends DurableObject {
     const sala = (q.get('sala') || '').slice(0, 80)
     const nome = (q.get('nome') || 'anon').slice(0, 24)
     const aba = (q.get('aba') || '').slice(0, 64)
+    const pagina = (q.get('pagina') || '').slice(0, 64)
     const resume = /^[0-9a-f]{8}$/.test(q.get('id') || '') ? q.get('id') : null
     const [cliente, servidor] = Object.values(new WebSocketPair())
 
@@ -247,7 +248,8 @@ export class Sala extends DurableObject {
     // is replaced. Without it, the page reloaded and the old person left.
     for (const p of this.#peers(servidor)) {
       if (!aba || p.a.aba !== aba) continue
-      this.#descarta(p, 'substituída')
+      // The client stays out only when another page (duplicated tab) took over.
+      this.#descarta(p, pagina && p.a.pagina === pagina ? 'reconectada' : 'substituída')
       this.#registrar('substituida', { sala: p.a.sala, id: p.a.id, retomada: p.a.id === resume })
       if (p.a.id !== resume) this.#avisaSaida(p.a.id, servidor, false)
     }
@@ -279,7 +281,7 @@ export class Sala extends DurableObject {
     // The tab survives F5; the id does not. Others store their chosen volume
     // for the person by this hash, which cannot impersonate the tab.
     const abaHash = aba ? (await tokenHash(`volume:${sala}:${aba}`)).slice(0, 16) : null
-    servidor.serializeAttachment({ id, nome, aba, abaHash, desde: agora, bate: q.has('aba'), exp, role, sub, ipHash, sala })
+    servidor.serializeAttachment({ id, nome, aba, pagina, abaHash, desde: agora, bate: q.has('aba'), exp, role, sub, ipHash, sala })
     await this.#alarme()
     this.#registrar(retomada ? 'voltou' : 'entrou', { sala, id, papel: role, sub, naSala: alreadyPresent.length + 1,
       pares: alreadyPresent.map(p => ({ id: p.a.id, mesmoIpPublico: !!ipHash && p.a.ipHash === ipHash })) })

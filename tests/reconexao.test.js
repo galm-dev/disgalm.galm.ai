@@ -312,6 +312,72 @@ test('a socket replaced by another tab does not reconnect automatically', () => 
   assert.equal(f.$('connection-alert').hidden, false)
 })
 
+test('online and token renewal do not take the session back from the other tab; the button does', () => {
+  const f = fixture()
+  f.pageReady()
+  f.entrar('aaaa0001')
+  f.ws().readyState = 3
+  f.ws().onclose({ code: 1000, reason: 'substituída', wasClean: true })
+  assert.match(f.$('connection-detail').textContent, /outra aba/)
+  const n = f.sockets.length
+  f.events.get('disgalm-token-refreshed')()
+  f.events.get('online')()
+  assert.equal(f.sockets.length, n)
+
+  f.$('b-rejoin').onclick()
+  assert.equal(f.sockets.length, n + 1)
+  f.abrir()
+  f.chega({ t: 'welcome', id: 'aaaa0001', peers: [] })
+  f.events.get('disgalm-token-refreshed')()
+  assert.equal(f.sockets.length, n + 2)
+  f.ws().onclose({ code: 1006, reason: '', wasClean: false })
+  assert.match(f.$('connection-detail').textContent, /Reconectando sozinho/)
+})
+
+test('a page replaced by its own earlier socket reconnects', () => {
+  const f = fixture()
+  f.entrar('aaaa0001')
+  f.ws().onclose({ code: 1000, reason: 'reconectada', wasClean: true })
+  assert.equal(f.timers.at(-1).ms, 1000)
+  assert.match(f.$('connection-detail').textContent, /Reconectando sozinho/)
+
+  // Every socket of the page carries the same id; the tab id is another one.
+  const before = f.ws().url.searchParams
+  f.timers.at(-1).f()
+  const after = f.ws().url.searchParams
+  assert.ok(after.get('pagina'))
+  assert.equal(after.get('pagina'), before.get('pagina'))
+  assert.notEqual(after.get('pagina'), after.get('aba'))
+})
+
+test('another tab taking over cancels a reconnect already scheduled', async () => {
+  const f = fixture()
+  f.entrar('aaaa0001')
+  const cleared = new Set()
+  f.state.clearTimeout = id => cleared.add(id)
+  Object.assign(f.state.disgalmAuth, { currentToken: () => null, accessToken: async () => { throw new TypeError('Failed to fetch') } })
+  f.run('conectar()')
+  await new Promise(setImmediate)
+  const scheduled = f.timers.length
+  f.ws().readyState = 3
+  f.ws().onclose({ code: 1000, reason: 'substituída', wasClean: true })
+  assert.equal(f.timers.length, scheduled)
+  assert.ok(cleared.has(scheduled))
+})
+
+test('a tab replaced while its token renewal is failing does not reconnect', async () => {
+  const f = fixture()
+  f.entrar('aaaa0001')
+  const refresh = Promise.withResolvers()
+  Object.assign(f.state.disgalmAuth, { currentToken: () => null, accessToken: () => refresh.promise })
+  f.run('conectar()')
+  f.ws().onclose({ code: 1000, reason: 'substituída', wasClean: true })
+  const n = f.timers.length
+  refresh.reject(new TypeError('Failed to fetch'))
+  await new Promise(setImmediate)
+  assert.equal(f.timers.length, n)
+})
+
 test('a full room exits and warns without alert', () => {
   const f = fixture()
   f.entrar('aaaa0001')
