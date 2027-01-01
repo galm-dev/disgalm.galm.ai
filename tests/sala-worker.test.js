@@ -134,6 +134,17 @@ test('same tab reconnecting with its id resumes without departure and sends peer
   assert.equal(a.ultima('peer-left'), undefined)
 })
 
+test('the replaced socket learns whether its own page or another one took over', async () => {
+  const { s } = sala()
+  const first = await s.entra({ nome: 'A', aba: 'aba-a', pagina: 'p1' })
+  const id = first.ultima('welcome').id
+  const again = await s.entra({ nome: 'A', aba: 'aba-a', pagina: 'p1', id })
+  assert.deepEqual(first.fechado, [1000, 'reconectada'])
+  const duplicated = await s.entra({ nome: 'A', aba: 'aba-a', pagina: 'p2' })
+  assert.deepEqual(again.fechado, [1000, 'substituída'])
+  assert.equal(duplicated.fechado, undefined)
+})
+
 test('F5: the same tab without the id removes the ghost and joins as a new person', async () => {
   const { s } = sala()
   const a = await s.entra({ nome: 'A', aba: 'aba-a' })
