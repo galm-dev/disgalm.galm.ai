@@ -257,6 +257,32 @@ test('remote announced name and photo replace join values; photo requires https'
   assert.equal(f.run("pessoas.get('bbbb0002').foto"), null)
 })
 
+test('TURN renewal that gave up during an outage resumes with signaling', async () => {
+  const f = fixture()
+  f.entrar('aaaa0001')
+  let online = false, requests = 0
+  f.state.fetch = async url => {
+    if (!url.startsWith('/ice')) return { ok: true }
+    requests++
+    if (!online) throw new TypeError('Failed to fetch')
+    return { ok: true, headers: new Headers({ 'x-disgalm-ice-validade': '600' }),
+             json: async () => [{ urls: 'turn:novo' }] }
+  }
+  for (let i = 0; i < 10; i++) await f.run('renewIce()')
+  assert.equal(requests, 10)
+
+  online = true
+  f.chega({ t: 'welcome', id: 'aaaa0001', retomada: true, peers: [] })
+  await new Promise(setImmediate)
+  assert.equal(requests, 11)
+  assert.equal(f.run('ice[0].urls'), 'turn:novo')
+  assert.equal(f.timers.at(-1).ms, 540_000)
+
+  f.chega({ t: 'welcome', id: 'aaaa0001', retomada: true, peers: [] })
+  await new Promise(setImmediate)
+  assert.equal(requests, 11)
+})
+
 test('announcement carries current name; renaming notifies existing members', () => {
   const f = fixture()
   f.run("perfil.nome = 'Marcus'")

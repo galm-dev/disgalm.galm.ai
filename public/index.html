@@ -2236,6 +2236,8 @@
       naSala.clear()
       for (const par of m.peers) { naSala.add(par.id); rememberTab(par) }
       atualizarSinalizacao(true)
+      // Renewal gave up during the outage; without it the relay stays expired.
+      if (iceFailures >= 10) { iceFailures = 0; renewIce() }
       transporte.entrar(m.peers.map(par => ({ id: par.id, nome: par.name })), { retomada })
       // Existing members announce on peer-join; the joiner announces here or
       // others would see its microphone as open.
