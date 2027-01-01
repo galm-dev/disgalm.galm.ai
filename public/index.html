@@ -2176,8 +2176,17 @@
       const guest = disgalmAuth.isGuest(sala.cod)
       const token = guest ? null : disgalmAuth.currentToken()
       if (!guest && !token) {
-        disgalmAuth.accessToken().then(() => { if (sala) conectar() })
-          .catch(e => { atualizarSinalizacao(false); $('ui-notice').textContent = e.message })
+        // Success connects through disgalm-token-refreshed; connecting here too
+        // would open two sockets that can replace each other.
+        const room = sala
+        disgalmAuth.accessToken()
+          .catch(e => {
+            if (sala !== room) return
+            atualizarSinalizacao(false)
+            $('ui-notice').textContent = e.message
+            // Auth rejection ends the session; a network failure is one more attempt.
+            if (disgalmAuth.member()) scheduleReconnect()
+          })
         return
       }
       const q = new URLSearchParams({ sala: sala.cod, nome: sala.nome, aba: tabId() })
@@ -2201,6 +2210,7 @@
 
     function scheduleReconnect() {
       if (!sala) return
+      clearTimeout(reconnectTimer)
       const espera = Math.min(15_000, 1000 * 2 ** tentativas++)
       log(`reconectando em ${espera / 1000}s (tentativa ${tentativas})`)
       reconnectTimer = setTimeout(conectar, espera)
@@ -2236,6 +2246,8 @@
       naSala.clear()
       for (const par of m.peers) { naSala.add(par.id); rememberTab(par) }
       atualizarSinalizacao(true)
+      // Renewal gave up during the outage; without it the relay stays expired.
+      if (iceFailures >= 10) { iceFailures = 0; renewIce() }
       transporte.entrar(m.peers.map(par => ({ id: par.id, nome: par.name })), { retomada })
       // Existing members announce on peer-join; the joiner announces here or
       // others would see its microphone as open.

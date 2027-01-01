@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { get } from 'node:http'
 import { runInNewContext } from 'node:vm'
 import { createRequire } from 'node:module'
 
@@ -117,4 +118,14 @@ test('loopback accepts only the expected state, once', async () => {
   assert.equal((await fetch(`http://127.0.0.1:${porta}/outra`)).status, 404)
   assert.deepEqual(callbacks, [`code=c&state=${STATE}`])
   r.fechar()
+})
+
+test('a path that is not a valid URL gets 404 instead of an uncaught exception', async t => {
+  const r = criarRetorno(() => assert.fail('no login was requested'))
+  t.after(() => r.fechar())
+  const port = await r.preparar()
+  const status = await new Promise((ok, fail) =>
+    get({ host: '127.0.0.1', port, path: '//', agent: false, timeout: 2000 }, res => ok(res.resume().statusCode))
+      .on('timeout', function () { this.destroy(new Error('no response')) }).on('error', fail))
+  assert.equal(status, 404)
 })

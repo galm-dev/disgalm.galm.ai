@@ -27,8 +27,9 @@ requires a new offer, and `sinalizar` silently discarded it with a closed socket
   `setWebSocketAutoResponse`, without waking the hibernated object. After 45 s
   without messages, the client closes the socket with code 4000 and reconnects.
 - After a drop, the client reconnects with delays of 1, 2, 4, 8 and 15 s, and
-  stops when the room is full. `online` and returning to the tab advance the
-  attempt.
+  stops when the room is full. A network failure renewing the token counts as
+  an attempt; a rejected session stops. `online` and returning to the tab
+  advance the attempt.
 - The client reconnects with the same id and tab, stored in `sessionStorage`.
   The Worker replaces the old socket and announces `peer-back`, without
   `peer-left`. The `RTCPeerConnection`s remain and pending offers are resent.
