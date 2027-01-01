@@ -866,12 +866,12 @@
       }
       if (nativo) tela.addTrack(nativo)
       // Chosen for a room already left: the next one must not receive it.
-      const left = () => {
+      const descartarCapturaSeSalaMudou = () => {
         if (sala === room) return false
         for (const t of tela.getTracks()) t.stop()
         return true
       }
-      if (left()) return
+      if (descartarCapturaSeSalaMudou()) return
 
       if (withAudio && tela.getAudioTracks().length === 0) {
         const dev = $('loopdev').value
@@ -882,7 +882,7 @@
                        autoGainControl: false, channelCount: 2 },
             })
             tela.addTrack(s.getAudioTracks()[0])
-            if (left()) return
+            if (descartarCapturaSeSalaMudou()) return
           } catch (e) {
             for (const t of tela.getTracks()) t.stop()
             throw e
