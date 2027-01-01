@@ -84,6 +84,9 @@ which screen to see on stage per person. All screens go to all peers and share
 the screen bitrate ceiling. Recapture replaces only the first. Older clients see
 only the first one or two.
 
+In the desktop app, a two-finger horizontal swipe on the stage moves between the
+focused person's screens. macOS keeps the three-finger swipe for Spaces.
+
 ## Capture, people and transport
 
 The client still has no bundler: `index.html` loads classic scripts in order.
