@@ -59,11 +59,13 @@ try {
       console.log(label, 'y=' + y, await at(p.sx + p.x, y))
     }
   }
-  await sweep('strip-drag')
-  await run(`document.querySelector('.app-top').style.webkitAppRegion = 'no-drag'`); await sleep(500)
-  await sweep('strip-no-drag')
+  await sweep('fixed')
   // With the Mac menu and title bars down, the selector still works.
   mouse('move', p.sx + p.x, 300); mouse('move', p.sx + p.x, 0); await sleep(1200)
   await pills('after-edge')
+  await run('document.exitFullscreen()'); await sleep(3000)
+  const w = await run('({x:screenX,y:screenY})')
+  console.log('window strip y=15', await at(w.x + 500, w.y + 15), '(empty: still drags)')
+  await pills('window-again')
 } finally { await browser.close(); app.kill('SIGKILL') }
 process.exit(0)

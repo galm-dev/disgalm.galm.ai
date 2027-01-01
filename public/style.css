@@ -384,6 +384,10 @@ input[type="checkbox"] {
   -webkit-app-region: drag;
   user-select: none;
 }
+/* On Mac the strip keeps taking clicks from behind the fullscreen room. */
+.desktop-app #sala:has(.room-main:fullscreen) .app-top {
+  -webkit-app-region: no-drag;
+}
 .desktop-app #entrada::before {
   content: '';
   position: fixed;
@@ -1583,8 +1587,8 @@ button.channel:hover:not(:disabled) {
   #palco-stats:empty { display: none; }
 }
 /* When two screens are shared, viewers choose which stays on stage. Keep this
-   out of the top row: the camera thumbnail covers its right side, and in Mac app
-   fullscreen the top 40 px never receive clicks. */
+   out of the top row: the camera thumbnail covers its right side, and in Mac
+   fullscreen the system menu and title bars slide over it. */
 #capa .telas {
   display: inline-flex;
   margin-right: auto;
