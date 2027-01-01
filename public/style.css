@@ -1591,10 +1591,11 @@ button.channel:hover:not(:disabled) {
    fullscreen the system menu and title bars slide over it. */
 #capa .telas {
   display: inline-flex;
+  flex-wrap: wrap;
   margin-right: auto;
   background: var(--badge);
   border: 1px solid var(--line-2);
-  border-radius: 999px;
+  border-radius: 16px;
   padding: 2px;
 }
 #capa .telas[hidden] {

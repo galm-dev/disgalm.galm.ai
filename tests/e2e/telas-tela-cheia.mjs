@@ -54,8 +54,8 @@ try {
   await viewer.waitForFunction(id => pessoas.get(id)?.telas.size === 2, id)
   await viewer.evaluate(id => focar(id), id)
 
-  async function checkSwitch(label) {
-    for (const n of [2, 1]) {
+  async function checkSwitch(label, screens = [2, 1]) {
+    for (const n of screens) {
       const button = viewer.locator('#palco-telas button').nth(n - 1)
       const box = await button.boundingBox()
       const at = [box.x + box.width / 2, box.y + box.height / 2]
@@ -99,6 +99,14 @@ try {
     await viewer.setViewportSize({ width, height: 720 })
     await checkSwitch(`fullscreen camera ${width}`)
     await viewer.locator('#b-full').click({ trial: true })
+  }
+
+  // Many screens: the selector grows but stays clear of the call bar.
+  for (let i = 0; i < 6; i++) await sharer.evaluate('adicionarTela()')
+  await viewer.waitForFunction(id => pessoas.get(id)?.telas.size === 8, id)
+  for (const width of [1280, 1024, 390]) {
+    await viewer.setViewportSize({ width, height: 720 })
+    await checkSwitch(`fullscreen 8 screens ${width}`, [8, 7, 6, 5, 4, 3, 2, 1])
   }
 
   // The thumbnail still swaps camera and screen.
