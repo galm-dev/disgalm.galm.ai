@@ -40,7 +40,7 @@ try {
   async function pills(label) {
     for (const k of [1, 0]) {
       const p = await pill(k)
-      mouse('move', p.sx + p.x - 150, p.sy + p.y + 250); await sleep(300)
+      mouse('move', p.sx + p.x + 150, p.sy + p.y - 150); await sleep(300)
       const hit = await at(p.sx + p.x, p.sy + p.y)
       const ok = await run(`document.querySelectorAll('#palco-telas button')[${k}].getAttribute('aria-pressed')`)
       console.log(label, 'Tela', k + 1, 'pressed=' + ok, 'hit=' + hit, JSON.stringify(p))
@@ -54,15 +54,16 @@ try {
   await pills('fullscreen')
   const p = await pill(1)
   async function sweep(label) {
-    for (const y of [60, 50, 44, 40, 36, 33, 31, 29, 27, 24, 20, 15, 10, 5, 1]) {
-      mouse('move', p.x - 150, 400); await sleep(500)
+    for (const y of [60, 44, 40, 30, 15]) {
+      mouse('move', p.x + 150, 400); await sleep(500)
       console.log(label, 'y=' + y, await at(p.sx + p.x, y))
     }
   }
-  await sweep('sweep')
-  // Reach the top edge first: macOS slides its menu and title bars down.
-  mouse('move', p.x, 300); mouse('move', p.x, 0); await sleep(1500); shot('edge')
-  for (const y of [5, 20, 29, 36, 44, 50, 60, 70]) console.log('after-edge y=' + y, await at(p.sx + p.x, y))
-  shot('after-edge')
+  await sweep('strip-drag')
+  await run(`document.querySelector('.app-top').style.webkitAppRegion = 'no-drag'`); await sleep(500)
+  await sweep('strip-no-drag')
+  // With the Mac menu and title bars down, the selector still works.
+  mouse('move', p.sx + p.x, 300); mouse('move', p.sx + p.x, 0); await sleep(1200)
+  await pills('after-edge')
 } finally { await browser.close(); app.kill('SIGKILL') }
 process.exit(0)
