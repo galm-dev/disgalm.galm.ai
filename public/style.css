@@ -1732,11 +1732,10 @@ button.channel:hover:not(:disabled) {
 .room-main:fullscreen.mostrar-controles :is(#barra > *, #menu-telas) {
   pointer-events: auto;
 }
-/* Without room beside the call bar, stage controls go above it. */
-@media (max-width: 900px) {
-  .room-main:fullscreen #capa .base {
-    margin-bottom: 84px;
-  }
+/* Stage controls go above the call bar at any width: the screen switch grows
+   with each shared screen and would slide under the bar. */
+.room-main:fullscreen #capa .base {
+  margin-bottom: 84px;
 }
 .room-main:fullscreen.mostrar-controles {
   cursor: default;
