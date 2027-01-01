@@ -15,8 +15,9 @@ function criarRetorno(onReturn) {
   let esperado = null
   let porta = null
   const servidor = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://127.0.0.1')
-    if (req.method !== 'GET' || url.pathname !== '/callback') return res.writeHead(404).end()
+    // Any page or local process can reach the port; a path like "//" does not parse.
+    const url = URL.parse(req.url, 'http://127.0.0.1')
+    if (req.method !== 'GET' || url?.pathname !== '/callback') return res.writeHead(404).end()
     const state = url.searchParams.get('state')
     if (!esperado || state !== esperado) {
       res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
