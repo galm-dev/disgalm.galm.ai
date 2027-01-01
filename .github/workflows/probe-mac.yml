@@ -1,0 +1,36 @@
+name: Probe Mac fullscreen clicks
+on:
+  push:
+    branches: [test/mac-fullscreen-click]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          (cd worker && npm ci --no-audit --no-fund) &
+          (cd desktop && npm ci --no-audit --no-fund && node node_modules/electron/install.js) &
+          (cd probe && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.56.0) &
+          swiftc probe/mouse.swift -o probe/mouse &
+          wait
+      - run: |
+          (cd desktop/teste/e2e && ../../../worker/node_modules/.bin/wrangler dev --port 8787 > ../../../wrangler.log 2>&1 &)
+          for i in $(seq 40); do curl -sf -o /dev/null http://127.0.0.1:8787/ && break; sleep 1; done
+          node probe/probe.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            probe/out
+            wrangler.log
