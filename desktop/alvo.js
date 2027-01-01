@@ -1,5 +1,19 @@
 // Which process to exclude from loopback. Pure, for testing without Windows:
 // procs = [{ pid, ppid, nome }], criadoEm(pid) = creation time in ms or null.
+
+// A parent created after its child is a different process using an old PID.
+function reusedParentCheck(criadoEm) {
+  const criado = new Map()
+  const birthOf = pid => {
+    if (!criado.has(pid)) criado.set(pid, criadoEm(pid))
+    return criado.get(pid)
+  }
+  return p => {
+    const parentBirth = birthOf(p.ppid), childBirth = birthOf(p.pid)
+    return parentBirth != null && childBirth != null && parentBirth > childBirth
+  }
+}
+
 // Loopback excludes ONE process tree. Discord runs several processes (main,
 // GPU, renderer, utilities), all children of the main Discord.exe; the target
 // is therefore the root Discord.exe whose parent is not Discord.exe. A reused
@@ -8,16 +22,7 @@ function raizesDe(procs, nomes, criadoEm) {
   const lowerNames = new Set(nomes.map(n => n.toLowerCase()))
   const alvo = procs.filter(p => lowerNames.has(p.nome.toLowerCase()))
   const pids = new Map(alvo.map(p => [p.pid, p]))
-  const criado = new Map()
-  const birthOf = pid => {
-    if (!criado.has(pid)) criado.set(pid, criadoEm(pid))
-    return criado.get(pid)
-  }
-  // A parent created after its child is a different process using an old PID.
-  const reusedParent = p => {
-    const parentBirth = birthOf(p.ppid), childBirth = birthOf(p.pid)
-    return parentBirth != null && childBirth != null && parentBirth > childBirth
-  }
+  const reusedParent = reusedParentCheck(criadoEm)
   const roots = alvo.filter(p => !pids.has(p.ppid) || reusedParent(p))
   // With multiple roots (Discord restarting or an orphan), choose the one
   // with most descendants, which plays voice. Reused PIDs can create a ppid
@@ -34,16 +39,19 @@ function raizesDe(procs, nomes, criadoEm) {
 // Windows excludes only ONE tree per capture. To omit both Disgalm and Discord,
 // invert the selection: one INCLUDE capture per program with an audio session,
 // excluding those programs. Return PIDs without repeating trees: capturing an
-// included ancestor already captures its descendants.
-function planejarInclusoes(procs, sessoes, { pidApp, nomes }) {
+// included ancestor already captures its descendants. Windows keeps the ppid of
+// a parent that exited, so a reused PID ends the chain as in raizesDe: without
+// that, a program whose old parent's PID went to Discord would be left out.
+function planejarInclusoes(procs, sessoes, { pidApp, nomes, criadoEm }) {
   const byPid = new Map(procs.map(p => [p.pid, p]))
   const lowerNames = new Set(nomes.map(n => n.toLowerCase()))
+  const reusedParent = reusedParentCheck(criadoEm)
   const ancestors = pid => {
     const chain = []
     for (let current = pid, passos = 0; current && passos < 64; passos++) {
       chain.push(current)
       const p = byPid.get(current)
-      if (!p || p.ppid === current) break
+      if (!byPid.has(p?.ppid) || p.ppid === current || reusedParent(p)) break
       current = p.ppid
     }
     return chain

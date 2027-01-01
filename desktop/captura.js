@@ -85,7 +85,7 @@ function abrir(id, excluir, pidApp, porta) {
     if (c.fechada) return
     const procs = nativo.listarProcessos()
     const nomes = new Map(procs.map(p => [p.pid, p.nome]))
-    const querido = planejarInclusoes(procs, nativo.sessoesDeAudio(), { pidApp, nomes: excluir }).slice(0, MAX_SOURCES)
+    const querido = planejarInclusoes(procs, nativo.sessoesDeAudio(), { pidApp, nomes: excluir, criadoEm: nativo.criadoEm }).slice(0, MAX_SOURCES)
     for (const [pid, f] of c.fontes) if (!querido.includes(pid)) { f.nativa.parar(); c.fontes.delete(pid) }
     for (const pid of querido) if (!c.fontes.has(pid)) openSource(pid)
     const resumo = querido.map(pid => nomes.get(pid) || pid).join(', ')
