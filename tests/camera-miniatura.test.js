@@ -25,7 +25,7 @@ function track(id, kind = 'video') {
   }
 }
 
-function sala(storage = new Map()) {
+function sala(storage = new Map(), globals = {}) {
   const elementNodes = new Map()
   const listeners = new Map()
   const displayCalls = []
@@ -109,7 +109,7 @@ function sala(storage = new Map()) {
       },
     },
   }
-  runClient(state)
+  runClient(Object.assign(state, globals))
   for (const f of ['atualizarParticipantes', 'aplicarQualidade', 'avisarBandeja', 'classificar']) state[f] = () => {}
   const run = code => runInNewContext(code, state)
   run("transporte = { publicar() {}, parar() {}, async substituir() {}, planejarEnvio() { return { copias: 0, kbpsPorCopia: 0 } } }; perfil.nome = 'Eu'")
@@ -673,4 +673,44 @@ test('fullscreen pauses unfocused participant tile videos and resumes them on ex
   doc.fullscreenElement = null
   doc.onfullscreenchange()
   assert.deepEqual([stage.paused, tileB.paused, tileC.paused], [false, true, false])
+})
+
+// Two-finger swipe: [deltaX, deltaY] every 16 ms, starting `pause` ms after the last event.
+function swiper(s) {
+  let now = 1000
+  return (deltas, { pause = 500, ctrlKey = false } = {}) => {
+    now += pause
+    for (const [deltaX, deltaY = 0] of deltas) s.$('palco').onwheel({ deltaX, deltaY, ctrlKey, timeStamp: now += 16 })
+    return s.quadro('b').palco
+  }
+}
+const SWIPE = [[4], [20], [45], [60], [40], [25], [12], [6], [3], [1], [1]]
+const back = deltas => deltas.map(([x, y]) => [-x, y])
+function watching(screens, globals = { disgalmDesktop: {} }) {
+  const s = sala(new Map(), globals); s.run("novaPessoa('b', 'B')")
+  s.anunciar(screens); screens.forEach(s.receber); s.run("focar('b')")
+  return s
+}
+
+test('desktop: a horizontal swipe switches one screen per gesture and stops at the ends', () => {
+  const s = watching(['S1', 'S2', 'S3']), swipe = swiper(s)
+  assert.equal(s.quadro('b').palco, 'S1')
+  assert.equal(swipe(back(SWIPE)), 'S1')
+  assert.equal(swipe(SWIPE), 'S2')   // inertia adds up to more than one threshold
+  assert.equal(swipe(SWIPE), 'S3')
+  assert.equal(swipe(SWIPE), 'S3')
+  assert.equal(swipe(back(SWIPE), { pause: 0 }), 'S2')   // turning back does not wait for inertia to end
+  assert.match(s.$('palco-telas').innerHTML, /aria-pressed="true">Tela 2</)
+})
+
+test('desktop: vertical scroll, pinch and a short nudge keep the screen', () => {
+  const s = watching(['S1', 'S2']), swipe = swiper(s)
+  assert.equal(swipe([[30, 60], [40, 90], [50, 80]]), 'S1')
+  assert.equal(swipe(SWIPE, { ctrlKey: true }), 'S1')
+  for (let i = 0; i < 3; i++) assert.equal(swipe([[10], [25], [15]]), 'S1')
+})
+
+test('a swipe does nothing with a single screen or outside the desktop app', () => {
+  assert.equal(swiper(watching(['S1']))(SWIPE), 'S1')
+  assert.equal(watching(['S1', 'S2'], {}).$('palco').onwheel, undefined)
 })

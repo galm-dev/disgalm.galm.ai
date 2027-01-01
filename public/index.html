@@ -2658,6 +2658,32 @@
     addEventListener('keydown', ev => { if (ev.key === 'Escape') toggleScreensMenu(false) })
     $('palco-telas').onclick = ev => { const b = ev.target.closest?.('[data-tela]'); if (b) verTela(b.dataset.tela) }
 
+    // Desktop app: a two-finger horizontal swipe on the stage moves between the
+    // focused person's screens and stops at the ends, like Spaces on macOS,
+    // which keeps three fingers for itself. Inertia keeps sending events after
+    // the fingers lift, so a direction counts again only after a pause or a
+    // swipe the other way.
+    const SWIPE_PX = 80, SWIPE_PAUSE_MS = 150
+    let swipe = { at: -Infinity, dx: 0, done: 0 }
+    if (desktop) $('palco').onwheel = ev => {
+      if (ev.ctrlKey) return   // pinch
+      if (ev.timeStamp - swipe.at > SWIPE_PAUSE_MS) swipe = { dx: 0, done: 0 }
+      swipe.at = ev.timeStamp
+      if (Math.abs(ev.deltaX) <= Math.abs(ev.deltaY)) return
+      const direction = Math.sign(ev.deltaX)
+      if (direction !== Math.sign(swipe.dx)) swipe.dx = 0
+      if (direction === swipe.done) return
+      swipe.dx += ev.deltaX
+      if (Math.abs(swipe.dx) < SWIPE_PX) return
+      swipe.done = direction
+      const d = tileData(foco)
+      const screens = screensWithImage(d)
+      const next = screens[screens.indexOf(chosenScreen(foco, d)) + direction]
+      if (!next) return
+      verTela(next.id)
+      showControls()
+    }
+
     // A phone opens only one camera at a time: close the current one first.
     $('b-virar').onclick = async () => {
       if (!camStream) return
