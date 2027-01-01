@@ -27,7 +27,7 @@ function fixture() {
       elements.set(id, { textContent: '', value: '', hidden: true, innerHTML: '', classList: { toggle() {} }, remove() {} })
     return elements.get(id)
   }
-  const sockets = [], timers = []
+  const sockets = [], timers = [], events = new Map()
   class WS {
     constructor(url) { this.url = new URL(url); this.readyState = 0; this.enviadas = []; sockets.push(this) }
     send(m) { this.enviadas.push(JSON.parse(m)) }
@@ -37,7 +37,7 @@ function fixture() {
   let uuid = 0
   const state = {
     document: { getElementById: $, querySelector: () => null, addEventListener() {} },
-    addEventListener() {}, setInterval() {}, clearInterval() {},
+    addEventListener: (e, f) => events.set(e, f), setInterval() {}, clearInterval() {},
     setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length }, clearTimeout() {},
     WebSocket: WS, RTCPeerConnection: PC, MediaStream: class { getVideoTracks() { return [] } getTracks() { return [] } },
     disgalmAuth: { currentToken: () => 'teste', accessToken: async () => 'teste', isGuest: () => false,
@@ -57,7 +57,15 @@ function fixture() {
   const chega = obj => ws().onmessage({ data: JSON.stringify(obj) })
   const entrar = (id, peers = []) => { run('conectar()'); abrir(); chega({ t: 'welcome', id, peers }) }
   const sinais = (para, s = ws()) => s.enviadas.filter(m => m.t === 'signal' && m.to === para).map(m => m.data)
-  return { state, run, $, sockets, timers, ws, abrir, chega, entrar, sinais }
+  // Page listeners (online, token renewal, buttons) exist only after this event.
+  const pageReady = () => {
+    state.document.querySelectorAll = () => []
+    state.navigator = {}
+    state.disgalmRuido = { modo: () => '' }
+    for (const name of ['controle', 'applyAudioSettings', 'iniciar', 'updateLayout']) state[name] = () => {}
+    events.get('DOMContentLoaded')()
+  }
+  return { state, run, $, events, pageReady, sockets, timers, ws, abrir, chega, entrar, sinais }
 }
 
 test('reconnection requests the same id and tab; resumption preserves connection and resends pending offer', async () => {
@@ -229,6 +237,70 @@ test('reconnect backs off up to 15 s and resets on join; a full room stops retri
   assert.equal(f.timers.length, n)
 })
 
+test('a network failure renewing the token keeps retrying; a rejected session stops', async () => {
+  const f = fixture()
+  f.entrar('aaaa0001')
+  const auth = f.state.disgalmAuth
+  let member = true
+  Object.assign(auth, { currentToken: () => null, member: () => member,
+                        accessToken: async () => { throw new TypeError('Failed to fetch') } })
+  f.ws().onclose({ code: 1006, reason: '', wasClean: false })
+  const waits = []
+  for (let i = 0; i < 3; i++) {
+    const n = f.timers.length
+    f.timers.at(-1).f()
+    await new Promise(setImmediate)
+    assert.equal(f.timers.length, n + 1)
+    waits.push(f.timers.at(-1).ms)
+  }
+  assert.deepEqual(waits, [2000, 4000, 8000])
+
+  member = false
+  const n = f.timers.length
+  f.timers.at(-1).f()
+  await new Promise(setImmediate)
+  assert.equal(f.timers.length, n)
+})
+
+test('overlapping attempts that fail renewing the token leave one timer, and none after leaving', async () => {
+  const f = fixture()
+  f.entrar('aaaa0001')
+  const cleared = new Set()
+  f.state.clearTimeout = id => cleared.add(id)
+  const pending = () => f.timers.filter((t, i) => t.f.name === 'conectar' && !cleared.has(i + 1)).length
+  const refresh = Promise.withResolvers()
+  Object.assign(f.state.disgalmAuth, { currentToken: () => null, accessToken: () => refresh.promise })
+  f.run('conectar(); conectar()')
+  refresh.reject(new TypeError('Failed to fetch'))
+  await new Promise(setImmediate)
+  assert.equal(pending(), 1)
+
+  const late = Promise.withResolvers()
+  f.state.disgalmAuth.accessToken = () => late.promise
+  f.run("conectar(); sairDaSala(); sala = { cod: 'outra', nome: 'Eu' }")
+  f.run('atualizarSinalizacao(true)')
+  late.reject(new TypeError('Failed to fetch'))
+  await new Promise(setImmediate)
+  assert.equal(pending(), 0)
+  assert.equal(f.$('connection-alert').hidden, true)
+})
+
+test('reconnecting with an expired token opens a single socket', async () => {
+  const f = fixture()
+  f.pageReady()
+  f.entrar('aaaa0001')
+  let token = null
+  Object.assign(f.state.disgalmAuth, { currentToken: () => token, accessToken: async () => {
+    token = 'novo'
+    f.events.get('disgalm-token-refreshed')()     // auth.js announces before resolving
+    return token
+  } })
+  const n = f.sockets.length
+  f.run('conectar()')
+  await new Promise(setImmediate)
+  assert.equal(f.sockets.length, n + 1)
+})
+
 test('a socket replaced by another tab does not reconnect automatically', () => {
   const f = fixture()
   f.entrar('aaaa0001')
@@ -255,6 +327,32 @@ test('remote announced name and photo replace join values; photo requires https'
   await f.run("receberSinal('bbbb0002', { estado: { foto: 'javascript:alert(1)' } })")
   assert.equal(f.run("pessoas.get('bbbb0002').nome"), 'Gabriel Fernandes Silva')
   assert.equal(f.run("pessoas.get('bbbb0002').foto"), null)
+})
+
+test('TURN renewal that gave up during an outage resumes with signaling', async () => {
+  const f = fixture()
+  f.entrar('aaaa0001')
+  let online = false, requests = 0
+  f.state.fetch = async url => {
+    if (!url.startsWith('/ice')) return { ok: true }
+    requests++
+    if (!online) throw new TypeError('Failed to fetch')
+    return { ok: true, headers: new Headers({ 'x-disgalm-ice-validade': '600' }),
+             json: async () => [{ urls: 'turn:novo' }] }
+  }
+  for (let i = 0; i < 10; i++) await f.run('renewIce()')
+  assert.equal(requests, 10)
+
+  online = true
+  f.chega({ t: 'welcome', id: 'aaaa0001', retomada: true, peers: [] })
+  await new Promise(setImmediate)
+  assert.equal(requests, 11)
+  assert.equal(f.run('ice[0].urls'), 'turn:novo')
+  assert.equal(f.timers.at(-1).ms, 540_000)
+
+  f.chega({ t: 'welcome', id: 'aaaa0001', retomada: true, peers: [] })
+  await new Promise(setImmediate)
+  assert.equal(requests, 11)
 })
 
 test('announcement carries current name; renaming notifies existing members', () => {
