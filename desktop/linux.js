@@ -11,9 +11,10 @@ const path = require('node:path')
 const NOME = 'disgalm'
 const SIZES = [256, 512]
 
-// Quote Exec arguments containing spaces or quotes, as required by the spec.
+// Quote Exec arguments containing the spec's reserved characters, such as the
+// parentheses of a repeated download, "Disgalm(1).AppImage".
 function argument(s) {
-  return /[\s"'\\$`]/.test(s) ? `"${s.replace(/(["\\$`])/g, '\\$1')}"` : s
+  return /[\s"'\\$`<>~|&;*?#()]/.test(s) ? `"${s.replace(/(["\\$`])/g, '\\$1')}"` : s
 }
 
 function entradaDesktop(appimage) {

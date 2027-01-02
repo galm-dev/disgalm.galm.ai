@@ -30,6 +30,11 @@ test('a path with spaces is quoted in Exec', () => {
   assert.match(entradaDesktop('/home/x/Meus Apps/Disgalm.AppImage'), /^Exec="\/home\/x\/Meus Apps\/Disgalm\.AppImage" %U$/m)
 })
 
+test('a path with reserved shell characters is quoted in Exec', () => {
+  for (const c of '<>~|&;*?#()')
+    assert.ok(entradaDesktop(`/home/x/Disgalm${c}1.AppImage`).includes(`\nExec="/home/x/Disgalm${c}1.AppImage" %U\n`), c)
+})
+
 test('the AppImage writes the .desktop and 256 and 512 px icons', linux, () => {
   const d = dados()
   integrarLinux({ nativeImage, icone: 'icon.png', appimage: '/a/Disgalm.AppImage', env: { XDG_DATA_HOME: d } })
