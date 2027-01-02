@@ -126,7 +126,11 @@ function abrir({ pedido, fontes }) {
   raiz.querySelector('.fundo').onclick = e => { if (e.target === e.currentTarget) fechar(null) }
   aberto.teclas = e => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fechar(null) }
-    else if (e.key === 'Enter' && aberto.escolhida) { e.preventDefault(); e.stopPropagation(); fechar(aberto.escolhida) }
+    // Enter shares from the chosen card. On Cancelar, a tab or another card it is
+    // that button's own click.
+    else if (e.key === 'Enter' && aberto.escolhida && (!raiz.activeElement || raiz.activeElement.dataset.id === aberto.escolhida)) {
+      e.preventDefault(); e.stopPropagation(); fechar(aberto.escolhida)
+    }
   }
   addEventListener('keydown', aberto.teclas, true)
   document.body.append(hospedeiro)
