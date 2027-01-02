@@ -52,8 +52,8 @@ if (process.platform === 'darwin') {
   set('CFBundleName', 'Disgalm')
   set('CFBundleDisplayName', 'Disgalm')
   set('CFBundleIdentifier', 'ai.galm.disgalm')
-  set('NSMicrophoneUsageDescription', 'O Disgalm usa o microfone na chamada.')
-  set('NSCameraUsageDescription', 'O Disgalm usa a câmera quando você liga o vídeo.')
+  // Same texts as the release; otherwise Electron's generic English ones remain.
+  for (const [chave, valor] of Object.entries(builder.mac.extendInfo)) set(chave, valor)
 } else {
   cpSync(ELECTRON, saida, { recursive: true, verbatimSymlinks: true })
   resources = join(saida, 'resources')
