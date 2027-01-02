@@ -55,20 +55,35 @@ const tree = [
 
 test('includes playing processes except the Disgalm and Discord trees', () => {
   const sessoes = [sessao(201), sessao(1452), sessao(301), sessao(400), sessao(0)]
-  assert.deepEqual(planejarInclusoes(tree, sessoes, { pidApp: 200, nomes: NAMES }), [301, 400])
+  assert.deepEqual(planejarInclusoes(tree, sessoes, { pidApp: 200, nomes: NAMES, criadoEm: withoutDate }), [301, 400])
 })
 
 test('when parent and child play, capturing the parent suffices', () => {
   const sessoes = [sessao(300), sessao(301)]
-  assert.deepEqual(planejarInclusoes(tree, sessoes, { pidApp: 200, nomes: NAMES }), [300])
+  assert.deepEqual(planejarInclusoes(tree, sessoes, { pidApp: 200, nomes: NAMES, criadoEm: withoutDate }), [300])
 })
 
 test('a session PID that has exited is excluded', () => {
-  assert.deepEqual(planejarInclusoes(tree, [sessao(999)], { pidApp: 200, nomes: NAMES }), [])
+  assert.deepEqual(planejarInclusoes(tree, [sessao(999)], { pidApp: 200, nomes: NAMES, criadoEm: withoutDate }), [])
 })
 
 test('an active child prioritizes its inactive root once, after exclusions', () => {
   const sessions = [{ pid: 300 }, { pid: 250 }, sessao(301), sessao(301), sessao(201), { pid: 400 }]
   const procs = [...tree, p(250, 1, 'music.exe')]
-  assert.deepEqual(planejarInclusoes(procs, sessions, { pidApp: 200, nomes: NAMES }), [300, 250, 400])
+  assert.deepEqual(planejarInclusoes(procs, sessions, { pidApp: 200, nomes: NAMES, criadoEm: withoutDate }), [300, 250, 400])
+})
+
+test('a program whose old parent PID went to Discord or Disgalm is still captured', () => {
+  const births = { 200: 5000, 5016: 5000, 300: 1000, 400: 1000, 401: 6000 }
+  const procs = [...discord, p(200, 100, 'Disgalm.exe'),
+    p(300, 5016, 'chrome.exe'), p(400, 200, 'spotify.exe'), p(401, 5016, 'child of Discord.exe')]
+  assert.deepEqual(planejarInclusoes(procs, [sessao(300), sessao(400), sessao(401)],
+    { pidApp: 200, nomes: NAMES, criadoEm: pid => births[pid] ?? null }), [300, 400])
+})
+
+test('a ppid cycle from reused PIDs keeps the real root', () => {
+  const births = { 40: 1000, 41: 500 }
+  const procs = [p(40, 41, 'game.exe'), p(41, 40, 'launcher.exe')]
+  assert.deepEqual(planejarInclusoes(procs, [sessao(40), sessao(41)],
+    { pidApp: 200, nomes: NAMES, criadoEm: pid => births[pid] ?? null }), [41])
 })
