@@ -1756,8 +1756,14 @@
       if (!audio) return null
       const concealed = deltaContador(r, antes, 'concealedSamples')
       const samples = deltaContador(r, antes, 'totalSamplesReceived')
+      const announced = pessoa.estado?.fontes
+      // Changing the microphone or filter announces a new stream, but replaceTrack
+      // keeps the original one here: voice then belongs to the peer's only mic,
+      // unless another received audio already has the announced stream.
+      const fonte = announced?.find(f => f.stream === stream && ['mic', 'tela-audio'].includes(f.tipo))
+        ?? (audio.tipo === 'voz' ? announced?.find(f => f.tipo === 'mic' && !pessoa.audios.has(f.stream)) : undefined)
       return {
-        fonte: pessoa.estado?.fontes?.find(f => f.stream === stream && ['mic', 'tela-audio'].includes(f.tipo))?.id,
+        fonte: fonte?.id,
         tipo: audio.tipo,
         kbps: inKbps(taxa(r, 'bytesReceived')),
         perda: lossRatio(r, taxa),

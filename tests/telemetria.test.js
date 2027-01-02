@@ -364,6 +364,28 @@ test('samples measure every audio playing from the peer, each with its own buffe
   ])
 })
 
+test('received voice keeps its source after the peer changes microphone or filter', async () => {
+  const f = fixture()
+  // replaceTrack keeps the original stream here; the announcement carries the new one.
+  f.p.audios = new Map([
+    ['original', { tipo: 'voz', track: { id: 'remote-mic' } }],
+    ['msid', { tipo: 'tela', track: { id: 'remote-audio' } }],
+  ])
+  f.p.estado = { fontes: [
+    { tipo: 'mic', id: 'mic-1', geracao: 2, stream: 'novo' },
+    { tipo: 'tela-audio', id: 'tela-3/audio', stream: 'msid' },
+  ] }
+  const audio = (id, trackIdentifier) => ({ id, type: 'inbound-rtp', kind: 'audio', trackIdentifier, timestamp: 1000 })
+  const fontes = () => JSON.parse(f.run('relatorio()')).pares[0].amostras.at(-1).audios.map(a => a.fonte)
+  await f.tick([incoming(), audio('mic', 'remote-mic'), audio('tela', 'remote-audio')])
+  assert.deepEqual(fontes(), ['mic-1', 'tela-3/audio'])
+
+  // An unannounced audio is not the microphone while the announced stream is playing.
+  f.p.audios.set('novo', { tipo: 'voz', track: { id: 'other-mic' } })
+  await f.tick([incoming({ timestamp: 3000 }), audio('mic', 'remote-mic'), audio('outro', 'other-mic')])
+  assert.deepEqual(fontes(), [undefined, 'mic-1'])
+})
+
 test('screen telemetry uses its own two snapshots for receiver buffer and keyframes', async () => {
   const f = fixture()
   f.state.setTimeout = fn => fn()
