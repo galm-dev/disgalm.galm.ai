@@ -53,6 +53,13 @@ repeated images.
   from each audio sender, which reserves bandwidth from the same estimate.
   It also stores loss, RTT, jitter, buffer, freezes and dropped frames, as well
   as the path and protocol to TURN and the bandwidth estimate.
+- Each sample also has `audios`, one entry per audio playing from that peer:
+  announced source (`mic-1`, `tela-3/audio`), kbps, loss, jitter, buffer and
+  `ocultado`, the share of sound the browser made up to cover missing packets.
+  Tracks of one peer share the network path, so the difference between two
+  `bufferMs` is the delay heard between them. A difference created earlier, in
+  capture, does not appear. `estimatedPlayoutTimestamp` does not serve here:
+  Chrome omits it for audio without video in the same stream.
 - `audio_tela_repetido` records a second system audio capture discarded because
   another open screen already carried one. `esperaMs` is the time between the
   share request and the picker's answer.
