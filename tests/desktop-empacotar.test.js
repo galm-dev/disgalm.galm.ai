@@ -19,14 +19,21 @@ function modulesFrom(file, seen = new Set()) {
   return seen
 }
 
-test('the test package has every file the app loads', { skip: process.platform !== 'linux' && 'Linux only' }, t => {
+const LINUX_ONLY = { skip: process.platform !== 'linux' && 'Linux only' }
+
+// Copy of desktop/ in a temporary folder, with an empty public/ and no Electron.
+function desktopCopy(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'disgalm-pkg-'))
   t.after(() => fs.rmSync(root, { recursive: true }))
   const desktop = path.join(root, 'desktop')
   fs.cpSync(DESKTOP, desktop, { recursive: true,
     filter: f => !['node_modules', 'dist'].includes(path.relative(DESKTOP, f)) })
   fs.mkdirSync(path.join(root, 'public'))
-  const electron = path.join(desktop, 'node_modules', 'electron', 'dist')
+  return { root, desktop, electron: path.join(desktop, 'node_modules', 'electron', 'dist') }
+}
+
+test('the test package has every file the app loads', LINUX_ONLY, t => {
+  const { desktop, electron } = desktopCopy(t)
   fs.mkdirSync(path.join(electron, 'resources'), { recursive: true })
   fs.writeFileSync(path.join(electron, 'electron'), '')
 
@@ -37,6 +44,35 @@ test('the test package has every file the app loads', { skip: process.platform !
     .concat(['preload.js', 'renderer/seletor.js', 'build/icon.png'].map(f => path.join(desktop, f)))
     .map(f => path.relative(desktop, f))
   assert.deepEqual(needed.filter(f => !fs.existsSync(path.join(app, f))), [])
+})
+
+// Runs the Mac branch on Linux: stand-ins replace the Mac tools, and plutil's
+// appends "key=text" to the Info.plist it receives.
+test('the Mac test package asks for permissions with the release texts', LINUX_ONLY, t => {
+  const { root, desktop, electron } = desktopCopy(t)
+  const contents = path.join(electron, 'Electron.app', 'Contents')
+  fs.mkdirSync(path.join(contents, 'Resources'), { recursive: true })
+  fs.writeFileSync(path.join(contents, 'Info.plist'), '')
+  const native = path.join(desktop, 'native', 'build', 'Release')
+  fs.mkdirSync(native, { recursive: true })
+  fs.writeFileSync(path.join(native, 'loopback.node'), '')
+  const bin = path.join(root, 'bin')
+  fs.mkdirSync(bin)
+  const tool = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  tool('plutil', `[ "$1 $3" = '-replace -string' ] && [ -f "$5" ] && printf '%s=%s\\n' "$2" "$4" >> "$5"`)
+  tool('codesign', 'exit 0')
+  tool('ditto', 'exit 0')
+  const mac = path.join(root, 'mac.cjs')
+  fs.writeFileSync(mac, "Object.defineProperty(process, 'platform', { value: 'darwin' })")
+
+  execFileSync(process.execPath, ['--require', mac, 'empacotar.mjs'],
+    { cwd: desktop, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+
+  const plist = path.join(desktop, 'dist', `Disgalm-mac-${process.arch}`, 'Disgalm.app', 'Contents', 'Info.plist')
+  const written = fs.readFileSync(plist, 'utf8').split('\n').filter(l => l.startsWith('NS'))
+  const { extendInfo } = createRequire(import.meta.url)('../desktop/electron-builder.config.cjs').mac
+  assert.ok(extendInfo.NSAudioCaptureUsageDescription)
+  assert.deepEqual(written, Object.entries(extendInfo).map(([key, text]) => `${key}=${text}`))
 })
 
 // Disgalm.exe counts as packaged for Electron, in the test package too.
