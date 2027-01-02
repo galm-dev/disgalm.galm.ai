@@ -1739,22 +1739,55 @@
       }
     }
 
-    function receiveSummary(st, r, taxa, antes) {
-      if (!r) return null
+    function meanBufferMs(r, antes) {
       const emitidos = deltaContador(r, antes, 'jitterBufferEmittedCount')
       const atraso = deltaContador(r, antes, 'jitterBufferDelay')
+      return emitidos && atraso !== undefined ? inMs(atraso / emitidos)
+        : r.jitterBufferEmittedCount ? inMs(r.jitterBufferDelay / r.jitterBufferEmittedCount) : undefined
+    }
+
+    function lossRatio(r, taxa) {
       const perdidos = taxa(r, 'packetsLost'), arrived = taxa(r, 'packetsReceived')
+      return perdidos + arrived > 0 ? roundTo(perdidos / (perdidos + arrived), 3) : undefined
+    }
+
+    function audioSummary(pessoa, r, taxa, antes) {
+      const [stream, audio] = [...pessoa.audios].find(([, a]) => a.track.id === r.trackIdentifier) ?? []
+      if (!audio) return null
+      const concealed = deltaContador(r, antes, 'concealedSamples')
+      const samples = deltaContador(r, antes, 'totalSamplesReceived')
+      const announced = pessoa.estado?.fontes
+      // Changing the microphone or filter announces a new stream, but replaceTrack
+      // keeps the original one here: voice then belongs to the peer's only mic,
+      // unless another received audio already has the announced stream.
+      const fonte = announced?.find(f => f.stream === stream && ['mic', 'tela-audio'].includes(f.tipo))
+        ?? (audio.tipo === 'voz' ? announced?.find(f => f.tipo === 'mic' && !pessoa.audios.has(f.stream)) : undefined)
+      return {
+        fonte: fonte?.id,
+        tipo: audio.tipo,
+        kbps: inKbps(taxa(r, 'bytesReceived')),
+        perda: lossRatio(r, taxa),
+        jitterMs: inMs(r.jitter),
+        // tracks of one peer share the path: their buffer difference is the
+        // delay heard between them
+        bufferMs: meanBufferMs(r, antes),
+        // share of the sound the browser made up to cover missing packets
+        ocultado: samples && concealed !== undefined ? roundTo(concealed / samples, 3) : undefined,
+      }
+    }
+
+    function receiveSummary(st, r, taxa, antes) {
+      if (!r) return null
       return {
         res: `${r.frameWidth ?? '?'}x${r.frameHeight ?? '?'}`,
         fps: roundTo(taxa(r, 'framesDecoded')),
         kbps: inKbps(taxa(r, 'bytesReceived')),
-        perda: perdidos + arrived > 0 ? roundTo(perdidos / (perdidos + arrived), 3) : undefined,
+        perda: lossRatio(r, taxa),
         descartadosPorS: roundTo(taxa(r, 'framesDropped')),
         congelamentos: r.freezeCount,
         congeladoS: roundTo(r.totalFreezesDuration),
         jitterMs: inMs(r.jitter),
-        bufferMs: emitidos && atraso !== undefined ? inMs(atraso / emitidos)
-          : r.jitterBufferEmittedCount ? inMs(r.jitterBufferDelay / r.jitterBufferEmittedCount) : undefined,
+        bufferMs: meanBufferMs(r, antes),
         eficiente: r.powerEfficientDecoder,
         keyframes: deltaContador(r, antes, 'keyFramesDecoded'),
         codec: st.get(r.codecId)?.mimeType,
@@ -1903,8 +1936,10 @@
       const localVideo = videoExibido('local')
       const remoteVideo = videoExibido(id)
       let received, enviado, remoteInbound, transp
+      const receivedAudios = []
       st.forEach(r => {
         if (r.type === 'transport') transp ??= r
+        if (r.type === 'inbound-rtp' && r.kind === 'audio') receivedAudios.push(r)
         if (r.kind !== 'video') return
         if (r.type === 'inbound-rtp' && remoteVideo && r.trackIdentifier === remoteVideo.id) received = r
         else if (r.type === 'outbound-rtp' && localVideo && st.get(r.mediaSourceId)?.trackIdentifier === localVideo.id) enviado = r
@@ -1932,6 +1967,7 @@
         t: Date.now(),
         envio: resumoEnvio(st, enviado, remoteInbound, taxa, previousStats.get(enviado?.id)),
         recebe: receiveSummary(st, received, taxa, previousStats.get(received?.id)),
+        audios: receivedAudios.map(r => audioSummary(pessoa, r, taxa, previousStats.get(r.id))).filter(Boolean),
         transporte: resumoTransporte(st, cp),
         config: sendConfig(pc, localVideo),
       }
@@ -1977,7 +2013,7 @@
         if (palcoStats.textContent !== nextPalco) palcoStats.textContent = nextPalco
       }
       previousStats.clear()
-      for (const r of [received, enviado]) if (r) previousStats.set(r.id, r)
+      for (const r of [received, enviado, ...receivedAudios]) if (r) previousStats.set(r.id, r)
     }
 
     const peerState = ([id, p]) => ({

@@ -336,6 +336,56 @@ test('video counters reflect the sample window, with cumulative buffer on first 
   assert.equal(f.p.amostras[2].envio.qpMedio, undefined)
 })
 
+test('samples measure every audio playing from the peer, each with its own buffer', async () => {
+  const f = fixture()
+  f.p.audios = new Map([
+    ['voz', { tipo: 'voz', track: { id: 'remote-mic' } }],
+    ['msid', { tipo: 'tela', track: { id: 'remote-audio' } }],
+  ])
+  f.p.estado = { fontes: [
+    { tipo: 'mic', id: 'mic-1', stream: 'voz' },
+    { tipo: 'tela-video', id: 'tela-3/video', stream: 'msid' },
+    { tipo: 'tela-audio', id: 'tela-3/audio', stream: 'msid' },
+  ] }
+  const audio = (id, trackIdentifier, extra) => ({ id, type: 'inbound-rtp', kind: 'audio', trackIdentifier,
+    timestamp: 1000, bytesReceived: 0, packetsReceived: 0, packetsLost: 0, jitterBufferDelay: 0,
+    jitterBufferEmittedCount: 0, totalSamplesReceived: 0, concealedSamples: 0, ...extra })
+  const withdrawn = audio('withdrawn', 'withdrawn')
+  await f.tick([incoming(), audio('mic', 'remote-mic'), audio('tela', 'remote-audio'), withdrawn])
+  const received = { timestamp: 3000, bytesReceived: 32000, packetsReceived: 90, packetsLost: 10,
+    jitterBufferEmittedCount: 96000, totalSamplesReceived: 96000 }
+  await f.tick([incoming({ timestamp: 3000 }), withdrawn,
+    audio('mic', 'remote-mic', { ...received, jitterBufferDelay: 3840 }),
+    audio('tela', 'remote-audio', { ...received, jitterBufferDelay: 48000, concealedSamples: 9600 })])
+  const exported = JSON.parse(f.run('relatorio()'))
+  assert.deepEqual(exported.pares[0].amostras[1].audios, [
+    { fonte: 'mic-1', tipo: 'voz', kbps: 128, perda: 0.1, bufferMs: 40, ocultado: 0 },
+    { fonte: 'tela-3/audio', tipo: 'tela', kbps: 128, perda: 0.1, bufferMs: 500, ocultado: 0.1 },
+  ])
+})
+
+test('received voice keeps its source after the peer changes microphone or filter', async () => {
+  const f = fixture()
+  // replaceTrack keeps the original stream here; the announcement carries the new one.
+  f.p.audios = new Map([
+    ['original', { tipo: 'voz', track: { id: 'remote-mic' } }],
+    ['msid', { tipo: 'tela', track: { id: 'remote-audio' } }],
+  ])
+  f.p.estado = { fontes: [
+    { tipo: 'mic', id: 'mic-1', geracao: 2, stream: 'novo' },
+    { tipo: 'tela-audio', id: 'tela-3/audio', stream: 'msid' },
+  ] }
+  const audio = (id, trackIdentifier) => ({ id, type: 'inbound-rtp', kind: 'audio', trackIdentifier, timestamp: 1000 })
+  const fontes = () => JSON.parse(f.run('relatorio()')).pares[0].amostras.at(-1).audios.map(a => a.fonte)
+  await f.tick([incoming(), audio('mic', 'remote-mic'), audio('tela', 'remote-audio')])
+  assert.deepEqual(fontes(), ['mic-1', 'tela-3/audio'])
+
+  // An unannounced audio is not the microphone while the announced stream is playing.
+  f.p.audios.set('novo', { tipo: 'voz', track: { id: 'other-mic' } })
+  await f.tick([incoming({ timestamp: 3000 }), audio('mic', 'remote-mic'), audio('outro', 'other-mic')])
+  assert.deepEqual(fontes(), [undefined, 'mic-1'])
+})
+
 test('screen telemetry uses its own two snapshots for receiver buffer and keyframes', async () => {
   const f = fixture()
   f.state.setTimeout = fn => fn()
