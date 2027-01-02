@@ -11,6 +11,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
+import builder from './electron-builder.config.cjs'
 
 const HERE = import.meta.dirname
 const PUBLIC = resolve(HERE, '..', 'public')
@@ -24,9 +25,9 @@ if (!existsSync(ELECTRON)) throw new Error('Electron is missing: run npm install
 rmSync(saida, { recursive: true, force: true })
 mkdirSync(saida, { recursive: true })
 
-// App files; the rest of desktop/ (tests, C++ sources, node_modules) stays out.
-const APP = ['main.js', 'preload.js', 'captura.js', 'alvo.js', 'reamostrar.js', 'login.js', 'pipewire.js', 'bandeja.js',
-  'saude.js', 'atualizacao.js', 'renderer']
+// Same app files as the release, so a new module cannot be left out of only one
+// of them. package.json and the native module are written below.
+const APP = builder.files.filter(f => typeof f === 'string' && f !== 'package.json').map(f => f.replace('/**', ''))
 function copyApp(destino) {
   mkdirSync(destino, { recursive: true })
   for (const f of APP) cpSync(join(HERE, f), join(destino, f), { recursive: true })

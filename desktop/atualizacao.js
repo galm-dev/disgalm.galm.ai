@@ -26,8 +26,11 @@ function writeChannel(canal) {
 }
 
 // Linux updates only the AppImage (the updater replaces the file), never dev.
+// Only releases carry app-update.yml, the feed the updater reads; the test
+// package (empacotar.mjs) has neither the feed nor electron-updater.
 function suportado() {
   if (!app.isPackaged || process.env.DISGALM_SEM_ATUALIZACAO) return false
+  if (!fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return false
   return process.platform !== 'linux' || !!process.env.APPIMAGE
 }
 
