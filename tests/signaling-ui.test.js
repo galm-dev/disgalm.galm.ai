@@ -36,6 +36,15 @@ test('blocked storage does not prevent joining', () => {
   assert.doesNotThrow(() => execute("salvarNome('Marcus')"))
 })
 
+test('a room joined after 30 others stays on the list', () => {
+  const storage = new Map()
+  const {execute} = fixture(storage)
+  execute("for (let i = 1; i <= 31; i++) rememberRoom('room-' + i)")
+  const rooms = fixture(storage).execute('knownRooms()')
+  assert.equal(rooms.at(-1), 'room-31')
+  assert.ok(rooms.includes('room-1'))
+})
+
 test('abnormal closure marks disconnection and records browser details', () => {
   const {get,state} = fixture()
   state.sinalizacaoFechada({code:1006,reason:'',wasClean:false})
