@@ -59,7 +59,7 @@ test('the Mac test package asks for permissions with the release texts', LINUX_O
   const bin = path.join(root, 'bin')
   fs.mkdirSync(bin)
   const tool = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
-  tool('plutil', `printf '%s=%s\\n' "$2" "$4" >> "$5"`)
+  tool('plutil', `[ "$1 $3" = '-replace -string' ] && [ -f "$5" ] && printf '%s=%s\\n' "$2" "$4" >> "$5"`)
   tool('codesign', 'exit 0')
   tool('ditto', 'exit 0')
   const mac = path.join(root, 'mac.cjs')
