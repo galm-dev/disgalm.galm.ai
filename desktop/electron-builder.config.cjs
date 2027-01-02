@@ -18,7 +18,7 @@ module.exports = {
   // App only. UI comes from https://disgalm.galm.ai (main.js): omit public/.
   files: [
     'main.js', 'preload.js', 'captura.js', 'alvo.js', 'login.js', 'pipewire.js', 'bandeja.js',
-    'atualizacao.js', 'saude.js', 'reamostrar.js', 'marca.js', 'renderer/**', 'package.json', 'build/icon.png',
+    'atualizacao.js', 'saude.js', 'prioridade.js', 'reamostrar.js', 'marca.js', 'renderer/**', 'package.json', 'build/icon.png',
     { from: 'native/build/Release', to: 'native/build/Release', filter: ['loopback.node'] },
     'linux.js',
   ],

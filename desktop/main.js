@@ -16,6 +16,7 @@ const { criarRetorno, urlDeLoginValida } = require('./login.js')
 const { criarBandeja, lerUltima, gravarUltima, acharUltima } = require('./bandeja.js')
 const { criarSaude } = require('./saude.js')
 const { criarAtualizacao } = require('./atualizacao.js')
+const { manterPrioridade } = require('./prioridade.js')
 
 // Single instance: reopening (shortcut or updater) brings the existing window
 // forward instead of joining the room twice. Exit before counting the launch
@@ -26,6 +27,8 @@ holdMount()
 
 // Count this launch first: this detects crash loops (saude.js).
 const saude = process.argv.some(a => a.startsWith('--teste=')) ? null : criarSaude(app)
+
+manterPrioridade(app)
 
 // On Wayland, Chromium marks the window as sRGB and KWin converts it to the
 // display's gamma 2.2: blacks lighten (#07080b becomes #101113) and the UI
