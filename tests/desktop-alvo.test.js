@@ -87,3 +87,23 @@ test('a ppid cycle from reused PIDs keeps the real root', () => {
   assert.deepEqual(planejarInclusoes(procs, [sessao(40), sessao(41)],
     { pidApp: 200, nomes: NAMES, criadoEm: pid => births[pid] ?? null }), [41])
 })
+
+test('a program that launched Discord loses its own sound but keeps its other children', () => {
+  const procs = [p(100, 1, 'explorer.exe'), p(300, 100, 'chrome.exe'), p(301, 300, 'chrome.exe'),
+    p(310, 300, 'Update.exe'), p(311, 310), p(312, 311), p(200, 100, 'Disgalm.exe'), p(400, 100, 'spotify.exe')]
+  const sessoes = [sessao(100), sessao(300), sessao(301), sessao(310), sessao(312), sessao(400)]
+  assert.deepEqual(planejarInclusoes(procs, sessoes, { pidApp: 200, nomes: NAMES, criadoEm: withoutDate }), [301, 400])
+})
+
+test('a program that launched Disgalm is not captured', () => {
+  const procs = [p(300, 100, 'chrome.exe'), p(200, 300, 'Disgalm.exe'), p(201, 200, 'Disgalm.exe'), p(400, 100, 'spotify.exe')]
+  assert.deepEqual(planejarInclusoes(procs, [sessao(300), sessao(201), sessao(400)],
+    { pidApp: 200, nomes: NAMES, criadoEm: withoutDate }), [400])
+})
+
+test('a program that reused the PID of the old Discord parent is still captured', () => {
+  const births = { 300: 5000, 5016: 1000 }
+  const procs = [p(300, 100, 'chrome.exe'), p(5016, 300)]
+  assert.deepEqual(planejarInclusoes(procs, [sessao(300)],
+    { pidApp: 200, nomes: NAMES, criadoEm: pid => births[pid] ?? null }), [300])
+})

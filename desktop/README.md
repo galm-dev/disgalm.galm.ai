@@ -205,6 +205,11 @@ not echo back to viewers.
   lose up to ~1 s. System sounds (the session without PID) are excluded. With
   the app playing 700 Hz through speakers, capture measured −85 dBFS at 700 Hz
   versus −12.3 at 1000 Hz.
+- A program that launched Discord or Disgalm (a browser opening an invite, for
+  example) contains them in its tree, so its own audio session is not captured:
+  losing that sound is preferred over leaking Discord or echoing Disgalm. Its
+  other child processes are captured separately. Covered by unit tests only, not
+  measured on real Windows.
 - Discord, PTB and Canary (`Discord.exe`, `DiscordPTB.exe`, `DiscordCanary.exe`)
   are searched together, but if open simultaneously only the largest tree is
   excluded (`DISGALM_EXCLUIR` changes the list).
