@@ -12,7 +12,7 @@ function element() {
   const children = []
   return {
     dataset: {}, style: {}, children,
-    setAttribute() {}, prepend() {}, remove() {}, focus() {},
+    setAttribute() {}, prepend() {}, remove() {}, focus() {}, showModal() { this.modal = true },
     append(c) { children.push(c) },
     querySelector(s) {
       const id = /^\[data-id="(.*)"\]$/.exec(s)?.[1]
@@ -47,7 +47,7 @@ function openPicker(fontes) {
     keydown({ key: 'Enter', preventDefault() { prevented = true }, stopPropagation() {} })
     if (!prevented) el?.onclick?.()
   }
-  return { sent, enterOn, button: s => root.querySelector(s), card: id => root.querySelector('.grade').querySelector(`[data-id="${id}"]`) }
+  return { sent, enterOn, html: root.innerHTML, button: s => root.querySelector(s), card: id => root.querySelector('.grade').querySelector(`[data-id="${id}"]`) }
 }
 
 const ONE_SCREEN = [{ id: 'screen:1', nome: 'Screen 1', tipo: 'tela' }]
@@ -74,4 +74,15 @@ test('Enter shares the preselected screen from its card, from Compartilhar and w
     p.enterOn(focus(p))
     assert.deepEqual(p.sent, ['screen:1'])
   }
+})
+
+test('the picker is a modal dialog, so Tab cannot reach the page behind it', () => {
+  const p = openPicker(ONE_SCREEN)
+  assert.match(p.html, /<dialog class="fundo"/)
+  assert.equal(p.button('.fundo').modal, true)
+})
+
+test('every picker button shows keyboard focus, although its class resets the outline', () => {
+  const { html } = openPicker(ONE_SCREEN)
+  assert.match(html, /(^|\n)button:focus-visible \{ outline: 2px solid/)
 })

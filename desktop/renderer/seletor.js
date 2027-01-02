@@ -6,9 +6,12 @@ const d = window.disgalmDesktop
 
 const STYLE = `
 :host { all: initial }
-.fundo { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center;
+button:focus-visible { outline: 2px solid var(--accent-text, #b3b6c1); outline-offset: 2px }
+.fundo { box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0;
+  border: 0; display: grid; place-items: center;
   background: rgba(0, 0, 0, .62); backdrop-filter: blur(3px); font-family: var(--body, system-ui, sans-serif);
   color: var(--fg, #edeef2); -webkit-app-region: no-drag }
+.fundo::backdrop { background: none }
 .caixa { width: min(880px, calc(100vw - 48px)); max-height: calc(100vh - 64px); display: flex; flex-direction: column;
   background: var(--surface, #0c0d12); border: 1px solid var(--line-2, rgba(237,238,242,.14));
   border-radius: var(--r-3, 14px); box-shadow: var(--shadow, 0 24px 60px -16px rgba(0,0,0,.75)); overflow: hidden }
@@ -27,7 +30,6 @@ p { margin: 0; color: var(--fg-3, rgba(237,238,242,.42)); font-size: 13px }
   border-radius: var(--r-2, 10px); border: 2px solid transparent; transition: background .12s }
 .fonte:hover { background: var(--surface-2, #12131a) }
 .fonte[aria-checked="true"] { border-color: var(--accent-text, #b3b6c1); background: var(--surface-2, #12131a) }
-.fonte:focus-visible { outline: 2px solid var(--accent-line, rgba(124,130,149,.34)); outline-offset: 2px }
 .quadro { aspect-ratio: 16 / 9; border-radius: var(--r-1, 6px); background: #000 center / contain no-repeat;
   border: 1px solid var(--line, rgba(237,238,242,.08)) }
 .rotulo { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0 }
@@ -109,7 +111,7 @@ function abrir({ pedido, fontes }) {
   const hospedeiro = document.createElement('div')
   const raiz = hospedeiro.attachShadow({ mode: 'closed' })
   raiz.innerHTML = `<style>${STYLE}</style>
-    <div class="fundo"><div class="caixa" role="dialog" aria-modal="true" aria-labelledby="t">
+    <dialog class="fundo" aria-labelledby="t"><div class="caixa">
       <header><h2 id="t">Compartilhar tela</h2><p>Escolha uma tela inteira ou uma janela.</p>
         <div class="abas" role="tablist">
           <button class="aba" role="tab" data-aba="tela">Telas<small></small></button>
@@ -117,7 +119,7 @@ function abrir({ pedido, fontes }) {
         </div></header>
       <div class="grade" role="radiogroup"></div>
       <footer><button class="botao fraco">Cancelar</button><button class="botao forte">Compartilhar</button></footer>
-    </div></div>`
+    </div></dialog>`
   const telas = fontes.filter(f => f.tipo === 'tela')
   aberto = { pedido, hospedeiro, raiz, fontes, aba: 'tela', escolhida: telas.length === 1 ? telas[0].id : null }
   for (const b of raiz.querySelectorAll('.aba')) b.onclick = () => { aberto.aba = b.dataset.aba; draw() }
@@ -134,6 +136,8 @@ function abrir({ pedido, fontes }) {
   }
   addEventListener('keydown', aberto.teclas, true)
   document.body.append(hospedeiro)
+  // Modal: the page behind cannot take keyboard focus while the picker is open.
+  raiz.querySelector('.fundo').showModal()
   draw()
   raiz.querySelector('.fonte')?.focus()
 }
