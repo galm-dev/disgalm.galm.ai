@@ -1791,9 +1791,9 @@
 
     // What the encoder actually received, read back from the sender: shows
     // whether the requested ceiling and degradation preference were applied.
-    function sendConfig(pc, track, senders) {
-      const list = senders ?? pc.getSenders?.()
-      const par = track && list?.find(s => s.track === track)?.getParameters()
+    function sendConfig(pc, track) {
+      const list = track && pc.getSenders?.()
+      const par = list?.find(s => s.track === track)?.getParameters()
       if (!par) return null
       const e = par.encodings?.[0]
       return {
@@ -1896,75 +1896,6 @@
       return id === foco && camNoCentro && cam ? cam : tela?.getVideoTracks()[0] || cam
     }
 
-    // Encoder state belongs to a single mesh copy, even when peers share a track.
-    const screenCodecs = new WeakMap()
-    async function adaptScreenCodec(sender, r, codec, automatic) {
-      let state = screenCodecs.get(sender)
-      if (!state) {
-        state = {}
-        screenCodecs.set(sender, state)
-      }
-      // replaceTrack keeps the sender's encoding and any pending setParameters.
-      // Only the measurement history belongs to the old capture.
-      if (state.track !== sender.track) {
-        state.track = sender.track
-        state.last = undefined
-        state.samples = 0
-      }
-      if (state.busy || state.unsupported) return
-      const prev = state.last
-      state.last = r
-      const frames = deltaContador(r, prev, 'framesEncoded')
-      const qp = frames && deltaContador(r, prev, 'qpSum') / frames
-      // H.264 can report "none" while encoding 1080p text at QP 45 and 30 kbps.
-      // Require two bad intervals. A static screen's low byte count alone is fine.
-      const crushed = codec?.mimeType?.toLowerCase() === 'video/h264' && codec.payloadType != null &&
-        r.qualityLimitationReason !== 'cpu' &&
-        prev?.ssrc === r.ssrc && prev?.codecId === r.codecId &&
-        r.targetBitrate > 0 && r.targetBitrate <= 120000 && qp >= 38
-      const restoring = state.original !== undefined
-      const cpu = r.qualityLimitationReason === 'cpu'
-      const release = !automatic && restoring
-      const change = restoring ? r.targetBitrate >= 1000000 || cpu : automatic && crushed
-      state.samples = change ? state.samples + 1 : 0
-      if (!release && state.samples < (restoring ? 3 : 2)) return
-      state.samples = 0
-      const params = sender.getParameters()
-      if (params.encodings?.length !== 1 || !params.codecs) return
-      const encoding = params.encodings[0]
-      const original = state.original ?? codec.payloadType
-      const next = restoring
-        ? params.codecs.find(c => c.payloadType === original && c.mimeType.toLowerCase() === 'video/h264')
-        : params.codecs.find(c => c.mimeType.toLowerCase() === 'video/av1')
-      if (!next && !restoring) return
-      if (next && !release) encoding.codec = next
-      else delete encoding.codec
-      state.busy = true
-      try {
-        await sender.setParameters(params)
-        if (encoding.codec && sender.getParameters().encodings[0]?.codec?.mimeType !== next.mimeType) {
-          state.unsupported = true
-          return
-        }
-        log('codec de tela:', encoding.codec?.mimeType ?? 'negociado')
-        if (restoring) {
-          // Chromium retains the current codec when the explicit choice is cleared.
-          // Switch back first, then leave future offers free to negotiate.
-          if (encoding.codec) {
-            const reset = sender.getParameters()
-            delete reset.encodings[0].codec
-            await sender.setParameters(reset)
-          }
-          state.original = undefined
-          // Avoid cycling between a CPU-bound AV1 encoder and compressed H.264.
-          if (cpu) state.unsupported = true
-        } else state.original = original
-      } catch (e) {
-        state.unsupported = e.name === 'NotSupportedError' || e.name === 'TypeError'
-        log('codec de tela:', e.message)
-      } finally { state.busy = false }
-    }
-
     async function atualizarVideo(id, pc, previousStats) {
       const st = await pc.getStats()
       const p = pares.get(id), pessoa = pessoas.get(id)
@@ -1972,15 +1903,11 @@
       const localVideo = videoExibido('local')
       const remoteVideo = videoExibido(id)
       let received, enviado, remoteInbound, transp
-      const outboundVideos = []
       st.forEach(r => {
         if (r.type === 'transport') transp ??= r
         if (r.kind !== 'video') return
         if (r.type === 'inbound-rtp' && remoteVideo && r.trackIdentifier === remoteVideo.id) received = r
-        else if (r.type === 'outbound-rtp') {
-          outboundVideos.push(r)
-          if (localVideo && st.get(r.mediaSourceId)?.trackIdentifier === localVideo.id) enviado = r
-        }
+        else if (r.type === 'outbound-rtp' && localVideo && st.get(r.mediaSourceId)?.trackIdentifier === localVideo.id) enviado = r
       })
       st.forEach(r => { if (r.type === 'remote-inbound-rtp' && r.localId === enviado?.id) remoteInbound = r })
 
@@ -1999,24 +1926,6 @@
           ` · ${bytes === undefined ? '?' : Math.round(bytes * 8 / 1000)}kbps`
       }
 
-      const senders = (outboundVideos.length || localVideo) ? pc.getSenders?.() : null
-      if (outboundVideos.length && senders?.length && telas.length) {
-        const automatic = $('codec')?.value === 'auto'
-        for (let i = 0; i < outboundVideos.length; i++) {
-          const r = outboundVideos[i]
-          const trackId = st.get(r.mediaSourceId)?.trackIdentifier
-          const sender = trackId && senders.find(s => s.track?.id === trackId)
-          if (!sender) continue
-          let isScreen = false
-          for (let j = 0; j < telas.length; j++) {
-            if (telas[j].getVideoTracks().includes(sender.track)) { isScreen = true; break }
-          }
-          if (isScreen)
-            void adaptScreenCodec(sender, r, st.get(r.codecId), automatic)
-              .catch(e => log('codec de tela:', e.message))
-        }
-      }
-
       const cp = st.get(st.get((enviado || received)?.transportId ?? transp?.id)?.selectedCandidatePairId)
       registerRelay(p, st, cp)
       const a = {
@@ -2024,7 +1933,7 @@
         envio: resumoEnvio(st, enviado, remoteInbound, taxa, previousStats.get(enviado?.id)),
         recebe: receiveSummary(st, received, taxa, previousStats.get(received?.id)),
         transporte: resumoTransporte(st, cp),
-        config: sendConfig(pc, localVideo, senders),
+        config: sendConfig(pc, localVideo),
       }
       if (p.relato && a.t - p.relato.recebidoEm < 6000) a.relato = p.relato
       a.causa = diagnosticar(a.recebe, a.relato, pessoa.nome)
