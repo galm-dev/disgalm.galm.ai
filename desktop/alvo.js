@@ -42,6 +42,9 @@ function raizesDe(procs, nomes, criadoEm) {
 // included ancestor already captures its descendants. Windows keeps the ppid of
 // a parent that exited, so a reused PID ends the chain as in raizesDe: without
 // that, a program whose old parent's PID went to Discord would be left out.
+// A program that launched Discord or Disgalm has them in its tree, so INCLUDE
+// would leak them: drop that program's own sound. Its other children, such as
+// a browser's audio service, still get their own capture.
 function planejarInclusoes(procs, sessoes, { pidApp, nomes, criadoEm }) {
   const byPid = new Map(procs.map(p => [p.pid, p]))
   const lowerNames = new Set(nomes.map(n => n.toLowerCase()))
@@ -56,7 +59,9 @@ function planejarInclusoes(procs, sessoes, { pidApp, nomes, criadoEm }) {
     }
     return chain
   }
-  const excluded = pid => ancestors(pid).some(a => a === pidApp || lowerNames.has(byPid.get(a)?.nome.toLowerCase()))
+  const isProtected = pid => pid === pidApp || lowerNames.has(byPid.get(pid)?.nome.toLowerCase())
+  const launchers = new Set(procs.filter(p => isProtected(p.pid)).flatMap(p => ancestors(p.pid)))
+  const excluded = pid => launchers.has(pid) || ancestors(pid).some(isProtected)
   const candidatos = [...new Set(sessoes.map(s => s.pid))].filter(pid => pid > 4 && byPid.has(pid) && !excluded(pid))
   const conjunto = new Set(candidatos)
   // INCLUDE captures a tree, so an active child also prioritizes its root.
