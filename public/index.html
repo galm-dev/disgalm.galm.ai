@@ -2470,7 +2470,7 @@
     function knownRooms() {
       try {
         const lista = JSON.parse(readLocal('disgalm.salas') || 'null')
-        if (Array.isArray(lista)) return lista.filter(x => typeof x === 'string' && x).slice(0, 30)
+        if (Array.isArray(lista)) return lista.filter(x => typeof x === 'string' && x)
       } catch {}
       return [DEFAULT_ROOM]
     }
