@@ -60,6 +60,18 @@ test('Windows keeps an active session ahead of 16 inactive trees', () => {
   assert.deepEqual(opened, [26, ...procs.slice(0, 15).map(p => p.pid)])
 })
 
+test('Windows captures a program whose old parent PID went to Disgalm', () => {
+  const opened = []
+  const births = { 100: 2000, 300: 1000 }
+  capture('win32', {
+    listarProcessos: () => [{ pid: 100, ppid: 1, nome: 'Disgalm.exe' }, { pid: 300, ppid: 100, nome: 'chrome.exe' }],
+    sessoesDeAudio: () => [{ pid: 300, ativa: true }],
+    criadoEm: pid => births[pid],
+    Captura: class { constructor(pid) { opened.push(pid) } },
+  })
+  assert.deepEqual(opened, [300])
+})
+
 for (const platform of ['win32', 'darwin']) {
   test(platform + ' warns only above 20 ms and throttles slow rescans', () => {
     let delay = 0
